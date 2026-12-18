@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "454402247171",
+    "project_id": "dracula-chat",
+    "storage_bucket": "dracula-chat.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:454402247171:android:3807421079ca9c8d545c36",
+        "android_client_info": {
+          "package_name": "com.dracula.chat"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "454402247171-9v8v1ueh6q0jmuefs8g0rom3o6vhl1g0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDiwa8dV4z62PkiZRuAzqgpMYhTcvFRO1o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "454402247171-9v8v1ueh6q0jmuefs8g0rom3o6vhl1g0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
