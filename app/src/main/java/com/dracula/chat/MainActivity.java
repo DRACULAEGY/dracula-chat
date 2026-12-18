@@ -1,0 +1,375 @@
+package com.dracula.chat;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+
+public class MainActivity extends android.app.Activity {
+
+    public static final String APP_URL = "https://dracula-chat.web.app/";
+    private WebView web;
+    private PermissionRequest pendingRequest;
+    private static final int REQ_MEDIA = 41;
+
+    // ---- app lock state ----
+    private FrameLayout root;
+    private View lockView;
+    private boolean unlocked = false;        // true while this foreground session is unlocked
+    private boolean callActive = false;      // a call UI is on screen in the web app
+    private boolean hiddenForCall = false;   // lock was up, hidden only because of a call
+    private long pausedAt = 0;
+    private static final long RELOCK_MS = 15000;
+    private static final String PREFS = "dchat_lock";
+    private static final String P_SALT = "salt";
+    private static final String P_HASH = "hash";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        root = new FrameLayout(this);
+        web = new WebView(this);
+        web.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(web);
+        setContentView(root);
+
+        boolean debuggable = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        if (debuggable) WebView.setWebContentsDebuggingEnabled(true);   // lets CI drive the WebView in debug builds only
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setUserAgentString(s.getUserAgentString() + " DraculaChat/2");
+
+        web.setWebViewClient(new WebViewClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    if (hasMediaPermissions()) request.grant(request.getResources());
+                    else { pendingRequest = request; askMediaPermissions(); }
+                });
+            }
+        });
+        web.addJavascriptInterface(new LockBridge(), "NativeLock");
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            List<String> need = new ArrayList<>();
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
+            if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 40);
+        }
+
+        String startUrl = APP_URL;
+        if (debuggable) {
+            String override = getIntent().getStringExtra("url");   // debug builds only, for CI
+            if (override != null && override.startsWith("https://dracula-chat.web.app/")) startUrl = override;
+        }
+        if (savedInstanceState == null) web.loadUrl(startUrl);
+        else web.restoreState(savedInstanceState);
+
+        if (!hasMediaPermissions()) askMediaPermissions();
+
+        showLock();   // app opens locked
+    }
+
+    // ================= app lock =================
+
+    private SharedPreferences prefs() { return getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+
+    private static String sha(String s) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] b = md.digest(s.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    private boolean hasPassword() { return prefs().getString(P_HASH, null) != null; }
+
+    private void savePassword(String pw) {
+        byte[] r = new byte[16];
+        new SecureRandom().nextBytes(r);
+        StringBuilder salt = new StringBuilder();
+        for (byte x : r) salt.append(String.format("%02x", x));
+        prefs().edit().putString(P_SALT, salt.toString())
+                .putString(P_HASH, sha(salt + ":" + pw)).apply();
+    }
+
+    private boolean checkPassword(String pw) {
+        String salt = prefs().getString(P_SALT, "");
+        return sha(salt + ":" + pw).equals(prefs().getString(P_HASH, "-"));
+    }
+
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    private void showLock() {
+        unlocked = false;
+        hiddenForCall = false;
+        if (lockView == null) buildLock();
+        lockView.setVisibility(View.VISIBLE);
+    }
+
+    private void unlock() {
+        unlocked = true;
+        hiddenForCall = false;
+        if (lockView != null) lockView.setVisibility(View.GONE);
+    }
+
+    private void buildLock() {
+        final boolean setup = !hasPassword();
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        overlay.setBackgroundColor(0xFF0B141A);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(28), dp(28), dp(28), dp(28));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        overlay.addView(sv, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        TextView title = new TextView(this);
+        title.setText(setup ? "أنشئ كلمة قفل التطبيق" : "قفل التطبيق");
+        title.setTextSize(26);
+        title.setTextColor(0xFFFFFFFF);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText(setup ? "كلمة القفل تحمي شاتك ومكالماتك" : "اكتب كلمة القفل أو استخدم البصمة");
+        sub.setTextSize(15);
+        sub.setTextColor(0xFF8696A0);
+        sub.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(8); subLp.bottomMargin = dp(22);
+        box.addView(sub, subLp);
+
+        final EditText pw = new EditText(this);
+        pw.setHint("كلمة القفل");
+        pw.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pw.setTextSize(20);
+        pw.setTextColor(0xFFFFFFFF);
+        pw.setHintTextColor(0xFF8696A0);
+        pw.setBackgroundColor(0xFF2A3942);
+        pw.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams f1 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        f1.bottomMargin = dp(12);
+        box.addView(pw, f1);
+
+        final EditText pw2 = new EditText(this);
+        if (setup) {
+            pw2.setHint("تأكيد كلمة القفل");
+            pw2.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            pw2.setTextSize(20);
+            pw2.setTextColor(0xFFFFFFFF);
+            pw2.setHintTextColor(0xFF8696A0);
+            pw2.setBackgroundColor(0xFF2A3942);
+            pw2.setPadding(dp(16), dp(14), dp(16), dp(14));
+            LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            f2.bottomMargin = dp(12);
+            box.addView(pw2, f2);
+        }
+
+        final TextView err = new TextView(this);
+        err.setTextColor(0xFFFF7B7B);
+        err.setTextSize(15);
+        err.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        errLp.bottomMargin = dp(10);
+        box.addView(err, errLp);
+
+        final Button go = new Button(this);
+        go.setText(setup ? "حفظ" : "فتح");
+        go.setTextSize(19);
+        go.setAllCaps(false);
+        go.setTextColor(0xFF06231C);
+        go.setBackgroundColor(0xFF25D366);   // solid, clearly tappable primary action
+        box.addView(go, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)));
+
+        final Button bio = new Button(this);
+        if (!setup) {
+            bio.setText("استخدم البصمة");
+            bio.setTextSize(18);
+            bio.setAllCaps(false);
+            bio.setTextColor(0xFF25D366);
+            bio.setBackgroundColor(0xFF202C33);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(56));
+            blp.topMargin = dp(12);
+            box.addView(bio, blp);
+            bio.setVisibility(canBio() ? View.VISIBLE : View.GONE);
+            bio.setOnClickListener(v -> promptBio(err));
+        } else {
+            bio.setVisibility(View.GONE);
+        }
+
+        go.setOnClickListener(v -> {
+            String a = pw.getText().toString();
+            if (setup) {
+                String b = pw2.getText().toString();
+                if (a.length() < 4) { err.setText("كلمة القفل ٤ حروف على الأقل"); return; }
+                if (!a.equals(b)) { err.setText("الكلمتين مش زي بعض"); return; }
+                savePassword(a);
+                unlock();
+            } else {
+                if (checkPassword(a)) { unlock(); }
+                else { err.setText("كلمة القفل غلط"); pw.setText(""); }
+            }
+        });
+
+        lockView = overlay;
+        root.addView(overlay);
+    }
+
+    private boolean canBio() {
+        if (Build.VERSION.SDK_INT < 28) return false;
+        try {
+            android.hardware.biometrics.BiometricManager bm = getSystemService(android.hardware.biometrics.BiometricManager.class);
+            return bm != null && bm.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Throwable t) { return false; }
+    }
+
+    private void promptBio(final TextView err) {
+        if (Build.VERSION.SDK_INT < 28) return;
+        try {
+            BiometricPrompt bp = new BiometricPrompt.Builder(this)
+                    .setTitle("دي شات")
+                    .setSubtitle("افتح التطبيق بالبصمة")
+                    .setNegativeButton("كلمة القفل", getMainExecutor(), (d, w) -> { })
+                    .build();
+            bp.authenticate(new CancellationSignal(), getMainExecutor(),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                            runOnUiThread(() -> unlock());
+                        }
+                        @Override public void onAuthenticationError(int code, CharSequence msg) {
+                            runOnUiThread(() -> { if (err != null) err.setText("البصمة مش متاحة: " + msg); });
+                        }
+                        @Override public void onAuthenticationFailed() { }
+                    });
+        } catch (Throwable t) {
+            if (err != null) err.setText("البصمة مش متاحة");
+        }
+    }
+
+    /** JS bridge: the web app tells us when a call screen is up so the lock never blocks it. */
+    private class LockBridge {
+        @JavascriptInterface
+        public void setCallActive(final boolean v) {
+            runOnUiThread(() -> {
+                callActive = v;
+                if (lockView == null) return;
+                if (v) {
+                    if (lockView.getVisibility() == View.VISIBLE) {
+                        hiddenForCall = true;
+                        lockView.setVisibility(View.GONE);
+                    }
+                } else if (hiddenForCall && !unlocked) {
+                    hiddenForCall = false;
+                    lockView.setVisibility(View.VISIBLE);
+                }
+            });
+        }
+    }
+
+    // ================= lifecycle =================
+
+    private boolean hasMediaPermissions() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void askMediaPermissions() {
+        requestPermissions(new String[]{
+                Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, REQ_MEDIA);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_MEDIA && pendingRequest != null) {
+            if (hasMediaPermissions()) pendingRequest.grant(pendingRequest.getResources());
+            else pendingRequest.deny();
+            pendingRequest = null;
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        web.saveState(out);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        pausedAt = System.currentTimeMillis();
+        web.evaluateJavascript("window.dchatOnPause&&window.dchatOnPause()", null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        web.evaluateJavascript("window.dchatOnResume&&window.dchatOnResume()", null);
+        boolean away = pausedAt > 0 && (System.currentTimeMillis() - pausedAt) > RELOCK_MS;
+        if (!unlocked && !callActive && lockView != null && lockView.getVisibility() != View.VISIBLE) {
+            lockView.setVisibility(View.VISIBLE);
+        } else if (away && !callActive && hasPassword()) {
+            showLock();
+        }
+    }
+}
