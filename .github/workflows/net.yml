@@ -1,0 +1,35 @@
+name: Cross-network call
+
+on:
+  push:
+    branches: [ net ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  callee:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install peer dependencies
+        run: |
+          cd proof
+          npm init -y > /dev/null
+          npm i puppeteer@23 > /dev/null 2>&1
+          echo installed
+      - name: Callee waits, answers, reports stats
+        run: node proof/peerstats.mjs 2>&1 | tee proof-out/net.log || true
+        env:
+          OUT_DIR: proof-out
+          APP_URL: https://dracula-chat.web.app/?relay=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: net-proof
+          path: proof-out/
