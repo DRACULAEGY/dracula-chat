@@ -16,11 +16,14 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.net.Uri;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.provider.MediaStore;
 import android.util.Log;
 import com.google.firebase.messaging.FirebaseMessaging;
 import android.widget.Button;
@@ -38,6 +41,8 @@ public class MainActivity extends android.app.Activity {
 
     public static final String APP_URL = "https://dracula-chat.web.app/";
     private WebView web;
+    private ValueCallback<Uri[]> filePathCallback;
+    private static final int REQ_FILE = 77;
     private PermissionRequest pendingRequest;
     private static final int REQ_MEDIA = 41;
 
@@ -126,16 +131,37 @@ public class MainActivity extends android.app.Activity {
                     else { pendingRequest = request; askMediaPermissions(); }
                 });
             }
+
+            // Choosing a file inside the app: the page asks, we open the system picker and hand
+            // the chosen file back. Without this the attach button does nothing in the app.
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                try {
+                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                    pick.addCategory(Intent.CATEGORY_OPENABLE);
+                    pick.setType("*/*");
+                    startActivityForResult(Intent.createChooser(pick, "اختار ملف"), REQ_FILE);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
+            }
         });
         web.addJavascriptInterface(new LockBridge(), "NativeLock");
         web.addJavascriptInterface(new PushBridge(), "NativePush");
         web.addJavascriptInterface(new ContactsBridge(), "NativeContacts");
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            List<String> need = new ArrayList<>();
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
-            if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 40);
-        }
+        // Ask for the whole set once, on first launch, instead of interrupting the user later
+        // the first time they record a note, take a call or open their contacts.
+        List<String> need = new ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.RECORD_AUDIO);
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.CAMERA);
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_CONTACTS);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 41);
 
         String startUrl = APP_URL;
         if (debuggable) {
@@ -147,6 +173,19 @@ public class MainActivity extends android.app.Activity {
 
         handleCallIntent(getIntent());
         showLock();   // app opens locked
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            Uri[] result = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                result = new Uri[]{ data.getData() };
+            }
+            if (filePathCallback != null) { filePathCallback.onReceiveValue(result); filePathCallback = null; }
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     // ================= app lock =================
