@@ -33,7 +33,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk dracula-chat.apk
+          cp app/build/outputs/apk/release/app-release.apk d-chat.apk
           cp app/build/outputs/apk/debug/app-debug.apk dracula-chat-debug.apk
           VER=$(grep -o 'versionName "[^"]*"' app/build.gradle | head -1 | cut -d'"' -f2)
           echo "shipping $VER"
-          gh release create "v$VER" dracula-chat.apk dracula-chat-debug.apk -n "دي شات $VER" -t "دي شات $VER"
+          gh release create "v$VER" dracula-chat.apk d-chat.apk dracula-chat-debug.apk -n "D CHAT $VER" -t "D CHAT $VER"
