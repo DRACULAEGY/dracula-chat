@@ -45,6 +45,8 @@ public class MainActivity extends android.app.Activity {
     private static final int REQ_FILE = 77;
     private PermissionRequest pendingRequest;
     private static final int REQ_MEDIA = 41;
+    private static final int REQ_NOTIFY = 43;
+    private static final int REQ_LOCATION = 44;
 
     // ---- app lock state ----
     private FrameLayout root;
@@ -153,6 +155,7 @@ public class MainActivity extends android.app.Activity {
         web.addJavascriptInterface(new LockBridge(), "NativeLock");
         web.addJavascriptInterface(new PushBridge(), "NativePush");
         web.addJavascriptInterface(new ContactsBridge(), "NativeContacts");
+        web.addJavascriptInterface(new PermBridge(), "NativePerms");
 
         // Ask for the whole set once, on first launch, instead of interrupting the user later
         // the first time they record a note, take a call or open their contacts.
@@ -437,6 +440,48 @@ public class MainActivity extends android.app.Activity {
     }
 
     /** JS bridge: the web app tells us when a call screen is up so the lock never blocks it. */
+    /** Notifications and location can only be granted through a real Android prompt; the page
+     *  cannot bring one up from JavaScript, so it asks this bridge instead and hears the answer. */
+    private class PermBridge {
+        @JavascriptInterface
+        public String state(final String kind) {
+            if ("notifications".equals(kind)) {
+                if (Build.VERSION.SDK_INT < 33) return "granted";
+                return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
+            }
+            if ("location".equals(kind)) {
+                boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                return (fine || coarse) ? "granted" : "denied";
+            }
+            return "unknown";
+        }
+
+        @JavascriptInterface
+        public void request(final String kind) {
+            runOnUiThread(() -> {
+                if ("notifications".equals(kind)) {
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+                    } else {
+                        answerPerm("notifications", true);
+                    }
+                    return;
+                }
+                if ("location".equals(kind)) {
+                    if (state("location").equals("granted")) { answerPerm("location", true); return; }
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+                    return;
+                }
+            });
+        }
+    }
+
+    private void answerPerm(final String kind, final boolean granted) {
+        if (web == null) return;
+        web.post(() -> web.evaluateJavascript("window.__onPerm && window.__onPerm(" + org.json.JSONObject.quote(kind) + "," + granted + ")", null));
+    }
+
     private class LockBridge {
         @JavascriptInterface
         public void setLockDelay(long ms) {
@@ -471,6 +516,16 @@ public class MainActivity extends android.app.Activity {
                 && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean stateLocationGranted(int[] results) {
+        boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        if (fine || coarse) return true;
+        if (results != null) {
+            for (int r : results) if (r == PackageManager.PERMISSION_GRANTED) return true;
+        }
+        return false;
+    }
+
     private void askMediaPermissions() {
         requestPermissions(new String[]{
                 Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, REQ_MEDIA);
@@ -479,6 +534,15 @@ public class MainActivity extends android.app.Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_NOTIFY) {
+            boolean ok = Build.VERSION.SDK_INT < 33
+                    || (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+            answerPerm("notifications", ok);
+        }
+        if (code == REQ_LOCATION) {
+            boolean ok = stateLocationGranted(results);
+            answerPerm("location", ok);
+        }
         if (code == 42) {
             boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
             web.evaluateJavascript("window.__onContacts && window.__onContacts(" + ok + ")", null);
