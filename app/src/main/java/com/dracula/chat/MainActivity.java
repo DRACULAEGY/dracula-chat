@@ -18,6 +18,7 @@ import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.net.Uri;
+import android.provider.Settings;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -449,12 +450,33 @@ public class MainActivity extends android.app.Activity {
                 if (Build.VERSION.SDK_INT < 33) return "granted";
                 return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
             }
+            if ("camera".equals(kind)) {
+                return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
+            }
+            if ("mic".equals(kind)) {
+                return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
+            }
             if ("location".equals(kind)) {
                 boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
                 boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
                 return (fine || coarse) ? "granted" : "denied";
             }
             return "unknown";
+        }
+
+        /** Android will not show a permission prompt twice once it has been refused; the only way
+         *  back is the app's own settings page, and the page cannot open that by itself. */
+        @JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    i.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                } catch (Exception e) {
+                    try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {}
+                }
+            });
         }
 
         @JavascriptInterface
