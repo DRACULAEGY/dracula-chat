@@ -234,6 +234,7 @@ public class MainActivity extends android.app.Activity {
     private void unlock() {
         unlocked = true;
         hiddenForCall = false;
+        prefs().edit().putLong("lastUnlockAt", System.currentTimeMillis()).apply();
         if (lockView != null) lockView.setVisibility(View.GONE);
     }
 
@@ -614,9 +615,16 @@ public class MainActivity extends android.app.Activity {
     protected void onResume() {
         super.onResume();
         web.evaluateJavascript("window.dchatOnResume&&window.dchatOnResume()", null);
+        // A quick trip out and back must not lock again: honour the delay he chose, counted from
+        // whichever is later — the moment he last unlocked, or the moment he left.
         long delay = lockDelayMs();
-        boolean away = delay >= 0 && pausedAt > 0 && (System.currentTimeMillis() - pausedAt) > delay;
-        if (!unlocked && !callActive && lockView != null && lockView.getVisibility() != View.VISIBLE) {
+        long now = System.currentTimeMillis();
+        long lastUnlock = prefs().getLong("lastUnlockAt", 0);
+        long since = Math.max(lastUnlock, pausedAt);
+        boolean away = delay >= 0 && since > 0 && (now - since) > delay;
+        if (!unlocked && !away && delay > 0 && hasPassword()) {
+            unlock();                      // still inside his window: stay open
+        } else if (!unlocked && !callActive && lockView != null && lockView.getVisibility() != View.VISIBLE) {
             lockView.setVisibility(View.VISIBLE);
         } else if (away && !callActive && hasPassword()) {
             showLock();
