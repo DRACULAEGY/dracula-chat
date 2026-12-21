@@ -21,6 +21,9 @@ cat "$OUT/p0-perms.log"
 sleep 3
 PROOF_PHONE=01000000032 timeout 90 node proof/cdp.mjs signin > "$OUT/p1-signin.log" 2>&1 || true
 cat "$OUT/p1-signin.log"
+# say exactly where the app stands after the attempt
+timeout 60 node proof/cdp.mjs eval-js "(() => { const act=[...document.querySelectorAll('.screen.active')].map(s=>s.id); return JSON.stringify({active:act, authErr:(document.getElementById('auth-error')||{}).textContent||'', hasName:!!document.getElementById('auth-name'), hasPhone:!!document.getElementById('auth-phone'), signedIn:!!(window.firebase && firebase.auth && firebase.auth().currentUser)}); })()" > "$OUT/p1b-where.log" 2>&1 || true
+cat "$OUT/p1b-where.log"
 sleep 8
 TOKEN=$(adb logcat -d | grep -o 'fcm token: [A-Za-z0-9_:.-]*' | tail -1 | sed 's/fcm token: //')
 [ -z "$TOKEN" ] && TOKEN=$(python3 proof/tokencheck.py 2>/dev/null | tail -1)

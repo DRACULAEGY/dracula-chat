@@ -1,0 +1,35 @@
+// Minimal service worker: makes the site installable and keeps the shell working offline.
+// Network first for everything on our own origin, cache only as a fallback, so a deploy is never
+// pinned behind a stale copy. Cross-origin traffic (Firebase, Google) is never touched.
+const CACHE = 'dchat-v19';
+const CORE = ['/', '/index.html', '/style.css?v=13', '/app.js?v=18', '/manifest.webmanifest',
+  '/icon-192.png', '/icon-512.png', '/icon-512-maskable.png'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).catch(() => {}).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/__/')) return;
+  e.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok && /\.(css|js|png|webmanifest|html)$/.test(url.pathname) || url.pathname === '/') {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('/index.html')))
+  );
+});
