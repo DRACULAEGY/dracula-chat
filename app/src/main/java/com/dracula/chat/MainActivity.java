@@ -39,6 +39,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -372,8 +373,10 @@ public class MainActivity extends android.app.Activity {
                 if (!a.equals(b)) { err.setText("الكلمتين مش زي بعض"); return; }
                 savePassword(a);
                 unlock();
+                Toast.makeText(MainActivity.this, "تم حفظ كلمة القفل", Toast.LENGTH_SHORT).show();
             } else {
                 if (checkPassword(a)) { unlock(); }
+                // (no toast on a plain unlock: the app opening is the confirmation)
                 else { err.setText("كلمة القفل غلط"); pw.setText(""); }
             }
         });
