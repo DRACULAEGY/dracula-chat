@@ -157,6 +157,7 @@ public class MainActivity extends android.app.Activity {
         web.addJavascriptInterface(new PushBridge(), "NativePush");
         web.addJavascriptInterface(new ContactsBridge(), "NativeContacts");
         web.addJavascriptInterface(new PermBridge(), "NativePerms");
+        web.addJavascriptInterface(new GalleryBridge(), "NativeGallery");
 
         // Ask for the whole set once, on first launch, instead of interrupting the user later
         // the first time they record a note, take a call or open their contacts.
@@ -199,6 +200,10 @@ public class MainActivity extends android.app.Activity {
     // ================= app lock =================
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+
+    private static String jsonSafe(String v) {
+        return v.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
 
     private static String sha(String s) {
         try {
@@ -546,6 +551,113 @@ public class MainActivity extends android.app.Activity {
         }
     }
 
+    /** JS bridge: the phone's own gallery, so the attach sheet can show every photo and video. */
+    private class GalleryBridge {
+        private Uri uriOf(long id, boolean video) {
+            return ContentUris.withAppendedId(video
+                    ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+        }
+
+        @JavascriptInterface
+        public boolean granted() {
+            if (Build.VERSION.SDK_INT >= 33) {
+                return checkSelfPermission("android.permission.READ_MEDIA_IMAGES") == PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission("android.permission.READ_MEDIA_VIDEO") == PackageManager.PERMISSION_GRANTED;
+            }
+            return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void ask() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        requestPermissions(new String[]{"android.permission.READ_MEDIA_IMAGES",
+                                "android.permission.READ_MEDIA_VIDEO"}, 43);
+                    } else {
+                        requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 43);
+                    }
+                }
+            });
+        }
+
+        /** Every image and video on the device, newest first, as JSON. */
+        @JavascriptInterface
+        public String list(int limit) {
+            StringBuilder out = new StringBuilder("[");
+            Cursor c = null;
+            try {
+                String[] cols = {MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE,
+                        MediaStore.Files.FileColumns.MIME_TYPE, MediaStore.Files.FileColumns.DATE_ADDED,
+                        MediaStore.Files.FileColumns.DISPLAY_NAME};
+                String sel = MediaStore.Files.FileColumns.MEDIA_TYPE + " IN (?,?)";
+                String[] args = {String.valueOf(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE),
+                        String.valueOf(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)};
+                c = getContentResolver().query(MediaStore.Files.getContentUri("external"), cols, sel, args,
+                        MediaStore.Files.FileColumns.DATE_ADDED + " DESC");
+                int n = 0;
+                while (c != null && c.moveToNext() && n < limit) {
+                    long id = c.getLong(0);
+                    int mt = c.getInt(1);
+                    String mime = c.getString(2) == null ? "" : c.getString(2);
+                    long added = c.getLong(3);
+                    String name = c.getString(4) == null ? "" : c.getString(4);
+                    if (n > 0) out.append(",");
+                    out.append("{\"id\":").append(id)
+                       .append(",\"video\":").append(mt == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+                       .append(",\"mime\":\"").append(jsonSafe(mime))
+                       .append("\",\"name\":\"").append(jsonSafe(name))
+                       .append("\",\"added\":").append(added).append("}");
+                    n++;
+                }
+            } catch (Exception e) {
+                Log.w("gallery", "list failed " + e.getMessage());
+            } finally {
+                if (c != null) c.close();
+            }
+            return out.append("]").toString();
+        }
+
+        /** A square thumbnail as a data URL, so the page never needs file access of its own. */
+        @JavascriptInterface
+        public String thumb(long id, boolean video, int size) {
+            try {
+                Bitmap bm = getContentResolver().loadThumbnail(uriOf(id, video), new Size(size, size), null);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                bm.compress(Bitmap.CompressFormat.JPEG, 78, bo);
+                return "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** The whole file as a data URL, for sending it as a message. */
+        @JavascriptInterface
+        public String data(long id, boolean video) {
+            try {
+                Uri u = uriOf(id, video);
+                InputStream in = getContentResolver().openInputStream(u);
+                if (in == null) return "";
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[64 * 1024];
+                int r;
+                int total = 0;
+                while ((r = in.read(buf)) > 0) {
+                    total += r;
+                    if (total > 12 * 1024 * 1024) { in.close(); return ""; }
+                    bo.write(buf, 0, r);
+                }
+                in.close();
+                String mime = getContentResolver().getType(u);
+                if (mime == null) mime = video ? "video/mp4" : "image/jpeg";
+                return "data:" + mime + ";base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+    }
+
     // ================= lifecycle =================
 
     private boolean hasMediaPermissions() {
@@ -579,6 +691,11 @@ public class MainActivity extends android.app.Activity {
         if (code == REQ_LOCATION) {
             boolean ok = stateLocationGranted(results);
             answerPerm("location", ok);
+        }
+        if (code == 43) {
+            boolean ok = false;
+            for (int r : results) if (r == PackageManager.PERMISSION_GRANTED) ok = true;
+            web.evaluateJavascript("window.__onGalleryPerm && window.__onGalleryPerm(" + ok + ")", null);
         }
         if (code == 42) {
             boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
