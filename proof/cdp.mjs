@@ -33,7 +33,7 @@ async function withCdp(fn) {
   try { return await fn(ev); } finally { ws.close(); }
 }
 
-const A = { phone: '01000000011', pass: 'test1234' };
+const A = { phone: process.env.PROOF_PHONE || '01000000011', pass: process.env.PROOF_PASS || 'test1234' };
 try {
   if (cmd === 'eval-js') {
     const expr = process.argv[3] || '1';
