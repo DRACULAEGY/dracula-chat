@@ -34,7 +34,6 @@ adb shell content query --uri content://media/external/images/media --projection
 
 PID=$(adb shell pidof com.dracula.chat | tr -d '\r')
 adb shell am start -n com.dracula.chat/.MainActivity; sleep 12
-adb shell input keyevent KEYCODE_BACK; sleep 1
 PID=$(adb shell pidof com.dracula.chat | tr -d '\r'); echo "pid $PID"
 adb forward --remove-all || true
 adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
