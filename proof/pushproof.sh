@@ -15,12 +15,18 @@ PID=$(adb shell pidof com.dracula.chat | tr -d '\r'); echo "pid $PID"
 adb forward --remove-all || true
 adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
 for i in 1 2 3 4 5; do curl -s --max-time 5 http://127.0.0.1:9222/json/version >/dev/null && break; sleep 2; done
-# the permission screen now comes before the sign-in form: clear it first
-timeout 60 node proof/cdp.mjs eval-js "(() => { const d=document.getElementById('perms-done'); if (d && document.querySelector('#screen-perms.active')) { d.click(); return 'perms done'; } return 'no perms screen'; })()" > "$OUT/p0-perms.log" 2>&1 || true
+# the permission screen comes before the sign-in form, and only after the web app has loaded:
+# wait for it, clear it, then sign in, and only then look for the home screen
+for i in $(seq 1 12); do
+  timeout 40 node proof/cdp.mjs eval-js "(() => { const d=document.getElementById('perms-done'); if (d && document.querySelector('#screen-perms.active')) { d.click(); return 'perms cleared'; } return 'waiting'; })()" > "$OUT/p0-perms.log" 2>&1 || true
+  grep -q 'perms cleared' "$OUT/p0-perms.log" && break
+  sleep 3
+done
 cat "$OUT/p0-perms.log"
-sleep 3
+sleep 2
 PROOF_PHONE=01000000032 timeout 90 node proof/cdp.mjs signin > "$OUT/p1-signin.log" 2>&1 || true
 cat "$OUT/p1-signin.log"
+sleep 6
 # say exactly where the app stands after the attempt
 timeout 60 node proof/cdp.mjs eval-js "(() => { const act=[...document.querySelectorAll('.screen.active')].map(s=>s.id); return JSON.stringify({active:act, authErr:(document.getElementById('auth-error')||{}).textContent||'', hasName:!!document.getElementById('auth-name'), hasPhone:!!document.getElementById('auth-phone'), signedIn:!!(window.firebase && firebase.auth && firebase.auth().currentUser)}); })()" > "$OUT/p1b-where.log" 2>&1 || true
 cat "$OUT/p1b-where.log"
