@@ -15,10 +15,15 @@ PID=$(adb shell pidof com.dracula.chat | tr -d '\r'); echo "pid $PID"
 adb forward --remove-all || true
 adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
 for i in 1 2 3 4 5; do curl -s --max-time 5 http://127.0.0.1:9222/json/version >/dev/null && break; sleep 2; done
+# the permission screen now comes before the sign-in form: clear it first
+timeout 60 node proof/cdp.mjs eval-js "(() => { const d=document.getElementById('perms-done'); if (d && document.querySelector('#screen-perms.active')) { d.click(); return 'perms done'; } return 'no perms screen'; })()" > "$OUT/p0-perms.log" 2>&1 || true
+cat "$OUT/p0-perms.log"
+sleep 3
 PROOF_PHONE=01000000032 timeout 90 node proof/cdp.mjs signin > "$OUT/p1-signin.log" 2>&1 || true
 cat "$OUT/p1-signin.log"
 sleep 8
 TOKEN=$(adb logcat -d | grep -o 'fcm token: [A-Za-z0-9_:.-]*' | tail -1 | sed 's/fcm token: //')
+[ -z "$TOKEN" ] && TOKEN=$(python3 proof/tokencheck.py 2>/dev/null | tail -1)
 echo "FCM_TOKEN=$TOKEN" | tee "$OUT/p2-token.txt"
 echo "last6=$(echo -n "$TOKEN" | tail -c 6)" | tee -a "$OUT/p2-token.txt"
 sleep 4
