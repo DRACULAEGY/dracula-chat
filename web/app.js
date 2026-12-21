@@ -88,9 +88,14 @@ function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
 }
+const TOP_LEVEL = ['#screen-home', '#screen-groups', '#screen-contacts', '#screen-settings', '#screen-profile'];
 function show(screen) {
-  document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
-  $(screen).classList.add('active');
+  document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active', 'back'));
+  const target = $(screen);
+  if (!target) return;
+  // going back to a tab slides down, opening anything slides up
+  if (TOP_LEVEL.indexOf(screen) >= 0) target.classList.add('back');
+  target.classList.add('active');
   // lets the wide layout keep the conversation list beside an open chat
   document.body.dataset.screen = screen;
 }
@@ -659,49 +664,12 @@ async function renderContacts() {
 }
 
 function showContacts() {
-  $('#contacts-screen').hidden = false;
-  show('#contacts-screen');
-  $('#contacts-list').innerHTML = '';
+  show('#screen-contacts');
+  // the tab renderer owns the list: directory first, then the phone's own address book
+  if (typeof window.__tgRenderContacts === 'function') { window.__tgRenderContacts(); return; }
   const state = $('#contacts-state');
-  state.hidden = true;
-  if (!window.NativeContacts) {
-    state.hidden = false;
-    state.innerHTML = '<p>جهات الاتصال بتتقرأ من التطبيق نفسه. افتح D CHAT من الموبايل وهتلاقي القايمة هنا.</p>';
-    return;
-  }
-  const takeList = () => {
-    let raw;
-    try { raw = window.NativeContacts.list(); } catch (e) { raw = null; }
-    if (Array.isArray(raw)) contactsCache = raw;
-    else if (typeof raw === 'string') { try { contactsCache = JSON.parse(raw || '[]'); } catch (e) { contactsCache = []; } }
-    else contactsCache = contactsCache || [];
-  };
-  const renderNow = () => { takeList(); return renderContacts(); };
-  window.__onContacts = async (granted) => {
-    if (granted === false) {
-      state.hidden = false;
-      state.innerHTML = '<p>محتاج إذن جهات الاتصال علشان أعرضها.</p><button class="btn primary" id="contacts-retry" type="button">جرّب تاني</button>';
-      const btn = $('#contacts-retry');
-      if (btn) btn.addEventListener('click', () => window.NativeContacts.request());
-      return;
-    }
-    await renderNow();
-  };
-  window.NativeContacts.request();
-  // If the app shell never calls back, read the list directly rather than leaving a blank screen.
-  setTimeout(() => {
-    if (document.querySelector('#contacts-list').children.length) return;
-    renderNow().then(() => {
-      if (!document.querySelector('#contacts-list').children.length) {
-        state.hidden = false;
-        state.innerHTML = '<p>مقدرناش نقرا جهات الاتصال من الجهاز.</p><button class="btn primary" id="contacts-retry3" type="button">جرّب تاني</button>';
-        const b = $('#contacts-retry3');
-        if (b) b.addEventListener('click', showContacts);
-      }
-    });
-  }, 3000);
+  if (state) state.hidden = true;
 }
-
 $('#contacts-back').addEventListener('click', () => show('#screen-home'));
 
 $('#search-input').addEventListener('input', renderChats);
@@ -831,6 +799,7 @@ async function openProfileModal() {
     });
     myProfile = Object.assign({}, myProfile, { autoReply: { on: $('#prof-autoreply').checked, text: ($('#prof-autoreply-text').value || '').trim().slice(0, 300) }, autoArchive: { days: Number(($('#auto-archive') || {}).value || 0) } });
     renderChats();
+    try { await setDoc(doc(db, 'users', me.uid), { visibility: $('#priv-visibility').value || 'all' }, { merge: true }); } catch (e) {}
     if (phone.length >= 10) await reservePhone(phone, me.uid);
     await updateProfile(auth.currentUser, { displayName: name });
     closeModal(); toast('اتحفظ');
@@ -3918,11 +3887,12 @@ async function openInAppCamera(kind, keepFacing) {
   video.play().catch(() => {});
   if (kind === 'video') {
     const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const st = camState;                    // the overlay clears camState while the recorder is still flushing
     camState.rec = rec;
-    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) camState.chunks.push(ev.data); };
+    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) st.chunks.push(ev.data); };
     rec.onstop = async () => {
-      const blob = new Blob(camState ? camState.chunks : [], { type: 'video/webm' });
-      clearInterval(camState ? camState.timer : null);
+      const blob = new Blob(st.chunks, { type: 'video/webm' });
+      clearInterval(st.timer);
       closeInAppCamera();
       if (!blob.size || blob.size < 2000) return toast('الفيديو قصير أوي');
       if (blob.size > CAM_VIDEO_MAX_BYTES) return toast('الفيديو طويل — خليه أقصر من ١٠ ثواني');
@@ -4682,29 +4652,111 @@ setInterval(tgDropEmptyBubbles, 1500);
   const fab = document.getElementById('fab-new');
   if (fab) fab.addEventListener('click', () => { const b = document.getElementById('new-chat-btn'); if (b) b.click(); });
 
-  /* contacts tab: everyone the app knows about, straight from the chats */
-  function tgRenderContacts() {
+  /* contacts tab: every registered account in the app, plus the phone's own address book.
+     The directory is read straight from users/{uid} (any signed-in account may read it);
+     a person who set «الظهور» to chats-only shows up only to people they already talk to. */
+  let DIR = { at: 0, rows: [] };
+  function talkedTo(uid) {
+    return (allChats || []).some((c) => (c.members || []).indexOf(uid) >= 0);
+  }
+  async function loadDirectory(force) {
+    if (!force && DIR.rows.length && Date.now() - DIR.at < 60000) return DIR.rows;
+    let rows = [];
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), limit(300)));
+      snap.forEach((d) => {
+        const u = d.data() || {};
+        const uid = d.id;
+        if (!uid || uid === me.uid) return;
+        const phone = normPhone(u.phone || '');
+        const name = (u.name || '').trim();
+        if (!name && !phone) return;                       // a bare shell document, nothing to show
+        if (u.visibility === 'chats' && !talkedTo(uid)) return;
+        rows.push({ uid, name: name || prettyPhone(phone), phone, photoURL: u.photoURL || '', onApp: true, lastSeen: u.lastSeen || null });
+      });
+    } catch (e) { console.warn('directory', e); }
+    rows.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+    DIR = { at: Date.now(), rows };
+    return rows;
+  }
+  function deviceContacts() {
+    let raw = null;
+    try { raw = window.NativeContacts ? window.NativeContacts.list() : null; } catch (e) { raw = null; }
+    let arr = [];
+    if (Array.isArray(raw)) arr = raw;
+    else if (typeof raw === 'string') { try { arr = JSON.parse(raw || '[]'); } catch (e) { arr = []; } }
+    return arr.filter((c) => normPhone(c.phone || '').length >= 10).map((c) => ({
+      uid: '', name: (c.name || '').trim() || prettyPhone(normPhone(c.phone)), phone: normPhone(c.phone), photoURL: '', onApp: false,
+    }));
+  }
+  function contactRow(c, note) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const pic = document.createElement('div');
+    pic.className = 'pic';
+    if (c.photoURL) { const im = document.createElement('img'); im.src = c.photoURL; im.alt = ''; im.style.cssText = 'width:100%;height:100%;object-fit:cover'; pic.appendChild(im); }
+    else pic.textContent = (c.name || '?').trim().charAt(0).toUpperCase();
+    const body = document.createElement('div');
+    body.className = 'body';
+    const nameLine = document.createElement('div');
+    nameLine.className = 'name';
+    nameLine.appendChild(document.createTextNode(c.name || ''));
+    if (c.onApp) { const b = document.createElement('span'); b.className = 'on-app'; b.textContent = 'على D CHAT'; nameLine.appendChild(b); }
+    const sub = document.createElement('div');
+    sub.className = 'last muted small';
+    sub.textContent = c.phone ? prettyPhone(c.phone) : (note || '');
+    body.appendChild(nameLine); body.appendChild(sub);
+    row.appendChild(pic); row.appendChild(body);
+    row.addEventListener('click', async () => {
+      if (c.uid) {
+        const id = [me.uid, c.uid].sort().join('_');
+        rememberContact(c.uid);
+        try {
+          await setDoc(doc(db, 'chats', id), { members: [me.uid, c.uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+        } catch (e) { console.warn('open chat', e); }
+        openChat(id, c.uid, c.name || prettyPhone(c.phone));
+      } else {
+        openModal('مش على D CHAT', '<p class="muted small">' + esc(c.name || '') + ' — ' + prettyPhone(c.phone) + ' مش مسجل في التطبيق. عايز تدعوه؟</p>', 'ابعت دعوة', async () => {
+          closeModal();
+          await setDoc(doc(db, 'users', me.uid), { invites: arrayUnion({ phone: c.phone, name: c.name || '', at: Date.now() }) }, { merge: true });
+          toast('اتحفظت في قايمة الدعوات');
+        });
+      }
+    });
+    return row;
+  }
+  function sectionTitle(text) {
+    const d = document.createElement('div');
+    d.className = 'muted small';
+    d.style.cssText = 'padding:14px 16px 4px;font-weight:700;letter-spacing:.2px';
+    d.textContent = text;
+    return d;
+  }
+  async function tgRenderContacts() {
     const list = document.getElementById('contacts-list');
     if (!list) return;
-    const q = ((document.getElementById('contacts-search') || {}).value || '').trim();
-    const seen = new Set();
-    const rows = [];
-    (allChats || []).forEach((c) => {
-      const uid = (c.members || []).find((u) => u !== me.uid);
-      if (!uid || seen.has(uid)) return;
-      seen.add(uid);
-      rows.push({ uid, c });
-    });
-    list.innerHTML = rows.length ? '' : '<p class="muted small" style="padding:18px;text-align:center">لسه مفيش حد في المحادثات</p>';
-    rows.forEach(({ uid, c }) => {
-      const row = document.createElement('div');
-      row.className = 'row';
-      const name = c.title || c.name || prettyPhone((c.members || []).length ? '' : '');
-      row.innerHTML = '<div class="pic">' + esc(initial(name || 'م')) + '</div><div class="body"><div class="name">' + esc(name || 'محادثة') + '</div><div class="prev muted small">' + esc(c.lastMessage || '') + '</div></div>';
-      if (q && (name || '').indexOf(q) < 0) return;
-      row.addEventListener('click', () => { if (typeof openChat === 'function') openChat(c.id, uid, name, null); });
-      list.appendChild(row);
-    });
+    const q = ((document.getElementById('contacts-search') || {}).value || '').trim().toLowerCase();
+    const qd = digits(q);
+    list.innerHTML = '<p class="muted small" style="padding:18px;text-align:center">بجيب جهات الاتصال…</p>';
+    const [dir] = await Promise.all([loadDirectory(false)]);
+    const known = new Map(dir.map((u) => [u.phone, u]));
+    const dev = deviceContacts().filter((c) => !known.has(c.phone));
+    const match = (c) => !q || (c.name || '').toLowerCase().indexOf(q) >= 0 || (qd.length >= 3 && c.phone.indexOf(qd) >= 0);
+    const onApp = dir.filter(match);
+    const onPhone = dev.filter(match);
+    list.innerHTML = '';
+    if (!onApp.length && !onPhone.length) {
+      list.innerHTML = '<p class="muted small" style="padding:18px;text-align:center">' + (q ? 'مفيش حد بالاسم ده' : 'مفيش حد لسه — أول ما حد يسجل في التطبيق هتلاقيه هنا') + '</p>';
+      return;
+    }
+    if (onApp.length) {
+      list.appendChild(sectionTitle('على D CHAT (' + onApp.length + ')'));
+      onApp.slice(0, 300).forEach((c) => list.appendChild(contactRow(c)));
+    }
+    if (onPhone.length) {
+      list.appendChild(sectionTitle('من جهازك (' + onPhone.length + ')'));
+      onPhone.slice(0, 300).forEach((c) => list.appendChild(contactRow(c)));
+    }
   }
   /* groups tab: only his group chats, with their own unread count */
   function tgRenderGroups() {

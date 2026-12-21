@@ -158,14 +158,6 @@
     <p class="muted small">اضغط + واكتب رقم الموبايل عشان تبدأ.</p>
   </div>
 </section>
-  <section id="contacts-screen" class="screen">
-    <header class="topbar">
-      <button id="contacts-back" class="icon-btn" aria-label="رجوع">‹</button>
-      <div class="topbar-title"><h2>جهات الاتصال</h2><span class="muted small">اللي عندهم التطبيق عليهم علامة</span></div>
-    </header>
-    <main id="contacts-list" class="list"></main>
-    <div id="contacts-state" class="empty" hidden></div>
-  </section>
 
 <!-- ============ CHAT ============ -->
 <section id="screen-chat" class="screen">
@@ -183,9 +175,13 @@
     <button id="chat-menu-btn" class="pill-round round-menu" aria-label="كل الخيارات">
       <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 5a1.7 1.7 0 1 1 0 3.4A1.7 1.7 0 0 1 12 5zm0 5.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zm0 5.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4z"/></svg>
     </button>
-    <div class="chat-actions" hidden>
-      <button id="audio-call-btn" type="button"></button>
-      <button id="video-call-btn" type="button"></button>
+    <div class="chat-actions">
+      <button id="audio-call-btn" class="pill-round" type="button" aria-label="مكالمة صوت">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .8-.2 1l-2.3 2.2z"/></svg>
+      </button>
+      <button id="video-call-btn" class="pill-round" type="button" aria-label="مكالمة فيديو">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -488,7 +484,7 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="app.js?v=44"></script>
+<script type="module" src="app.js?v=51"></script>
 <nav id="tabbar" class="tabbar">
   <button class="tab on" data-tab="chats" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg><span class="tab-badge" id="tab-unread" hidden>0</span></span>
@@ -531,6 +527,7 @@
   </header>
   <div class="searchbar"><input id="contacts-search" type="search" placeholder="ابحث في جهات الاتصال"></div>
   <main id="contacts-list" class="list"></main>
+  <div id="contacts-state" class="empty" hidden></div>
 </section>
 
 <section id="screen-settings" class="screen">

@@ -460,21 +460,49 @@ body[data-screen="#screen-chat"] #screen-home .topbar-title span{display:none}
    accent #3390ec; whatsapp dark out #005c4b, light out #d9fdd3.
    ======================================================================= */
 html[data-skin="telegram"][data-theme="dark"]{
+  --tg-window:#0e1621; --tg-panel:#17212b; --tg-in:#182533; --tg-out:#2b5278;
+  --tg-accent:#5288c1; --tg-line:rgba(255,255,255,.06);
+  --tg-fg:#e9edf2; --tg-fg2:#cfdbe6; --tg-muted:#7d8e9e; --tg-muted2:#8ea7bd;
+  --tg-chip:#1c2733; --tg-chip2:#1d2a36; --tg-input:#0f1a24; --tg-hover:#202c38;
+  --tg-panel-96:rgba(30,42,54,.96); --tg-panel-94:rgba(23,33,43,.94);
+  --tg-panel-86:rgba(23,33,43,.86); --tg-panel-72:rgba(23,33,43,.72);
+  --tg-grip:#3d4a57; --tg-bubble-r:18px;
   --bg:#0e1621; --bg2:#17212b; --panel:#17212b; --card:#17212b; --line:#0b131c;
   --txt:#ffffff; --muted:#708499; --brand:#5288c1; --brand2:#3390ec;
   --bubble-in:#182533; --bubble-out:#2b5278; --out-fg:#ffffff; --radius:12px;
 }
 html[data-skin="telegram"][data-theme="light"]{
+  --tg-window:#ffffff; --tg-panel:#ffffff; --tg-in:#ffffff; --tg-out:#effdde;
+  --tg-accent:#3390ec; --tg-line:#e4e9ee;
+  --tg-fg:#000000; --tg-fg2:#1f2b36; --tg-muted:#707579; --tg-muted2:#8a939b;
+  --tg-chip:#f1f3f5; --tg-chip2:#f1f3f5; --tg-input:#f1f3f5; --tg-hover:#eaeef2;
+  --tg-panel-96:rgba(255,255,255,.96); --tg-panel-94:rgba(255,255,255,.94);
+  --tg-panel-86:rgba(255,255,255,.92); --tg-panel-72:rgba(255,255,255,.86);
+  --tg-grip:#d6dde3; --tg-bubble-r:18px;
   --bg:#ffffff; --bg2:#f4f4f5; --panel:#ffffff; --card:#ffffff; --line:#e4e9ee;
   --txt:#000000; --muted:#707579; --brand:#3390ec; --brand2:#3390ec;
   --bubble-in:#ffffff; --bubble-out:#effdde; --out-fg:#000000; --radius:12px;
 }
 html[data-skin="whatsapp"][data-theme="dark"]{
+  --tg-window:#0b141a; --tg-panel:#202c33; --tg-in:#202c33; --tg-out:#005c4b;
+  --tg-accent:#00a884; --tg-line:rgba(255,255,255,.06);
+  --tg-fg:#e9edef; --tg-fg2:#d1d7db; --tg-muted:#8696a0; --tg-muted2:#8696a0;
+  --tg-chip:#202c33; --tg-chip2:#2a3942; --tg-input:#2a3942; --tg-hover:#2a3942;
+  --tg-panel-96:rgba(32,44,51,.96); --tg-panel-94:rgba(32,44,51,.94);
+  --tg-panel-86:rgba(32,44,51,.88); --tg-panel-72:rgba(32,44,51,.8);
+  --tg-grip:#3b4a54; --tg-bubble-r:8px;
   --bg:#0b141a; --bg2:#111b21; --panel:#202c33; --card:#202c33; --line:#0b141a;
   --txt:#e9edef; --muted:#8696a0; --brand:#00a884; --brand2:#00a884;
   --bubble-in:#202c33; --bubble-out:#005c4b; --out-fg:#e9edef; --radius:8px;
 }
 html[data-skin="whatsapp"][data-theme="light"]{
+  --tg-window:#efeae2; --tg-panel:#ffffff; --tg-in:#ffffff; --tg-out:#d9fdd3;
+  --tg-accent:#00a884; --tg-line:#e9edef;
+  --tg-fg:#111b21; --tg-fg2:#3b4a54; --tg-muted:#667781; --tg-muted2:#667781;
+  --tg-chip:#f0f2f5; --tg-chip2:#f0f2f5; --tg-input:#f0f2f5; --tg-hover:#e9edef;
+  --tg-panel-96:rgba(255,255,255,.96); --tg-panel-94:rgba(255,255,255,.94);
+  --tg-panel-86:rgba(255,255,255,.92); --tg-panel-72:rgba(255,255,255,.86);
+  --tg-grip:#d1d7db; --tg-bubble-r:8px;
   --bg:#efeae2; --bg2:#f0f2f5; --panel:#ffffff; --card:#ffffff; --line:#e9edef;
   --txt:#111b21; --muted:#667781; --brand:#00a884; --brand2:#00a884;
   --bubble-in:#ffffff; --bubble-out:#d9fdd3; --out-fg:#111b21; --radius:8px;
@@ -554,12 +582,14 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
    incoming #182533, outgoing #2b5278, accent #5288c1. */
 
 :root{
-  --tg-window:#0e1621;
-  --tg-panel:#17212b;
-  --tg-in:#182533;
-  --tg-out:#2b5278;
-  --tg-accent:#5288c1;
-  --tg-line:rgba(255,255,255,.06);
+  /* the default look, until the skin/theme layer below overrides it */
+  --tg-window:#0e1621; --tg-panel:#17212b; --tg-in:#182533; --tg-out:#2b5278;
+  --tg-accent:#5288c1; --tg-line:rgba(255,255,255,.06);
+  --tg-fg:var(--tg-fg); --tg-fg2:var(--tg-fg2); --tg-muted:var(--tg-muted); --tg-muted2:var(--tg-muted2);
+  --tg-chip:var(--tg-chip); --tg-chip2:var(--tg-chip2); --tg-input:var(--tg-input); --tg-hover:var(--tg-hover);
+  --tg-panel-96:var(--tg-panel-96); --tg-panel-94:var(--tg-panel-94);
+  --tg-panel-86:var(--tg-panel-86); --tg-panel-72:var(--tg-panel-72);
+  --tg-grip:var(--tg-grip); --tg-bubble-r:18px;
 }
 
 /* ---- chat screen: wallpaper behind everything ---- */
@@ -571,18 +601,18 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
   display:flex; align-items:center; gap:8px;
 }
 #screen-chat .topbar .peer{ display:none; }
-#screen-chat .topbar .chat-actions{ display:none; }
+#screen-chat .topbar .chat-actions{ display:flex; gap:8px; flex:0 0 auto; }
 .pill-round{
   width:40px; height:40px; min-width:40px; border-radius:50%; border:0;
-  background:rgba(23,33,43,.94); color:#e9edf2; display:flex;
+  background:var(--tg-panel-94); color:var(--tg-fg); display:flex;
   align-items:center; justify-content:center; backdrop-filter:blur(8px);
 }
-.pill-round:active{ background:#22303d; }
+.pill-round:active{ background:var(--tg-hover); }
 .peer-pill{
   flex:1; min-width:0; height:44px; border-radius:22px; border:0;
-  background:rgba(23,33,43,.94); backdrop-filter:blur(8px);
+  background:var(--tg-panel-94); backdrop-filter:blur(8px);
   display:flex; align-items:center; gap:10px; padding:0 14px 0 6px;
-  color:#e9edf2; text-align:start;
+  color:var(--tg-fg); text-align:start;
 }
 .peer-pill .pp-av{
   width:34px; height:34px; border-radius:50%; object-fit:cover; flex:0 0 34px;
@@ -592,7 +622,7 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 .peer-pill .pp-av img{ width:100%; height:100%; object-fit:cover; }
 .peer-pill .pp-txt{ min-width:0; display:flex; flex-direction:column; }
 .peer-pill .pp-name{ font-size:15px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.peer-pill .pp-state{ font-size:12px; color:#7d8e9e; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.peer-pill .pp-state{ font-size:12px; color:var(--tg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 #screen-chat .messages{
   background-color:var(--tg-window);
@@ -606,11 +636,11 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 /* empty state card */
 .chat-empty{
   position:absolute; left:50%; top:44%; transform:translate(-50%,-50%);
-  width:min(300px, 74vw); border-radius:16px; background:rgba(23,33,43,.86);
+  width:min(300px, 74vw); border-radius:16px; background:var(--tg-panel-86);
   backdrop-filter:blur(3px); padding:22px 18px 16px; text-align:center;
-  color:#c6d2de; font-size:14.5px; line-height:1.7; z-index:1;
+  color:var(--tg-fg2); font-size:14.5px; line-height:1.7; z-index:1;
 }
-.chat-empty b{ display:block; color:#e9edf2; font-size:15px; margin-bottom:8px; }
+.chat-empty b{ display:block; color:var(--tg-fg); font-size:15px; margin-bottom:8px; }
 .chat-empty .ce-art{ margin:14px auto 0; width:120px; height:96px; }
 .chat-empty[hidden]{ display:none; }
 
@@ -622,12 +652,12 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 }
 #composer #msg-input{
   background:transparent; border:0; box-shadow:none; flex:1; min-width:0;
-  font-size:15px; padding:10px 6px; color:#e9edf2;
+  font-size:15px; padding:10px 6px; color:var(--tg-fg);
 }
-#composer #msg-input::placeholder{ color:#6b7b8a; }
+#composer #msg-input::placeholder{ color:var(--tg-muted2); }
 #composer .attach-btn{
   width:38px; height:38px; border-radius:50%; background:transparent; border:0;
-  color:#8ea7bd; display:flex; align-items:center; justify-content:center;
+  color:var(--tg-muted2); display:flex; align-items:center; justify-content:center;
 }
 #composer .attach-btn:active{ background:rgba(255,255,255,.06); }
 #composer .mic-circle, #composer .send-btn{
@@ -647,7 +677,7 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 #attach-sheet.open{ transform:translateY(0); }
 #attach-sheet[hidden]{ display:none; }
 .attach-grip{
-  width:44px; height:4px; border-radius:2px; background:#3d4a57; margin:4px auto 10px;
+  width:44px; height:4px; border-radius:2px; background:var(--tg-grip); margin:4px auto 10px;
   flex:0 0 auto; position:relative; touch-action:none; cursor:grab;
 }
 .attach-grip::after{ content:''; position:absolute; left:-60px; right:-60px; top:-14px; bottom:-14px; }
@@ -656,13 +686,13 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
   display:grid; grid-template-columns:repeat(3,1fr); grid-auto-rows:min-content;
   gap:2px; padding:0 2px; align-content:start;
 }
-.attach-empty{ grid-column:1 / -1; margin:14px 4px; color:#8696a0; font-size:13px; text-align:center; }
+.attach-empty{ grid-column:1 / -1; margin:14px 4px; color:var(--tg-muted); font-size:13px; text-align:center; }
 .attach-tile{
   position:relative; aspect-ratio:1/1; border:0; padding:0; overflow:hidden;
-  background:#0f1a24; display:flex; align-items:center; justify-content:center;
+  background:var(--tg-input); display:flex; align-items:center; justify-content:center;
 }
 .attach-tile img{ width:100%; height:100%; object-fit:cover; }
-.attach-tile.cam{ background:#1d2a36; color:#cfdbe6; }
+.attach-tile.cam{ background:var(--tg-chip2); color:var(--tg-fg2); }
 .attach-tile .pick{
   position:absolute; top:6px; right:6px; width:20px; height:20px; border-radius:50%;
   border:2px solid rgba(255,255,255,.85); background:transparent;
@@ -679,8 +709,8 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 }
 .attach-bar::-webkit-scrollbar{ display:none; }
 .attach-pill{
-  flex:0 0 auto; height:42px; border-radius:21px; border:0; background:#1d2a36;
-  color:#cfdbe6; display:flex; align-items:center; gap:8px; padding:0 12px;
+  flex:0 0 auto; height:42px; border-radius:21px; border:0; background:var(--tg-chip2);
+  color:var(--tg-fg2); display:flex; align-items:center; gap:8px; padding:0 12px;
   font-size:13.5px; font-weight:600;
 }
 .attach-pill svg{ width:20px; height:20px; }
@@ -698,15 +728,15 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 @keyframes ctxIn{ from{ transform:translateY(12px); opacity:0 } to{ transform:none; opacity:1 } }
 .ctx-panel[hidden]{ display:none; }
 .ctx-row{
-  width:100%; border:0; background:transparent; color:#e9edf2;
+  width:100%; border:0; background:transparent; color:var(--tg-fg);
   display:flex; align-items:center; gap:16px; padding:14px 18px; font-size:15px;
   text-align:start;
 }
-.ctx-row:active{ background:#202c38; }
-.ctx-row .ci{ width:22px; height:22px; flex:0 0 22px; color:#8ea7bd; display:flex; align-items:center; justify-content:center; }
+.ctx-row:active{ background:var(--tg-hover); }
+.ctx-row .ci{ width:22px; height:22px; flex:0 0 22px; color:var(--tg-muted2); display:flex; align-items:center; justify-content:center; }
 .ctx-row.danger{ color:#f0777a; }
 .ctx-row.danger .ci{ color:#f0777a; }
-.ctx-row .cv{ margin-inline-start:auto; color:#7d8e9e; font-size:13px; }
+.ctx-row .cv{ margin-inline-start:auto; color:var(--tg-muted); font-size:13px; }
 .ctx-sep{ height:1px; background:var(--tg-line); margin:2px 0; }
 
 /* ---- saved messages screen ---- */
@@ -723,15 +753,15 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 }
 .saved-bubble{
   background:var(--tg-in); border-radius:14px; padding:10px 12px 8px;
-  color:#e9edf2; font-size:14.5px; line-height:1.65; margin-bottom:10px;
+  color:var(--tg-fg); font-size:14.5px; line-height:1.65; margin-bottom:10px;
   box-shadow:0 1px 1px rgba(0,0,0,.18); white-space:pre-wrap; word-break:break-word;
 }
-.saved-bubble .sf{ display:flex; align-items:center; gap:10px; margin-top:6px; color:#7d8e9e; font-size:12px; }
+.saved-bubble .sf{ display:flex; align-items:center; gap:10px; margin-top:6px; color:var(--tg-muted); font-size:12px; }
 .saved-bubble .sf .spacer{ flex:1; }
 .saved-fab{
   position:fixed; left:16px; bottom:calc(env(safe-area-inset-bottom, 0px) + 20px);
   width:52px; height:52px; border-radius:50%; border:0; background:var(--tg-panel);
-  color:#e9edf2; display:flex; align-items:center; justify-content:center;
+  color:var(--tg-fg); display:flex; align-items:center; justify-content:center;
   box-shadow:0 8px 20px rgba(0,0,0,.45); z-index:7;
 }
 .saved-avatar{ background:var(--tg-accent); }
@@ -746,20 +776,20 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
   font-weight:700; display:flex; align-items:center; justify-content:center; overflow:hidden;
 }
 .prof-av img{ width:100%; height:100%; object-fit:cover; }
-.prof-name{ text-align:center; font-size:20px; font-weight:700; color:#e9edf2; }
-.prof-state{ text-align:center; color:#7d8e9e; font-size:13px; margin-top:4px; }
+.prof-name{ text-align:center; font-size:20px; font-weight:700; color:var(--tg-fg); }
+.prof-state{ text-align:center; color:var(--tg-muted); font-size:13px; margin-top:4px; }
 .prof-actions{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:18px 0 14px; }
 .prof-act{
-  border:0; background:#1c2733; border-radius:12px; color:#cfdbe6;
+  border:0; background:var(--tg-chip); border-radius:12px; color:var(--tg-fg2);
   padding:12px 4px 10px; display:flex; flex-direction:column; align-items:center; gap:6px;
   font-size:12px; font-weight:600;
 }
 .prof-act svg{ width:22px; height:22px; }
-.prof-card{ background:#1c2733; border-radius:14px; overflow:hidden; }
+.prof-card{ background:var(--tg-chip); border-radius:14px; overflow:hidden; }
 .prof-row{ display:flex; align-items:baseline; justify-content:space-between; padding:12px 14px; }
 .prof-row + .prof-row{ border-top:1px solid var(--tg-line); }
-.prof-row b{ color:#e9edf2; font-size:15px; font-weight:500; direction:ltr; }
-.prof-row span{ color:#7d8e9e; font-size:12px; }
+.prof-row b{ color:var(--tg-fg); font-size:15px; font-weight:500; direction:ltr; }
+.prof-row span{ color:var(--tg-muted); font-size:12px; }
 
 /* ---- emoji panel ---- */
 #emoji-panel{
@@ -772,12 +802,12 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 .emoji-cats button{ border:0; background:transparent; font-size:19px; opacity:.55; }
 .emoji-cats button.on{ opacity:1; }
 .emoji-search{ padding:8px 10px; }
-.emoji-search input{ width:100%; border:0; border-radius:10px; background:#0f1a24; color:#e9edf2; padding:9px 12px; font-size:14px; }
+.emoji-search input{ width:100%; border:0; border-radius:10px; background:var(--tg-input); color:var(--tg-fg); padding:9px 12px; font-size:14px; }
 .emoji-grid{ display:grid; grid-template-columns:repeat(8,1fr); gap:2px; padding:4px 8px 8px; max-height:34vh; overflow-y:auto; }
 .emoji-grid button{ border:0; background:transparent; font-size:23px; padding:4px 0; }
 .emoji-tabs{ display:flex; border-top:1px solid var(--tg-line); }
-.emoji-tabs button{ flex:1; border:0; background:transparent; color:#8ea7bd; padding:11px 0; font-size:13px; font-weight:600; }
-.emoji-tabs button.on{ color:#e9edf2; }
+.emoji-tabs button{ flex:1; border:0; background:transparent; color:var(--tg-muted2); padding:11px 0; font-size:13px; font-weight:600; }
+.emoji-tabs button.on{ color:var(--tg-fg); }
 
 /* peer pill avatar fallback */
 .pp-av{ position:relative; }
@@ -802,9 +832,9 @@ html[data-skin] .msg .t{
 }
 html[data-skin] .msg .tick{ float:left; margin-top:6px; }
 #composer #quick-btn{ display:none; }
-#screen-chat .peer-pill{ background:rgba(30,42,54,.96); }
-#screen-chat .pill-round{ background:rgba(30,42,54,.96); }
-#attach-sheet{ background:#17212b; }
+#screen-chat .peer-pill{ background:var(--tg-panel-96); }
+#screen-chat .pill-round{ background:var(--tg-panel-96); }
+#attach-sheet{ background:var(--tg-panel); }
 
 /* time and tick sit inline after the last word, like Telegram */
 html[data-skin] .msg .t{
@@ -822,7 +852,7 @@ html[data-skin] #composer{
   padding:6px !important;
 }
 html[data-skin] .day{
-  align-self:center; background:rgba(23,33,43,.72); color:#9db0c2;
+  align-self:center; background:var(--tg-panel-72); color:var(--tg-muted);
   border-radius:11px; padding:3px 12px; font-size:12px; margin:6px 0 2px;
 }
 
@@ -843,9 +873,9 @@ html[data-skin] .day{
 .peer-pill .pp-state{ font-size:12.5px; }
 #screen-chat .pill-round{ width:44px; height:44px; min-width:44px; }
 html[data-skin] #screen-chat .messages{ background-size:480px 480px; }
-html[data-skin] .msg{ font-size:15px; line-height:1.55; padding:8px 12px 6px; border-radius:16px; }
-html[data-skin] .msg.them{ background:#182533; }
-html[data-skin] .msg.me{ background:#2b5278; }
+html[data-skin] .msg{ font-size:15px; line-height:1.55; padding:8px 12px 6px; border-radius:var(--tg-bubble-r); }
+html[data-skin] .msg.them{ background:var(--tg-in); color:var(--tg-fg); }
+html[data-skin] .msg.me{ background:var(--tg-out); color:var(--out-fg); }
 html[data-skin] #composer{ min-height:54px; }
 
 /* --- fixes after his review of the comparisons --- */
@@ -884,17 +914,17 @@ html[data-skin] #composer{ min-height:54px; }
 .emoji-cats{ direction:ltr; gap:14px; }
 .emoji-cats button svg{ width:21px; height:21px; display:block; }
 .emoji-search{ position:relative; }
-.emoji-search svg{ position:absolute; top:50%; transform:translateY(-50%); left:20px; width:18px; height:18px; color:#7d8e9e; }
+.emoji-search svg{ position:absolute; top:50%; transform:translateY(-50%); left:20px; width:18px; height:18px; color:var(--tg-muted); }
 .emoji-search input{ padding:9px 12px 9px 40px; }
 .emoji-tabs{ position:relative; }
-.emoji-tabs .emoji-close{ position:absolute; right:10px; top:50%; transform:translateY(-50%); width:30px; height:30px; min-width:30px; flex:0 0 30px; border-radius:50%; background:#0f1a24; color:#cfdbe6; display:flex; align-items:center; justify-content:center; }
+.emoji-tabs .emoji-close{ position:absolute; right:10px; top:50%; transform:translateY(-50%); width:30px; height:30px; min-width:30px; flex:0 0 30px; border-radius:50%; background:var(--tg-input); color:var(--tg-fg2); display:flex; align-items:center; justify-content:center; }
 
 /* attach grid: camera tile first from the left, like the reference */
 .attach-grid{ direction:ltr; }
 /* quick-reaction strip at the top of the message panel (ref 8) */
 .ctx-react{ display:flex; gap:6px; padding:10px 12px 8px; }
-.ctx-react button{ flex:1; height:40px; border:0; border-radius:50%; background:#0f1a24; font-size:20px; line-height:1; }
-.ctx-react button:active{ background:#22303d; }
+.ctx-react button{ flex:1; height:40px; border:0; border-radius:50%; background:var(--tg-input); font-size:20px; line-height:1; }
+.ctx-react button:active{ background:var(--tg-hover); }
 
 /* emoji panel sits above the composer, like the reference */
 #emoji-panel{ bottom:64px; padding-bottom:0; border-radius:14px 14px 0 0; }
@@ -922,7 +952,7 @@ html[data-skin] #composer{ min-height:54px; }
 }
 
 /* attach sheet: message when the chats hold no media yet */
-.attach-empty{ grid-column:1/-1; text-align:center; color:#7d8e9e; font-size:13px; padding:28px 14px; margin:0; }
+.attach-empty{ grid-column:1/-1; text-align:center; color:var(--tg-muted); font-size:13px; padding:28px 14px; margin:0; }
 
 /* attach sheet: bottom-anchored, as tall as its media, never a half-empty panel */
 #attach-sheet{ inset:auto 0 0 0; max-height:82vh; }
@@ -952,7 +982,7 @@ html[data-skin] #composer{ min-height:54px; }
 .tabbar .tab.on .tab-lbl{ color:var(--tg-accent); }
 .tab-badge{
   position:absolute; top:-3px; right:4px; min-width:17px; height:17px; padding:0 4px;
-  border-radius:9px; background:#3d9be9; color:#fff; font-size:10.5px; line-height:17px; text-align:center;
+  border-radius:9px; background:var(--tg-accent); color:#fff; font-size:10.5px; line-height:17px; text-align:center;
 }
 .tab-av{
   width:26px !important; height:26px !important; border-radius:50%; background:var(--tg-accent);
@@ -960,14 +990,14 @@ html[data-skin] #composer{ min-height:54px; }
 }
 .fab-new{
   position:fixed; left:16px; bottom:calc(env(safe-area-inset-bottom,0px) + 68px); z-index:31;
-  width:52px; height:52px; border-radius:50%; border:0; background:#3d9be9; color:#fff;
+  width:52px; height:52px; border-radius:50%; border:0; background:var(--tg-accent); color:#fff;
   font-size:28px; line-height:1; box-shadow:0 6px 18px rgba(0,0,0,.45);
 }
 .folder-row{ display:flex; gap:8px; overflow-x:auto; padding:8px 10px 4px; scrollbar-width:none; }
 .folder-row::-webkit-scrollbar{ display:none; }
 .folder-pill{
   flex:0 0 auto; height:32px; padding:0 12px; border-radius:16px; border:0;
-  background:#1d2a36; color:#cfdbe6; font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;
+  background:var(--tg-chip2); color:var(--tg-fg2); font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px;
 }
 .folder-pill.on{ background:var(--tg-accent); color:#fff; }
 .folder-pill .cnt{
@@ -980,7 +1010,7 @@ html[data-skin] #composer{ min-height:54px; }
 }
 .bday-x{
   position:absolute; top:8px; left:8px; width:26px; height:26px; border-radius:50%;
-  border:0; background:rgba(255,255,255,.08); color:#cfdbe6; font-size:13px;
+  border:0; background:rgba(255,255,255,.08); color:var(--tg-fg2); font-size:13px;
 }
 .settings-list{ padding:10px 10px 96px; display:flex; flex-direction:column; gap:10px; }
 .settings-card{ background:var(--tg-panel); border-radius:16px; overflow:hidden; }
@@ -1006,11 +1036,11 @@ body{ padding-bottom:64px; }
 .prof-pills{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 10px 4px; }
 .prof-pill{
   display:flex; flex-direction:column; align-items:center; gap:6px; padding:12px 6px;
-  border-radius:14px; border:0; background:#1d2a36; color:#cfdbe6; font-size:12px; font-weight:600;
+  border-radius:14px; border:0; background:var(--tg-chip2); color:var(--tg-fg2); font-size:12px; font-weight:600;
 }
 .prof-pill svg{ width:22px; height:22px; }
 .prof-tabs{ display:flex; gap:8px; margin:10px; }
-.prof-tab{ flex:1; height:38px; border-radius:19px; border:0; background:#1d2a36; color:#cfdbe6; font-size:13.5px; font-weight:600; }
+.prof-tab{ flex:1; height:38px; border-radius:19px; border:0; background:var(--tg-chip2); color:var(--tg-fg2); font-size:13.5px; font-weight:600; }
 .prof-tab.on{ background:var(--tg-accent); color:#fff; }
 .prof-list{ padding:0 10px 90px; display:flex; flex-direction:column; gap:8px; }
 .prof-item{ background:var(--tg-panel); border-radius:12px; padding:10px 12px; font-size:13.5px; color:#eaf2f8; }
@@ -1027,7 +1057,7 @@ body{ padding-bottom:64px; }
 .home-groups{ padding:2px 10px 6px; }
 .home-groups:empty{ display:none; }
 .hg-head{ display:flex; align-items:center; justify-content:space-between; padding:4px 2px 6px; }
-.hg-head b{ font-size:13px; color:#cfdbe6; }
+.hg-head b{ font-size:13px; color:var(--tg-fg2); }
 .hg-head button{ background:transparent; border:0; color:var(--tg-accent); font-size:12.5px; font-weight:600; }
 .hg-row{ display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; scrollbar-width:none; }
 .hg-row::-webkit-scrollbar{ display:none; }
@@ -1037,4 +1067,62 @@ body{ padding-bottom:64px; }
 }
 .hg-card .hg-av{ width:40px; height:40px; border-radius:50%; background:var(--tg-accent); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; }
 .hg-card .hg-name{ font-size:11.5px; text-align:center; line-height:1.25; max-height:30px; overflow:hidden; }
-.hg-card .hg-badge{ position:absolute; top:6px; right:8px; min-width:16px; height:16px; border-radius:8px; background:#3d9be9; color:#fff; font-size:10px; line-height:16px; text-align:center; padding:0 4px; }
+.hg-card .hg-badge{ position:absolute; top:6px; right:8px; min-width:16px; height:16px; border-radius:8px; background:var(--tg-accent); color:#fff; font-size:10px; line-height:16px; text-align:center; padding:0 4px; }
+
+/* narrow phones (320-400): keep the home header on one line so the title never
+   wraps under the logo mark and the avatar never covers it */
+@media (max-width:400px){
+  #screen-home .topbar{gap:8px;padding-inline:12px}
+  #screen-home .topbar-mark{width:20px;height:20px;margin-inline-end:0}
+  #screen-home .avatar-btn{width:38px;height:38px}
+  #screen-home .icon-btn{width:36px;height:36px}
+  #screen-home .topbar-title h2{font-size:15px;white-space:nowrap;line-height:1.15}
+  #screen-home .topbar-title span{font-size:11.5px}
+}
+
+/* ---- 0.5.1: the tab bar belongs to the top-level screens only ---- */
+#tabbar{ display:none; }
+body[data-screen="#screen-home"] #tabbar,
+body[data-screen="#screen-groups"] #tabbar,
+body[data-screen="#screen-contacts"] #tabbar,
+body[data-screen="#screen-settings"] #tabbar,
+body[data-screen="#screen-profile"] #tabbar{ display:grid; }
+/* a chat, a call, the media viewer and the permission sheet are pushed screens: no bar, full height */
+body[data-screen="#screen-chat"] #screen-chat{ padding-bottom:0; }
+
+/* ---- 0.5.1: sections slide again ---- */
+@keyframes dcSlideIn{ from{ transform:translateY(16px); opacity:.55 } to{ transform:none; opacity:1 } }
+@keyframes dcSlideBack{ from{ transform:translateY(-10px); opacity:.7 } to{ transform:none; opacity:1 } }
+.screen.active{ animation:dcSlideIn .18s ease-out both; }
+.screen.active.back{ animation:dcSlideBack .18s ease-out both; }
+@media (prefers-reduced-motion:reduce){ .screen.active, .screen.active.back{ animation:none } }
+
+/* ---- palettes: the wallpaper only suits the dark Telegram window; the others stay flat ---- */
+html[data-skin="telegram"][data-theme="light"] #screen-chat,
+html[data-skin="whatsapp"] #screen-chat{ background-image:none !important; background-color:var(--tg-window); }
+html[data-skin="whatsapp"] .msg{ border-radius:var(--tg-bubble-r); }
+html[data-skin="whatsapp"] .msg.me{ border-bottom-right-radius:4px; }
+html[data-skin="whatsapp"] .msg.them{ border-bottom-left-radius:4px; }
+
+/* ---- 0.5.2: the floating new-chat button belongs to the chat list only, like Telegram ---- */
+.fab-new{ display:none; }
+body[data-screen="#screen-home"] .fab-new{ display:flex; align-items:center; justify-content:center; }
+
+/* ---- palettes: chips and fields follow the theme too, so light palettes are not dark blobs ---- */
+html[data-skin][data-theme="light"] .icon-btn{ background:#eef1f4; color:#1f2b36; }
+html[data-skin][data-theme="light"] .icon-btn:active{ background:#e2e7ec; }
+html[data-skin][data-theme="light"] .searchbar input{ background:#f1f3f5; color:#000; border-color:#e4e9ee; }
+html[data-skin][data-theme="light"] .searchbar input::placeholder{ color:#707579; }
+html[data-skin][data-theme="light"] .folder-pill{ background:#f1f3f5; color:#1f2b36; }
+html[data-skin][data-theme="light"] .set-row{ color:#111b21; }
+html[data-skin][data-theme="light"] .attach-pill{ background:#f1f3f5; color:#1f2b36; }
+html[data-skin][data-theme="light"] .day{ background:rgba(0,0,0,.08); color:#3b4a54; }
+html[data-skin][data-theme="light"] .chat-empty{ background:rgba(255,255,255,.9); color:#3b4a54; }
+html[data-skin][data-theme="light"] .chat-empty b{ color:#111b21; }
+
+/* the doodle wallpaper is Telegram-dark's; the other three palettes get a plain surface */
+html[data-skin="whatsapp"] #messages, html[data-skin="whatsapp"] #screen-chat .messages,
+html[data-skin="telegram"][data-theme="light"] #messages, html[data-skin="telegram"][data-theme="light"] #screen-chat .messages{
+  background-image:none !important;
+}
+html[data-skin="whatsapp"] #messages{ background-color:var(--tg-window); }
