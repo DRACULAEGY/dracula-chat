@@ -131,7 +131,11 @@ public class MainActivity extends android.app.Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " DraculaChat/2");
+        s.setUserAgentString(s.getUserAgentString() + " DraculaChat/3");
+        // A WebView wrapper must never serve a stale build: the app is a live site, so every load
+        // goes to the network and the HTTP cache is only a fallback for offline.
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.clearCache(true);
 
         web.setWebViewClient(new WebViewClient());
         web.setWebChromeClient(new WebChromeClient() {
@@ -758,6 +762,10 @@ public class MainActivity extends android.app.Activity {
     protected void onResume() {
         super.onResume();
         web.evaluateJavascript("window.dchatOnResume&&window.dchatOnResume()", null);
+        // Coming back after a long break reloads the live page, so a build that shipped while the
+        // app sat in the background is picked up instead of the copy still in memory.
+        long away = System.currentTimeMillis() - prefs().getLong("lastActiveAt", 0L);
+        if (away > 30L * 60L * 1000L) { try { web.reload(); } catch (Throwable ignored) {} }
         // Coming back inside the window must not re-prompt, and must not push the window forward:
         // only a real unlock writes lastUnlockAt.
         if (!hasPassword()) { unlocked = true; return; }
