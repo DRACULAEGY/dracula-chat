@@ -6,6 +6,9 @@ OUT="${GITHUB_WORKSPACE:-$PWD}/proof-out"; mkdir -p "$OUT"; export OUT
 timeout 420 adb wait-for-device || { echo "NO DEVICE"; exit 1; }
 adb install -r app/build/outputs/apk/debug/app-debug.apk || { echo "INSTALL FAILED"; exit 1; }
 adb shell pm grant com.dracula.chat android.permission.READ_EXTERNAL_STORAGE || true
+adb shell pm grant com.dracula.chat android.permission.CAMERA || true
+adb shell pm grant com.dracula.chat android.permission.RECORD_AUDIO || true
+adb shell pm grant com.dracula.chat android.permission.READ_CONTACTS || true
 adb shell svc power stayon true || true
 
 # six real JPEGs on the device, then tell the media scanner about them
@@ -31,6 +34,7 @@ adb shell content query --uri content://media/external/images/media --projection
 
 PID=$(adb shell pidof com.dracula.chat | tr -d '\r')
 adb shell am start -n com.dracula.chat/.MainActivity; sleep 12
+adb shell input keyevent KEYCODE_BACK; sleep 1
 PID=$(adb shell pidof com.dracula.chat | tr -d '\r'); echo "pid $PID"
 adb forward --remove-all || true
 adb forward tcp:9222 localabstract:webview_devtools_remote_$PID
@@ -52,7 +56,9 @@ adb exec-out screencap -p > "$OUT/g4-sheet-normal.png"
 timeout 90 node cdp.mjs eval-js "(() => { const g=document.getElementById('attach-grid'); return JSON.stringify({tiles:g.querySelectorAll('.attach-tile').length, imgs:g.querySelectorAll('.attach-tile img').length, h:Math.round(document.getElementById('attach-sheet').getBoundingClientRect().height), empty:(g.querySelector('.attach-empty')||{}).textContent||''}); })()" | tee "$OUT/g5-counts.txt"
 
 # drag it up to near full height, like the user does
-timeout 90 node cdp.mjs eval-js "(() => { const s=document.getElementById('attach-sheet'); s.style.height=Math.round(innerHeight*0.94)+'px'; return 'expanded '+Math.round(s.getBoundingClientRect().height); })()" | tee "$OUT/g6-expanded.txt"
+timeout 90 node cdp.mjs eval-js "(() => { const s=document.getElementById('attach-sheet'); s.style.setProperty('height', Math.round(innerHeight*0.94)+'px', 'important'); return 'asked '+(innerHeight*0.94); })()" | tee "$OUT/g6-expanded.txt"
+sleep 1
+timeout 90 node cdp.mjs eval-js "(() => { const s=document.getElementById('attach-sheet'); const r=s.getBoundingClientRect(); return 'expanded h='+Math.round(r.height)+' top='+Math.round(r.top); })()" | tee "$OUT/g6b-measured.txt"
 sleep 3
 adb exec-out screencap -p > "$OUT/g7-sheet-expanded.png"
 adb exec-out screencap -p > "$OUT/g8-final.png"
