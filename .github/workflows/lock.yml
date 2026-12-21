@@ -2,7 +2,7 @@ name: App lock proof
 
 on:
   push:
-    branches: [ main, lock2, lock3, lock4, lock5, lock6, lock7, lock8, lock9, lock10, lock11, lock12, lock13, lock14, lock15, push1, push2, push3, push4, push5, callpush1, callpush2, callpush3, callpush4, callpush5, callpush6, callpush7, lockdelay1, lockdelay2, lockdelay3, lockfix1, lockfix2, lockfix3, lockfix4, contacts1, contacts2, callpush8, callpush9, callpush10, callpush11, callpush12, callpush13 ]
+    branches: [ main, lock2, lock3, lock4, lock5, lock6, lock7, lock8, lock9, lock10, lock11, lock12, lock13, lock14, lock15, push1, push2, push3, push4, push5, callpush1, callpush2, callpush3, callpush4, callpush5, callpush6, callpush7, lockdelay1, lockdelay2, lockdelay3, lockfix1, lockfix2, lockfix3, lockfix4, gallery1, gallery2, contacts1, contacts2, callpush8, callpush9, callpush10, callpush11, callpush12, callpush13 ]
   workflow_dispatch:
 
 permissions:
@@ -80,6 +80,17 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect
           script: bash proof/lockdelay.sh
+      - name: Attach sheet shows the device gallery (0.4.5)
+        if: github.ref_name == 'gallery1' || github.ref_name == 'gallery2'
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect
+          script: bash proof/gallery.sh
       - name: App lock honours the delay (0.4.4)
         if: github.ref_name == 'lockfix1' || github.ref_name == 'lockfix2' || github.ref_name == 'lockfix3' || github.ref_name == 'lockfix4'
         timeout-minutes: 20
