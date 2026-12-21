@@ -176,7 +176,11 @@ public class MainActivity extends android.app.Activity {
         else web.restoreState(savedInstanceState);
 
         handleCallIntent(getIntent());
-        showLock();   // app opens locked
+        // A cold start is not automatically a lock. The delay he picked counts from the last real
+        // unlock (or the last moment he left the app), so reopening inside that window goes
+        // straight in, and "never" (-1) never asks at all.
+        if (hasPassword() && !withinGrace()) showLock();
+        else unlocked = true;
     }
 
     @Override
@@ -223,6 +227,16 @@ public class MainActivity extends android.app.Activity {
     }
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    /** True while the app may stay open: inside the auto-lock window, or locking is off. */
+    private boolean withinGrace() {
+        long delay = lockDelayMs();
+        if (delay < 0) return true;                       // "مبيقفلش لوحده"
+        long last = Math.max(prefs().getLong("lastUnlockAt", 0L), prefs().getLong("lastActiveAt", 0L));
+        last = Math.max(last, pausedAt);
+        if (last <= 0) return false;                      // never unlocked here yet
+        return (System.currentTimeMillis() - last) < delay;
+    }
 
     private void showLock() {
         unlocked = false;
@@ -608,6 +622,8 @@ public class MainActivity extends android.app.Activity {
     protected void onPause() {
         super.onPause();
         pausedAt = System.currentTimeMillis();
+        // Persisted, because a process killed from recents never comes back to say goodbye.
+        prefs().edit().putLong("lastActiveAt", pausedAt).apply();
         web.evaluateJavascript("window.dchatOnPause&&window.dchatOnPause()", null);
     }
 
@@ -615,18 +631,13 @@ public class MainActivity extends android.app.Activity {
     protected void onResume() {
         super.onResume();
         web.evaluateJavascript("window.dchatOnResume&&window.dchatOnResume()", null);
-        // A quick trip out and back must not lock again: honour the delay he chose, counted from
-        // whichever is later — the moment he last unlocked, or the moment he left.
-        long delay = lockDelayMs();
-        long now = System.currentTimeMillis();
-        long lastUnlock = prefs().getLong("lastUnlockAt", 0);
-        long since = Math.max(lastUnlock, pausedAt);
-        boolean away = delay >= 0 && since > 0 && (now - since) > delay;
-        if (!unlocked && !away && delay > 0 && hasPassword()) {
-            unlock();                      // still inside his window: stay open
-        } else if (!unlocked && !callActive && lockView != null && lockView.getVisibility() != View.VISIBLE) {
-            lockView.setVisibility(View.VISIBLE);
-        } else if (away && !callActive && hasPassword()) {
+        // Coming back inside the window must not re-prompt, and must not push the window forward:
+        // only a real unlock writes lastUnlockAt.
+        if (!hasPassword()) { unlocked = true; return; }
+        if (withinGrace()) {
+            unlocked = true;
+            if (lockView != null && !callActive && !hiddenForCall) lockView.setVisibility(View.GONE);
+        } else if (!callActive) {
             showLock();
         }
     }
