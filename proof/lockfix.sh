@@ -30,7 +30,8 @@ def seed(lock_ms, last_unlock_ms, last_active_ms):
     open('/tmp/lockprefs.xml','w').write(xml)
     adb('push','/tmp/lockprefs.xml','/data/local/tmp/lockprefs.xml')
     adb('shell','chmod','644','/data/local/tmp/lockprefs.xml')
-    out = adb('shell','run-as %s sh -c "mkdir -p shared_prefs && cp /data/local/tmp/lockprefs.xml shared_prefs/dchat_lock.xml"' % PKG)
+    out = adb('shell','run-as %s sh -c "mkdir -p shared_prefs && cp /data/local/tmp/lockprefs.xml shared_prefs/dchat_lock.xml && chmod 600 shared_prefs/dchat_lock.xml"' % PKG)
+    adb('shell','restorecon','-R','/data/data/%s/shared_prefs' % PKG)
     print('seed out:', (out.stdout or '') + (out.stderr or ''), flush=True)
     back = adb('shell','run-as %s cat shared_prefs/dchat_lock.xml' % PKG).stdout or ''
     print('seed read back:', back.replace(chr(10),' ')[:160], flush=True)
