@@ -26,17 +26,21 @@ def seed(lock_ms, last_unlock_ms, last_active_ms):
            '    <string name="salt">deadbeef</string>\n'
            '    <string name="hash">0000</string>\n'
            '</map>\n') % (lock_ms, last_unlock_ms, last_active_ms)
-    adb('shell','am','force-stop',PKG)
-    adb('shell','run-as',PKG,'mkdir','-p','shared_prefs')
-    adb('shell','run-as',PKG,'sh','-c','cat > shared_prefs/dchat_lock.xml', stdin=xml)
-    back = adb('shell','run-as',PKG,'cat','shared_prefs/dchat_lock.xml').stdout
-    return 'lock_ms' in back and str(lock_ms) in back
+    adb('shell','am','force-stop',PKG); time.sleep(1)
+    open('/tmp/lockprefs.xml','w').write(xml)
+    adb('push','/tmp/lockprefs.xml','/data/local/tmp/lockprefs.xml')
+    adb('shell','chmod','644','/data/local/tmp/lockprefs.xml')
+    out = adb('shell','run-as %s sh -c "mkdir -p shared_prefs && cp /data/local/tmp/lockprefs.xml shared_prefs/dchat_lock.xml"' % PKG)
+    print('seed out:', (out.stdout or '') + (out.stderr or ''), flush=True)
+    back = adb('shell','run-as %s cat shared_prefs/dchat_lock.xml' % PKG).stdout or ''
+    print('seed read back:', back.replace(chr(10),' ')[:160], flush=True)
+    return ('lock_ms' in back) and (str(lock_ms) in back)
 def coldstart():
     adb('shell','am','force-stop',PKG); time.sleep(1)
     adb('shell','am','start','-n',PKG+'/.MainActivity'); time.sleep(9)
 def locked():
     x=dump()
-    on = ('قفل التطبيق' in x) or ('اكتب كلمة القفل' in x)
+    on = ('قفل التطبيق' in x) or ('اكتب كلمة القفل' in x) or ('فتح' in x and 'EditText' in x)
     return on
 now=lambda: int(time.time()*1000)
 cases=[]
