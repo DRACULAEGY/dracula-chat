@@ -185,6 +185,8 @@ public class MainActivity extends android.app.Activity {
             String override = getIntent().getStringExtra("url");   // debug builds only, for CI
             if (override != null && override.startsWith("https://dracula-chat.web.app/")) startUrl = override;
         }
+        String shared = shareUrl(getIntent());
+        if (shared != null) startUrl = shared;
         if (savedInstanceState == null) web.loadUrl(startUrl);
         else web.restoreState(savedInstanceState);
 
@@ -737,10 +739,28 @@ public class MainActivity extends android.app.Activity {
         }, 4000);
     }
 
+    /* مشاركة من تطبيق تاني: بنحوّلها لصفحة المشاركة في الويب، وهي اللي تفتح اختيار المحادثة */
+    private String shareUrl(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return null;
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        String title = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        if (text == null && title == null) return null;
+        try {
+            StringBuilder u = new StringBuilder("https://dracula-chat.web.app/share.html?");
+            if (title != null) u.append("title=").append(java.net.URLEncoder.encode(title, "UTF-8")).append("&");
+            u.append("text=").append(java.net.URLEncoder.encode(text == null ? "" : text, "UTF-8"));
+            return u.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleCallIntent(intent);
+        String share = shareUrl(intent);
+        if (share != null && web != null) web.loadUrl(share);
     }
 
     @Override
