@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>D CHAT — مشاركة</title>
+<meta name="theme-color" content="#000000">
+<style>
+  body{margin:0;background:#000;color:#e8eefc;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
+       min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+  .box{max-width:360px;width:100%}
+  h1{font-size:18px;font-weight:600;margin:0 0 10px}
+  p{color:#8fa2c4;font-size:14px;line-height:1.7;margin:0 0 18px;word-break:break-word}
+  a{display:inline-block;background:#4f8ef7;color:#fff;text-decoration:none;padding:12px 22px;border-radius:14px;font-weight:600}
+  .prev{background:#0e1728;border:1px solid #1e2a40;border-radius:14px;padding:12px;margin-bottom:16px;font-size:13px;text-align:right}
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>مشاركة إلى D CHAT</h1>
+  <div class="prev" id="prev">—</div>
+  <p id="msg">بنجهّز المشاركة…</p>
+  <a id="go" href="/?share=1" hidden>افتح التطبيق واختار المحادثة</a>
+</div>
+<script>
+  var q = new URLSearchParams(location.search);
+  var share = {
+    title: (q.get('title') || '').trim(),
+    text: (q.get('text') || '').trim(),
+    url: (q.get('url') || '').trim(),
+    at: Date.now()
+  };
+  var body = [share.title, share.text, share.url].filter(Boolean).join('\n').trim();
+  document.getElementById('prev').textContent = body || 'مفيش محتوى جاي من التطبيق التاني';
+  if (!body) {
+    document.getElementById('msg').textContent = 'التطبيق التاني مبعتش أي نص أو لينك. جرّب تشارك تاني.';
+  } else {
+    try { localStorage.setItem('pendingShare', JSON.stringify(share)); } catch (e) {}
+    document.getElementById('msg').textContent = 'المشاركة اتسجلت. هنفتح التطبيق وهتختار المحادثة اللي تبعتها لها.';
+    document.getElementById('go').hidden = false;
+    setTimeout(function () { location.replace('/?share=1'); }, 600);
+  }
+</script>
+</body>
+</html>

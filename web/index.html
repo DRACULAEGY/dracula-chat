@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=142">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -35,8 +35,8 @@
 
     <div class="card">
       <div class="tabs">
-        <button class="tab active" data-mode="signin">دخول</button>
-        <button class="tab" data-mode="signup">حساب جديد</button>
+        <button class="auth-tab active" data-mode="signin">دخول</button>
+        <button class="auth-tab" data-mode="signup">حساب جديد</button>
       </div>
 
       <form id="auth-form" autocomplete="on">
@@ -122,12 +122,12 @@
     <button id="home-calllog" type="button"></button>
   </div>
   <div id="drawer-hidden" hidden>
-    <button id="contacts-btn" type="button"></button>
-    <button id="saved-btn" type="button"></button>
-    <button id="archive-btn" type="button"></button>
-    <button id="new-chat-btn" type="button"></button>
+    <button id="drawer-contacts-btn" type="button"></button>
+    <button id="drawer-saved-btn" type="button"></button>
+    <button id="drawer-archive-btn" type="button"></button>
+    <button id="drawer-new-chat-btn" type="button"></button>
     <button id="new-group-row" type="button"></button>
-    <button id="home-calllog" type="button"></button>
+    <button id="drawer-home-calllog" type="button"></button>
     <div id="tag-chips-slot"></div>
     <img id="drawer-avatar" alt="">
     <b id="drawer-name"></b>
@@ -136,6 +136,7 @@
   <div class="searchbar">
     <input id="search-input" type="search" placeholder="ابحث في المحادثات">
   </div>
+  <div id="rem-banner" class="rem-banner" hidden></div>
   <div id="folder-row" class="folder-row"></div>
   <div id="home-groups" class="home-groups"></div>
   <div id="bday-banner" class="bday-banner" hidden>
@@ -143,6 +144,7 @@
     <div class="bday-txt"><b>عيد ميلاد</b> <span id="bday-who"></span> <b>اليوم!</b> 🎂<br><span class="muted small">ابعتله تهنئة</span></div>
   </div>
 
+  <div id="story-strip" class="story-strip" hidden></div>
   <main id="chat-list" class="list">
   <div id="home-loading" class="skel-wrap" aria-hidden="true">
     <div class="skel-row"><span class="skel-av"></span><span class="skel-lines"><i></i><i></i></span></div>
@@ -150,12 +152,11 @@
     <div class="skel-row"><span class="skel-av"></span><span class="skel-lines"><i></i><i></i></span></div>
     <div class="skel-row"><span class="skel-av"></span><span class="skel-lines"><i></i><i></i></span></div>
     <div class="skel-row"><span class="skel-av"></span><span class="skel-lines"><i></i><i></i></span></div>
-  </main>
-
   </div>
+  </main>
   <div id="empty-home" class="empty" hidden>
     <p>مفيش محادثات لسه.</p>
-    <p class="muted small">اضغط + واكتب رقم الموبايل عشان تبدأ.</p>
+    <p class="muted small">افتح جهات الاتصال من الزرار العائم واختار حد تبدأ معاه.</p>
   </div>
 </section>
 
@@ -163,7 +164,7 @@
 <section id="screen-chat" class="screen">
   <header class="topbar">
     <button id="back-btn" class="pill-round" aria-label="رجوع">
-      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
     <button id="peer-pill" class="peer-pill" type="button">
       <span class="pp-av"><img id="peer-avatar" alt=""><span id="peer-initial">?</span></span>
@@ -198,8 +199,15 @@
 
   <div id="chat-search-bar" class="chat-search-bar" hidden>
     <input id="chat-search-input" type="search" placeholder="ابحث جوه الشات">
+    <span id="chat-search-count" class="chat-search-count" aria-live="polite">0 من 0</span>
+    <button id="chat-search-prev" class="icon-btn" type="button" aria-label="النتيجة السابقة">▲</button>
+    <button id="chat-search-next" class="icon-btn" type="button" aria-label="النتيجة اللي بعدها">▼</button>
     <button id="chat-search-close" class="icon-btn" aria-label="إغلاق">✕</button>
   </div>
+  <button id="jump-new" class="jump-new" type="button" hidden aria-label="انزل لآخر رسالة">
+    <span id="jump-new-count" class="jump-new-count" hidden>0</span>
+    <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 16 5 9h14z"/></svg>
+  </button>
   <div id="pinned-bar" class="pinned-bar" hidden>
     <span class="pin-ico">📌</span>
     <span id="pinned-text" class="pinned-text"></span>
@@ -210,18 +218,21 @@
     <button id="sel-cancel" class="icon-btn" type="button" aria-label="إلغاء التحديد">✕</button>
     <span id="select-count" class="muted small"></span>
     <button id="sel-hide" class="btn ghost" type="button">حذف عندي</button>
+    <button id="sel-copy" class="btn ghost" type="button">نسخ</button>
     <button id="sel-forward" class="btn ghost" type="button">تحويل</button>
+    <button id="sel-quote" class="btn ghost" type="button">اقتباس</button>
   </div>
 
   <div id="reply-bar" class="reply-bar" hidden>
     <div class="reply-body"><b id="reply-who">—</b><span id="reply-text"></span></div>
     <button id="reply-cancel" class="icon-btn" aria-label="إلغاء الرد">✕</button>
   </div>
-  <div id="attach-menu" class="sheet sheet-grid" hidden style="display:none">
+  <div id="attach-menu" class="sheet sheet-grid" hidden>
     <button class="sheet-row" type="button" data-for="loc-btn">ابعت موقعي</button>
     <button class="sheet-row" type="button" data-for="attach-btn">ملف من الموبايل</button>
     <button class="sheet-row" type="button" id="cam-photo-row">صورة بالكاميرا</button>
     <button class="sheet-row" type="button" id="cam-video-row">فيديو بالكاميرا</button>
+    <button class="sheet-row" type="button" id="send-contact-row">جهة اتصال</button>
     <p id="attach-note" class="sheet-note" hidden></p>
   </div>
 
@@ -257,8 +268,26 @@
       <button class="attach-pill" type="button" data-act="audio">
         <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1A7 7 0 0 0 19 12h-2z"/></svg><span class="lbl">صوتي</span>
       </button>
+      <button class="attach-pill" type="button" data-act="liveloc">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg><span class="lbl">مباشر</span>
+      </button>
+      <button class="attach-pill" type="button" data-act="outing">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 2v2h10V2h2v2h2v18H3V4h2V2h2zm12 8H5v10h14V10zM7 12h4v4H7v-4z"/></svg><span class="lbl">خروجة</span>
+      </button>
+      <button class="attach-pill" type="button" data-act="sticker">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0 0 20c1.6 0 2.6-.9 2.6-2.1 0-1-.6-1.6-1.3-2.2-.6-.6-1-1.1-1-1.9 0-1.2 1-2.2 2.3-2.2H17a5 5 0 0 0 5-5C22 5.4 17.5 2 12 2zm-5.5 9a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm3.2-4.2a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2zm4.8 0a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z"/></svg><span class="lbl">ستيكر</span>
+      </button>
+      <button class="attach-pill" type="button" data-act="album">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 5h7v6H3zm8 0h7v6h-7zM3 12h7v6H3zm8 0h7v6h-7z"/></svg><span class="lbl">ألبوم</span>
+      </button>
       <button class="attach-pill" type="button" data-act="camera">
-        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 3l-1.5 2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.5L15 3H9zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg><span class="lbl">كاميرا</span>
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 3l-1.5 2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.5L15 3H9zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg><span class="lbl">صورة بالكاميرا</span>
+      </button>
+      <button class="attach-pill" type="button" data-act="camera-video">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 6h12v12H3zm14 3l4-3v12l-4-3z"/></svg><span class="lbl">فيديو بالكاميرا</span>
+      </button>
+      <button class="attach-pill" type="button" data-act="contact">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v2h12v-2c0-2.2-2.7-4-6-4z"/></svg><span class="lbl">جهة اتصال</span>
       </button>
     </div>
   </div>
@@ -274,6 +303,7 @@
       <button type="button">الملصقات</button>
     </div>
   </div>
+  <div id="mention-pop" class="mention-pop" hidden></div>
   <form id="composer" class="composer">
 <button id="mic-hold-btn" class="mic-circle" type="button" aria-label="اضغط وسيب علشان تسجل">
       <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1A7 7 0 0 0 19 12h-2z"/></svg>
@@ -287,6 +317,7 @@
 <button id="video-msg-btn" class="attach-btn" type="button" aria-label="رسالة فيديو">
       <svg viewBox="0 0 24 24" width="22" height="22"><rect x="2" y="6" width="13" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 10.5 21 8v8l-6-2.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
     </button>
+    <span id="char-count" class="char-count" hidden></span>
     <input id="msg-input" type="text" placeholder="الرسالة" autocomplete="off">
 <button id="emoji-btn" class="attach-btn" type="button" aria-label="إيموجي">
       <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/><path d="M8 14c1.2 1.8 2.6 2.6 4 2.6s2.8-.8 4-2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -297,6 +328,7 @@
     <button id="mic-btn" type="button"></button>
     <button id="attach-btn" type="button"></button>
     <input id="file-input" type="file">
+  <input id="album-input" type="file" accept="image/*,video/*" multiple hidden>
     <input id="cam-video-input" type="file" accept="video/*" capture="environment" hidden>
     <input id="cam-photo" type="file" accept="image/*" capture="environment" hidden>
   </div>
@@ -308,7 +340,7 @@
 <section id="screen-saved" class="screen">
   <div class="saved-head">
     <button id="saved-back" class="pill-round" aria-label="رجوع">
-      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
     <div class="peer-pill">
       <span class="pp-av saved-avatar">
@@ -334,7 +366,7 @@
   <div class="prof-wrap">
     <div class="prof-top">
       <button id="prof-back" class="pill-round" aria-label="رجوع">
-        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <button id="prof-menu" class="pill-round" aria-label="المزيد">
         <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 5a1.7 1.7 0 1 1 0 3.4A1.7 1.7 0 0 1 12 5zm0 5.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zm0 5.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4z"/></svg>
@@ -363,6 +395,19 @@
       </button>
     </div>
     <div class="prof-card" id="prof-card"></div>
+    <div id="prof-own-sections" hidden>
+      <section class="settings-card prof-section" aria-labelledby="prof-community-title">
+        <h2 id="prof-community-title">قنواتي وجروباتي</h2>
+        <div class="prof-counts" id="prof-community-counts"></div>
+        <div id="prof-community-list"></div>
+      </section>
+      <section class="settings-card prof-section" id="prof-own-settings" aria-labelledby="prof-settings-title">
+        <h2 id="prof-settings-title">إعدادات الملف الشخصي</h2>
+        <button class="sheet-row" id="prof-own-privacy" type="button">الخصوصية</button>
+        <button class="sheet-row" id="prof-own-share" type="button">مشاركة رابط دعوة للمحادثة</button>
+        <button class="sheet-row" id="prof-own-security" type="button">الأمان</button>
+      </section>
+    </div>
     <div class="settings-card" id="prof-counters">
       <div class="info-row"><span class="ir-k">وسائط</span><span class="ir-v" id="cnt-media">٠</span></div>
       <div class="info-row"><span class="ir-k">ملفات</span><span class="ir-v" id="cnt-files">٠</span></div>
@@ -385,7 +430,7 @@
 <section id="screen-ai" class="screen ai-screen">
   <header class="topbar">
     <button id="ai-back" class="icon-btn" aria-label="رجوع">
-      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
     <div class="peer">
       <img class="ai-avatar" src="/icons/favicon-48.png" alt="D AI">
@@ -410,7 +455,7 @@
 <section id="screen-media" class="screen media-screen">
   <header class="topbar">
     <button id="media-back" class="icon-btn" aria-label="رجوع">
-      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
     <div class="topbar-title"><h2>الوسائط</h2><span id="media-peer" class="muted small"></span></div>
   </header>
@@ -445,6 +490,9 @@
     </button>
     <button id="flip-btn" class="round-btn" aria-label="تبديل الكاميرا">
       <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M20 5h-3.2l-1.4-2H8.6L7.2 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm-8 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>
+    </button>
+    <button id="share-screen-btn" class="round-btn" aria-label="مشاركة الشاشة" title="مشاركة الشاشة">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M3 4h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1 2v10h16V6H4zm7 1.6 3.2 3.2-1.4 1.4-1.8-1.8V14h-2V10.4l-1.8 1.8-1.4-1.4L12 7.6z"/></svg>
     </button>
     <button id="end-btn" class="round-btn danger" aria-label="إنهاء">
       <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 9c-1.6 0-3.2.3-4.6.8v3.1c0 .4-.2.7-.5.9-1 .5-1.9 1.2-2.6 2-.2.2-.4.3-.7.3s-.5-.1-.7-.3L.3 13.2a1 1 0 0 1 0-1.4C3.3 8.9 7.4 7 12 7s8.7 1.9 11.7 4.8a1 1 0 0 1 0 1.4l-2.6 2.6c-.2.2-.4.3-.7.3s-.5-.1-.7-.3c-.7-.8-1.6-1.5-2.6-2-.3-.2-.5-.5-.5-.9V9.8C15.2 9.3 13.6 9 12 9z"/></svg>
@@ -484,19 +532,19 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="app.js?v=51"></script>
+<script type="module" src="app.js?v=284"></script>
 <nav id="tabbar" class="tabbar">
   <button class="tab on" data-tab="chats" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg><span class="tab-badge" id="tab-unread" hidden>0</span></span>
     <span class="tab-lbl">المحادثات</span>
   </button>
+  <button class="tab" data-tab="channels" type="button">
+    <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4h5l11 5V5L8 10z"/><path d="m7 14 2 6h3l-2-5M22 9v6"/></svg><span class="tab-badge" id="tab-channels-unread" hidden>0</span></span>
+    <span class="tab-lbl">قنوات</span>
+  </button>
   <button class="tab" data-tab="groups" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v3h12v-3c0-2.2-2.7-4-6-4zm7-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm1 2c-.6 0-1.2.1-1.7.2 1.1 1 1.7 2.3 1.7 3.8v3h4v-3c0-2.2-1.8-4-4-4z"/></svg><span class="tab-badge" id="tab-groups-unread" hidden>0</span></span>
-    <span class="tab-lbl">الجروبات</span>
-  </button>
-  <button class="tab" data-tab="contacts" type="button">
-    <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v2h12v-2c0-2.2-2.7-4-6-4z"/></svg></span>
-    <span class="tab-lbl">جهات الاتصال</span>
+    <span class="tab-lbl">جروبات</span>
   </button>
   <button class="tab" data-tab="settings" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5zm8.4 3.5c0 .5-.1 1-.2 1.5l2 1.5-2 3.4-2.4-.9c-.7.6-1.6 1.1-2.5 1.4L15 21H9l-.3-2.6c-.9-.3-1.8-.8-2.5-1.4l-2.4.9-2-3.4 2-1.5c-.1-.5-.2-1-.2-1.5s.1-1 .2-1.5l-2-1.5 2-3.4 2.4.9c.7-.6 1.6-1.1 2.5-1.4L9 3h6l.3 2.6c.9.3 1.8.8 2.5 1.4l2.4-.9 2 3.4-2 1.5c.1.5.2 1 .2 1.5z"/></svg></span>
@@ -507,21 +555,31 @@
     <span class="tab-lbl">الملف الشخصي</span>
   </button>
 </nav>
-<button id="fab-new" class="fab-new" type="button" aria-label="محادثة جديدة">+</button>
+<button id="fab-new" class="fab-new" type="button" aria-label="جهات الاتصال" title="جهات الاتصال"><svg viewBox="0 0 24 24" width="25" height="25" aria-hidden="true"><path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v2h12v-2c0-2.2-2.7-4-6-4z"/></svg></button>
+
+<section id="screen-channels" class="screen">
+  <header class="topbar">
+    <button id="channels-back" class="icon-btn" aria-label="رجوع"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div class="topbar-title"><h2>قنوات</h2></div>
+    <button id="channels-new" class="icon-btn" aria-label="قناة جديدة">+</button>
+  </header>
+  <div class="searchbar"><input id="channels-search" type="search" placeholder="ابحث في القنوات" aria-label="ابحث في القنوات"></div>
+  <main id="channels-list" class="list"></main>
+</section>
 
 <section id="screen-groups" class="screen">
   <header class="topbar">
-    <button id="groups-back" class="icon-btn" aria-label="رجوع"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <div class="topbar-title"><h2>الجروبات</h2></div>
+    <button id="groups-back" class="icon-btn" aria-label="رجوع"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div class="topbar-title"><h2>جروبات</h2></div>
     <button id="groups-new" class="icon-btn" aria-label="جروب جديد">+</button>
   </header>
-  <div class="searchbar"><input id="groups-search" type="search" placeholder="ابحث في الجروبات"></div>
+  <div class="searchbar"><input id="groups-search" type="search" placeholder="ابحث في الجروبات" aria-label="ابحث في الجروبات"></div>
   <main id="groups-list" class="list"></main>
 </section>
 
 <section id="screen-contacts" class="screen">
   <header class="topbar">
-    <button id="contacts-back" class="icon-btn" aria-label="رجوع"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="contacts-back" class="icon-btn" aria-label="رجوع"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <div class="topbar-title"><h2>جهات الاتصال</h2></div>
     <button id="contacts-new" class="icon-btn" aria-label="محادثة جديدة">+</button>
   </header>
@@ -532,7 +590,8 @@
 
 <section id="screen-settings" class="screen">
   <header class="topbar">
-    <button id="settings-grid" class="icon-btn" aria-label="المزيد"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"/></svg></button>
+    <button id="settings-back" class="icon-btn" aria-label="رجوع" hidden><svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="settings-grid" class="icon-btn" aria-label="رجوع"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <div class="topbar-title"><h2>الإعدادات</h2></div>
     <button id="settings-search" class="icon-btn" aria-label="بحث"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5" stroke-linecap="round"/></svg></button>
     <button id="settings-more" class="icon-btn" aria-label="المزيد"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 5a1.7 1.7 0 1 1 0 3.4A1.7 1.7 0 0 1 12 5zm0 5.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4zm0 5.3a1.7 1.7 0 1 1 0 3.4 1.7 1.7 0 0 1 0-3.4z"/></svg></button>

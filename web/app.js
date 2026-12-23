@@ -3,11 +3,11 @@ import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
   signInWithPopup, GoogleAuthProvider, signInWithCredential, signOut,
   linkWithPopup, reauthenticateWithPopup,
-  updateProfile, EmailAuthProvider, linkWithCredential, fetchSignInMethodsForEmail
+  updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider, linkWithCredential, fetchSignInMethodsForEmail
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
-  getFirestore, doc, getDoc, setDoc, updateDoc, collection, query, where, onSnapshot,
-  addDoc, orderBy, limit, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath
+  getFirestore, doc, getDoc, getDocFromServer, getDocsFromServer, setDoc, updateDoc, collection, query, where, onSnapshot,
+  addDoc, orderBy, limit, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 import {
   getStorage, ref as storageRef, uploadBytes, getDownloadURL
@@ -33,7 +33,25 @@ function __dchatLog(kind, msg) {
 }
 window.addEventListener('error', (e) => __dchatLog('err', (e && e.message) || 'unknown'));
 window.addEventListener('unhandledrejection', (e) => __dchatLog('rej', (e && e.reason && (e.reason.code || e.reason.message)) || 'unknown'));
-const app = initializeApp(firebaseConfig);
+/* ------------------------------------------------------------------ accounts on this device
+   Each account gets its own named Firebase app, so its sign-in is stored separately and
+   switching accounts never asks for a password again. Switching reloads the page, which is
+   the only way to be sure nothing from the previous account stays in memory. */
+const ACCOUNTS_KEY = 'dcAccounts';
+const ACTIVE_SLOT_KEY = 'dcActiveSlot';
+function readAccounts() {
+  try {
+    const list = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((a) => a && a.uid && typeof a.slot === 'string') : [];
+  } catch (e) { return []; }
+}
+function writeAccounts(list) {
+  try { localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list)); } catch (e) {}
+}
+function accountSlotName(uid) { return 'dc' + String(uid).replace(/[^A-Za-z0-9]/g, '').slice(0, 20); }
+function slotApp(slot) { return slot ? initializeApp(firebaseConfig, slot) : app; }
+const activeSlot = (() => { try { return localStorage.getItem(ACTIVE_SLOT_KEY) || ''; } catch (e) { return ''; } })();
+const app = activeSlot ? initializeApp(firebaseConfig, activeSlot) : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 const storage = getStorage(app);
@@ -59,8 +77,30 @@ const touchChat = async (id, peerUid, patch) => {
       await updateDoc(doc(db, 'chats', id), upd);
       return true;
     }
-    await setDoc(doc(db, 'chats', id), { members: chatMembers(peerUid), lastAt: serverTimestamp(), lastFrom: me.uid, ...patch }, { merge: true });
-    return true;
+    /* القاعدة بتقارن members بالظبط (والترتيب جزء من المقارنة). إعادة كتابة members في كل رسالة
+       كانت بتخلي تحديث صف المحادثة مرفوض لو ترتيب الأعضاء في المستند مختلف — يعني آخر رسالة
+       وعدّاد غير المقروء مايوصلوش للقائمة. بنكتب members وقت الإنشاء بس. */
+    /* العدّاد بيتكتب بمفتاح منقّط (unread.<uid>) مش كخريطة: كتابة الخريطة كلها كانت
+       بتستبدل الحقل، فالزيادة تبدأ من صفر كل مرة والعدّاد يفضل «١» مهما وصلت رسايل. */
+    const base = { lastAt: serverTimestamp(), lastFrom: me.uid };
+    const rest = Object.assign({}, patch);
+    ['unread', 'typing'].forEach((k) => {
+      const v = rest[k];
+      if (v && typeof v === 'object') {
+        Object.keys(v).forEach((uid) => { base[k + '.' + uid] = v[uid]; });
+        delete rest[k];
+      }
+    });
+    Object.assign(base, rest);
+    try {
+      await updateDoc(doc(db, 'chats', id), base);
+      return true;
+    } catch (e) {
+      const code = String((e && e.code) || '');
+      if (code.indexOf('not-found') < 0) throw e;
+      await setDoc(doc(db, 'chats', id), { members: chatMembers(peerUid), ...base }, { merge: true });
+      return true;
+    }
   } catch (e) { console.warn('chat meta update failed', String(e)); return false; }
 };
 // Everything that comes from a contact, a message or a name goes through this before it meets HTML.
@@ -84,12 +124,128 @@ const phoneEmail = (p) => `p${normPhone(p)}@phone.dracula.chat`;
 const prettyPhone = (p) => { const d = normPhone(p); return d.startsWith('20') ? '0' + d.slice(2) : d; };
 
 let toastTimer;
+/* The clipboard API is missing on plain HTTP and can be refused inside an Android WebView,
+   so every copy goes through here: the modern API first, a hidden textarea as the fallback. */
+async function copyText(text) {
+  const t = String(text == null ? '' : text);
+  if (!t) return false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(t); return true; }
+  } catch (e) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { ta.setSelectionRange(0, ta.value.length); } catch (e) {}
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch (e) { return false; }
+}
+window.__copyText = copyText;
+
+/* Search across every chat: each conversation is asked for its own matches, so this finds
+   messages in chats that were never opened on this device. */
+async function globalSearch(q) {
+  const needle = String(q || '').trim();
+  if (needle.length < 2) return [];
+  const chats = (allChats || []).filter(chatIsVisible).slice(0, 40);
+  const out = [];
+  for (const c of chats) {
+    try {
+      const snap = await getDocs(query(
+        collection(db, 'chats', c.id, 'messages'),
+        where('text', '>=', needle),
+        where('text', '<=', needle + '\uf8ff'),
+        orderBy('text'),
+        limit(8)
+      ));
+      snap.forEach((d) => {
+        const m = d.data() || {};
+        if (m.deleted) return;
+        out.push({ chatId: c.id, msgId: d.id, text: String(m.text || '').slice(0, 140), ts: m.ts && m.ts.toMillis ? m.ts.toMillis() : 0 });
+      });
+    } catch (e) { /* a chat the rules do not let us query is simply skipped */ }
+  }
+  out.sort((a, b) => b.ts - a.ts);
+  return out.slice(0, 40);
+}
+
+function openGlobalSearch() {
+  openModal('بحث شامل',
+    '<label class="field"><span>ابحث في كل المحادثات</span><input id="gs-input" type="search" placeholder="كلمة أو جزء منها"></label>' +
+    '<div id="gs-results" class="gs-results"><p class="muted small">اكتب حرفين على الأقل.</p></div>',
+    'تمام', () => closeModal());
+  const input = document.getElementById('gs-input');
+  const box = document.getElementById('gs-results');
+  if (!input || !box) return;
+  let timer = null;
+  const labelFor = (cid) => {
+    const c = (allChats || []).find((x) => x.id === cid);
+    if (!c) return 'محادثة';
+    if (c.type === 'group') return c.name || 'جروب';
+    const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
+    if (solo) return 'رسالة لنفسك';
+    const peer = (c.members || []).find((u) => u !== me.uid);
+    return (profileCache.get(peer) || {}).name || prettyPhone((profileCache.get(peer) || {}).phone || '') || 'محادثة';
+  };
+  const run = async () => {
+    const q = input.value.trim();
+    if (q.length < 2) { box.innerHTML = '<p class="muted small">اكتب حرفين على الأقل.</p>'; return; }
+    box.innerHTML = '<p class="muted small">بيدوّر…</p>';
+    const rows = await globalSearch(q);
+    if (!rows.length) { box.innerHTML = '<p class="muted small">مفيش نتايج.</p>'; return; }
+    box.innerHTML = '';
+    rows.forEach((r) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gs-row';
+      b.innerHTML = '<b>' + esc(labelFor(r.chatId)) + '</b><span>' + esc(r.text) + '</span>';
+      b.addEventListener('click', () => {
+        closeModal();
+        const c = (allChats || []).find((x) => x.id === r.chatId);
+        if (!c) return;
+        const peer = (c.members || []).length === 1 ? me.uid : (c.members || []).find((u) => u !== me.uid);
+        openChat(c.id, peer, labelFor(r.chatId), c.type === 'group' ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null);
+        setTimeout(() => { try { jumpToMessage(r.msgId); } catch (e) {} }, 1200);
+      });
+      box.appendChild(b);
+    });
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 350); });
+  setTimeout(() => input.focus(), 150);
+}
+window.__globalSearch = globalSearch;
+
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
 }
-const TOP_LEVEL = ['#screen-home', '#screen-groups', '#screen-contacts', '#screen-settings', '#screen-profile'];
-function show(screen) {
+const TOP_LEVEL = ['#screen-home', '#screen-channels', '#screen-contacts', '#screen-settings', '#screen-profile'];
+window.__toast = toast;
+function show(screen, { keepChat = false } = {}) {
+  /* تنبيه المنشن مالوش لازمة يغطي شاشات زي البروفايل والإعدادات */
+  try {
+    const mb = document.getElementById('mention-bar');
+    if (mb && ['#screen-home', '#screen-chat', '#screen-channels', '#screen-contacts'].indexOf(screen) < 0) mb.hidden = true;
+    /* جوه المحادثة البانر كان بيغطي هيدر الشات — بينزل تحته */
+    if (mb) mb.style.top = (screen === '#screen-chat') ? '64px' : '';
+  } catch (e) {}
+  /* أي خروج لشاشة رئيسية تانية = قفل المحادثة: إلغاء الاشتراكات ومسح الحالة.
+     زمان كان زرار «المحادثات» في الشريط بيسيب الاشتراك شغال والمحادثة «مفتوحة» في الذاكرة. */
+  try {
+    if (!keepChat && screen !== '#screen-chat' && TOP_LEVEL.indexOf(screen) >= 0 && activeChat) {
+      if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
+      if (peerUnsub) { peerUnsub(); peerUnsub = null; }
+      if (typeof chatDocUnsub !== 'undefined' && chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
+      lastMessagesSnap = null;
+      activeChat = null;
+      chatMeta = {}; pollSig = '';
+    }
+  } catch (e) {}
   document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active', 'back'));
   const target = $(screen);
   if (!target) return;
@@ -120,7 +276,7 @@ const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 let me = null;             // firebase user
 let myProfile = null;      // users/{uid} — public profile + the private settings merged for the UI
 let myPrivate = null;      // users/{uid}/private/me — the owner's own fields (token, settings)
-const PRIVATE_KEYS = ['hiddenMsgs', 'pushToken', 'pushTokenAt', 'pushDiag', 'allowFrom', 'searchVisibility', 'readReceipts', 'starred', 'seenStories', 'callLog', 'autoReply', 'allowedUids', 'autoArchive'];
+const PRIVATE_KEYS = ['hiddenMsgs', 'pushToken', 'pushTokenAt', 'pushDiag', 'allowFrom', 'searchVisibility', 'readReceipts', 'starred', 'seenStories', 'callLog', 'autoReply', 'allowedUids', 'autoArchive', 'wordFilter'];
 function splitProfile(data) {
   const pub = {}; const priv = {};
   Object.keys(data || {}).forEach((k) => { (PRIVATE_KEYS.includes(k) ? priv : pub)[k] = data[k]; });
@@ -138,6 +294,7 @@ async function loadPrivate(uid) {
     myPrivate = snap.exists() ? snap.data() : {};
   } catch (e) { myPrivate = {}; }
   myProfile = Object.assign({}, myProfile || {}, myPrivate || {});
+  window.__paintOwnProfile?.();
   // the private record arrives after the first render, so apply what it carries now
   hiddenMsgs = new Set((myProfile.hiddenMsgs || []).filter(Boolean));
   try { if (lastMessagesSnap) rerenderMessages(); } catch (e) {}
@@ -148,7 +305,15 @@ let chatsUnsub = null;
 let chatsLoaded = false;   // has the first conversation snapshot arrived yet?
 let activeChat = null;
 let chatDocUnsub = null;
+let chatMeta = {};            // the chat document: poll votes live here, where the rules already allow members to write
+let pollSig = '';
+let hlSig = '';
+let elSig = '';
+let sdSig = '';
+const pollLocal = {};          // votes I just made, until the server echoes them back
 let lastPeerState = '';
+let lastPeerProfile = null;
+let peerStateTimer = null;
 let peerReads = 0;        // peer's last-read timestamp (ms)
 let typingSentAt = 0;
 let typingTimer = null;
@@ -156,6 +321,39 @@ let replyTo = null;          // {id, text, from, quote}
 let chatSearch = '';         // in-chat search text
 let archivedView = false;
 let starredIds = new Set();  // message ids this user starred
+/* حسابات التجربة (hidden:true) مش بتظهر لأي حد: لا في البحث ولا جهات الاتصال ولا
+   قوايم الأعضاء ولا الستوري ولا العدّادات. القايمة بتتملي من أي مستند مستخدم بنقراه. */
+const HIDDEN_SEED = ["cHlYYPg9DTSnQkPtzpxKPAmI6RG2", "FqNasYvq7cQFXsGDma23cEvwTzH2", "AYHLR6o3RGbyorPb7U8ksFRb5072", "BIdviGrKVhSXxYV9nq6OgwZypwp2", "DWpB9iGZNsMmEO4px7gotkRmn202", "F3VbdIKnhrVnIxkY6cIarqRMWWC3", "FPO4SyK31mZpZoy9C1KhIB2poc72", "Llsjw3nQjcTFUY61hELdQHkWuNv1", "LvIe7K8YnnXLjUNmnwLh5zqsDou2", "PFQXpGTwCrVxeoMxWokeKyrgvXb2", "QCLwnLC7mBhCvc2dxCj9GCgIw1v1", "S2YWFzhFMJMO2ykgfzivHATQpyd2", "VfpKvM4EDIVqX6JlwLpqoGRU2ql1", "h9oTozFH20dIpJdK1P4DkqpxAlI2", "jDzFswTE03Vz2JVsjv2A3Uqprry2", "lRDCuNYsS4S0XwuV0M9yryxyVJQ2", "zc23HPjeg5gTEiA8DWToV3xpUxH3"];
+const HIDDEN_UIDS = new Set(HIDDEN_SEED);
+function markHidden(u) {
+  try { if (u && u.hidden === true) HIDDEN_UIDS.add(u.uid || u.id || ''); } catch (e) {}
+}
+function isHiddenUid(uid) { return !!uid && HIDDEN_UIDS.has(uid); }
+
+/* المصدر الوحيد للحقيقة: المحادثة تتشاف ولا لأ (فردية أو جروب) */
+/* «مخفي» معناه إن الحساب مش بيتلاقى في البحث وجهات الاتصال بس.
+   المحادثة أو القناة أو الجروب بتفضل ظاهرة لكل أعضائها زي أي محادثة عادية. */
+function chatIsVisible(c) {
+  if (!c) return false;
+  if (c.hidden === true) return false;   /* إخفاء المحادثة دي عندي أنا */
+  return true;
+}
+async function loadHiddenUids() {
+  /* المصدر الأول: مستند واحد فيه كل الحسابات المخفية — قراءة مستند واحد مسموحة دايماً */
+  try {
+    const cfg = await getDoc(doc(db, 'config', 'hidden'));
+    if (cfg.exists()) {
+      const arr = (cfg.data() || {}).uids || [];
+      arr.forEach((u) => { if (u) HIDDEN_UIDS.add(u); });
+    }
+  } catch (e) {}
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(300)));
+    snap.forEach((d) => { const u = d.data() || {}; if (u.hidden === true) HIDDEN_UIDS.add(d.id); });
+    try { renderChats(); } catch (e) {}
+  } catch (e) {}
+}
+window.__loadHiddenUids = loadHiddenUids;
 let hiddenMsgs = new Set();  // messages removed for me only
 let recorder = null, recChunks = [], recStart = 0, recSpokenMs = 0;
 let dataSaver = (() => { try { return localStorage.getItem('dataSaver') === '1'; } catch (e) { return false; } })();     // {id, peerUid, peer}
@@ -167,16 +365,19 @@ const profileCache = new Map();
 async function loadProfile(uid) {
   if (profileCache.has(uid)) return profileCache.get(uid);
   const snap = await getDoc(doc(db, 'users', uid));
-  const p = snap.exists() ? snap.data() : { name: 'مستخدم', phone: '' };
+  if (!snap.exists()) { HIDDEN_UIDS.add(uid); profileCache.set(uid, { name: 'مستخدم', phone: '' }); return profileCache.get(uid); }
+  const p = snap.data();
+  if (p && p.hidden === true) HIDDEN_UIDS.add(uid);
+  else if (p && p.hidden === false) HIDDEN_UIDS.delete(uid);   /* إلغاء الإخفاء من غير نشر جديد */
   profileCache.set(uid, p);
   return p;
 }
 
 /* ------------------------------------------------------------------ auth UI */
 let authMode = 'signin';
-document.querySelectorAll('.tab').forEach((t) => {
+document.querySelectorAll('.auth-tab').forEach((t) => {
   t.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((x) => x.classList.remove('active'));
+    document.querySelectorAll('.auth-tab').forEach((x) => x.classList.remove('active'));
     t.classList.add('active');
     authMode = t.dataset.mode;
     $('#name-field').hidden = authMode !== 'signup';
@@ -239,14 +440,23 @@ async function refreshSettingsControls() {
     myProfile = Object.assign({}, myProfile || {}, d);
     if ($('#priv-visibility')) $('#priv-visibility').value = d.searchVisibility || 'all';
     if ($('#priv-allow')) $('#priv-allow').value = d.allowFrom || 'all';
+    if (d.wordFilter && typeof d.wordFilter === 'object') {
+      wordFilter = { on: !!d.wordFilter.on, mode: d.wordFilter.mode === 'hide' ? 'hide' : 'mask',
+                     words: Array.isArray(d.wordFilter.words) ? d.wordFilter.words.slice(0, 200) : [] };
+    }
+    /* نسخة عامة من سياسة المحادثات: من غيرها الطرف التاني مش عارف يقدر يبعت ولا لأ */
+    try { if (((myProfile || {}).msgPolicy || 'all') !== (d.allowFrom || 'all')) setDoc(doc(db, 'users', me.uid), { msgPolicy: d.allowFrom || 'all' }, { merge: true }).catch(() => {}); } catch (e) {}
     if ($('#prof-receipts')) $('#prof-receipts').checked = d.readReceipts !== false;
+    try { refreshLockRow(); } catch (e) {}
     if ($('#prof-autoreply')) $('#prof-autoreply').checked = !!(d.autoReply && d.autoReply.on);
     if ($('#auto-archive')) $('#auto-archive').value = String((d.autoArchive && d.autoArchive.days) || 0);
     const up = d.uiPrefs || uiPrefs || {};
-    if ($('#ui-skin')) $('#ui-skin').value = up.skin || 'telegram';
+    if ($('#ui-skin')) $('#ui-skin').value = up.skin || 'dchat';
     if ($('#ui-theme')) $('#ui-theme').value = up.theme || 'dark';
-    if ($('#ui-accent')) $('#ui-accent').value = up.accent || '#5288c1';
+    if ($('#ui-accent')) $('#ui-accent').value = up.accent || ((up.skin || 'dchat') === 'telegram' ? '#5288c1' : '#12a37d');
     if ($('#ui-fs')) $('#ui-fs').value = String(Number(up.fontSize || 15));
+    const _ar = document.getElementById('ui-accent-reset');
+    if (_ar) _ar.addEventListener('click', () => { setUiPref('accent', ''); toast('رجع اللون الافتراضي'); });
     ['#ui-skin', '#ui-theme', '#ui-accent', '#ui-fs'].forEach(function (sel) {
       const e = $(sel);
       if (!e || e.__wired) return;
@@ -340,23 +550,338 @@ $('#forgot-btn').addEventListener('click', () => {
   });
 });
 
+/* A D CHAT session is a browser/app installation, not a Firebase token. */
+let deviceSession = null;
+let deviceAuthRun = 0;
+let deviceForcedSignOut = false;
+const deviceDocPrefix = 'session_';
+function deviceSessionKey(uid) { return 'dchat.session.v1.' + uid; }
+function deviceDisplayName() {
+  const ua = navigator.userAgent || '';
+  const androidModel = ua.match(/Android [^;)]+;\s*([^;)]+?)\s+Build\//i)?.[1];
+  const os = androidModel && androidModel !== 'K' ? androidModel.trim() : /Android/i.test(ua) ? 'Android' : /iPhone/i.test(ua) ? 'iPhone' : /iPad/i.test(ua) ? 'iPad' : /Windows/i.test(ua) ? 'Windows' : /Macintosh/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'جهاز غير معروف';
+  const app = window.NativeBridge || window.NativePush ? 'D CHAT' : /Edg\//i.test(ua) ? 'Edge' : /(?:Chrome|CriOS)\//i.test(ua) ? 'Chrome' : /(?:Firefox|FxiOS)\//i.test(ua) ? 'Firefox' : /Safari\//i.test(ua) ? 'Safari' : '';
+  return app ? os + ' · ' + app : os;
+}
+function pauseDeviceSession() {
+  const current = deviceSession;
+  if (current) { current.unsub?.(); clearInterval(current.heartbeat); }
+  deviceSession = null;
+}
+function deviceSessionIsCurrent(session) { return deviceSession === session && auth.currentUser?.uid === session.uid; }
+function waitForDeviceCheck(promise) {
+  let timer;
+  return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(null), 3500); })]).finally(() => clearTimeout(timer));
+}
+function clearDeviceSessionKey(session) {
+  try { if (localStorage.getItem(deviceSessionKey(session.uid)) === session.id) localStorage.removeItem(deviceSessionKey(session.uid)); } catch (e) {}
+}
+async function leaveRevokedDevice(session) {
+  if (!deviceSessionIsCurrent(session) || session.leaving) return;
+  session.leaving = true;
+  clearInterval(presenceTimer);
+  closeModal();
+  show('#screen-auth');
+  deviceForcedSignOut = true;
+  try {
+    await signOut(auth);
+    clearDeviceSessionKey(session);
+    try { sessionStorage.setItem('dchat.device-signed-out', '1'); } catch (e) {}
+    /* اتقفل من جهاز تاني: بنشيله من قايمة الحسابات المحفوظة وبنسيب رسالة واضحة
+       بدل ما التطبيق يرجع للحساب القديم في صمت */
+    try {
+      const list = readAccounts();
+      const entry = list.find((x) => x.uid === session.uid);
+      const note = { phone: (entry && entry.phone) || '', name: (entry && entry.name) || '' };
+      writeAccounts(list.filter((x) => x.uid !== session.uid));
+      try { localStorage.removeItem('dchat.session.v1.' + session.uid); } catch (e2) {}
+      if (entry && localStorage.getItem(ACTIVE_SLOT_KEY) === (entry.slot || '')) localStorage.setItem(ACTIVE_SLOT_KEY, '');
+      localStorage.setItem('dchat.revokedNotice', JSON.stringify(note));
+    } catch (e3) {}
+    location.reload();
+  } catch (e) {
+    deviceForcedSignOut = false;
+    session.leaving = false;
+    authError('الجهاز ده اتلغى. وصّل بالإنترنت وافتح التطبيق تاني.');
+  }
+}
+async function recordDeviceActivity(session, check = true) {
+  if (!deviceSessionIsCurrent(session) || session.leaving || session.refreshing || document.hidden) return;
+  session.refreshing = true;
+  try {
+    if (check) {
+      const snap = await waitForDeviceCheck(getDocFromServer(session.ref).catch(() => null));
+      if (!snap || !deviceSessionIsCurrent(session) || session.leaving) return;
+      if (snap.exists() && snap.data().revokedAt) { await leaveRevokedDevice(session); return; }
+    }
+    if (Date.now() - session.lastWrite < 10 * 60000) return;
+    session.lastWrite = Date.now();
+    await setDoc(session.ref, {kind: 'dchat-session', label: deviceDisplayName(), lastSeen: serverTimestamp()}, {merge: true});
+  } catch (e) { session.lastWrite = 0; }
+  finally { session.refreshing = false; }
+}
+/* A fresh browser profile has no local id, and a new one every time would leave a new
+   "device" row behind forever. Adopt the newest session with this device's own label instead. */
+async function adoptDeviceSessionId(uid, label) {
+  try {
+    const snaps = await getDocs(query(collection(db, 'users', uid, 'private'), where('kind', '==', 'dchat-session')));
+    const same = snaps.docs
+      .filter((d) => /^session_[a-f0-9]{32}$/.test(d.id) && !d.data().revokedAt)
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((e) => (e.label || '') === label)
+      .sort((a, b) => (b.lastSeen?.toMillis?.() || 0) - (a.lastSeen?.toMillis?.() || 0));
+    return same.length ? same[0].id.slice(8) : '';
+  } catch (e) { return ''; }
+}
+async function startDeviceSession(user) {
+  const uid = user.uid;
+  let id;
+  try {
+    id = localStorage.getItem(deviceSessionKey(uid)) || '';
+    if (!/^[a-f0-9]{32}$/.test(id)) {
+      id = await adoptDeviceSessionId(uid, deviceDisplayName()) ||
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem(deviceSessionKey(uid), id);
+    }
+  } catch (e) { return false; }
+  const session = {uid, id, ref: doc(db, 'users', uid, 'private', deviceDocPrefix + id), lastWrite: 0};
+  deviceSession = session;
+  let checked = false;
+  const first = new Promise((resolve) => {
+    session.unsub = onSnapshot(session.ref, {includeMetadataChanges: true}, (snap) => {
+      if (!deviceSessionIsCurrent(session) || snap.metadata?.fromCache) return;
+      if (snap.exists() && snap.data().revokedAt) { resolve(false); void leaveRevokedDevice(session); return; }
+      resolve(true);
+      if (!checked) { checked = true; void recordDeviceActivity(session, false); }
+    }, () => resolve(null));
+  });
+  session.heartbeat = setInterval(() => void recordDeviceActivity(session), 15 * 60000);
+  return (await waitForDeviceCheck(first)) === false;
+}
+async function endCurrentDeviceSession() {
+  const session = deviceSession;
+  if (!session || !deviceSessionIsCurrent(session)) return signOut(auth);
+  session.unsub?.();
+  await waitForDeviceCheck(updateDoc(session.ref, {revokedAt: serverTimestamp()}).catch(() => null));
+  await signOut(auth);
+  clearDeviceSessionKey(session);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && deviceSession) void recordDeviceActivity(deviceSession);
+});
+window.addEventListener('online', () => { if (deviceSession) void recordDeviceActivity(deviceSession); });
+
+/* ------------------------------------------------------------------ accounts sheet */
+function accountsVisible() {
+  /* "hidden" means other people cannot find this account, not that it is missing from the
+     device it was added on: an account you added here always stays in this list. */
+  return readAccounts();
+}
+/* the account that is open here is the only one that should get notifications on this device */
+async function quietCurrentAccountPush() {
+  try {
+    if (deviceSession && deviceSession.uid === (me && me.uid)) {
+      await updateDoc(doc(db, 'users', deviceSession.uid, 'private', deviceSession.id), { token: deleteField(), pushOff: true });
+    }
+  } catch (e) {}
+  try {
+    if (me && me.uid) {
+      await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { pushToken: '', pushOffAt: Date.now() }, { merge: true });
+    }
+  } catch (e) {}
+}
+async function switchAccount(entry) {
+  if (!entry) return;
+  await quietCurrentAccountPush();
+  try { localStorage.setItem(ACTIVE_SLOT_KEY, entry.slot || ''); } catch (e) {}
+  location.reload();
+}
+async function signOutOneAccount(entry) {
+  if (!entry) return;
+  /* clear this account's push token with its own session, before the session goes away,
+     so a removed account stops getting notifications */
+  try {
+    const otherApp = slotApp(entry.slot);
+    const other = getAuth(otherApp);
+    /* that instance restores its session asynchronously: wait for it before asking who it is */
+    try { if (other.authStateReady) await other.authStateReady(); } catch (e) {}
+    if (other.currentUser && other.currentUser.uid === entry.uid) {
+      await setDoc(doc(getFirestore(otherApp), 'users', entry.uid, 'private', 'me'), { pushToken: '', pushOffAt: Date.now() }, { merge: true });
+    }
+  } catch (e) {}
+  try { await signOut(getAuth(slotApp(entry.slot))); } catch (e) {}
+  writeAccounts(readAccounts().filter((a) => a.uid !== entry.uid));
+  try { localStorage.removeItem('dchat.session.v1.' + entry.uid); } catch (e) {}
+  const rest = readAccounts();
+  if (me && entry.uid === me.uid) {
+    try { localStorage.setItem(ACTIVE_SLOT_KEY, rest[0] ? (rest[0].slot || '') : ''); } catch (e) {}
+    location.reload();
+    return;
+  }
+  openAccountsSheet();
+}
+function startAddAccount() {
+  openModal('إضافة حساب',
+    '<p class="muted small" style="margin-top:0">الحساب التاني بيفضل مفتوح لوحده، وتقدر ترجع له في أي وقت من غير ما تكتب كلمة السر تاني.</p>' +
+    '<label class="field"><span>رقم الموبايل</span><input id="acct-phone" inputmode="tel" dir="ltr" placeholder="01xxxxxxxxx"></label>' +
+    '<label class="field"><span>كلمة السر</span><input id="acct-pass" type="password" autocomplete="current-password"></label>' +
+    '<p id="acct-err" class="muted small" style="color:#fca5a5"></p>',
+    'أضف الحساب', async () => {
+      const phone = (document.getElementById('acct-phone') || {}).value || '';
+      const pass = (document.getElementById('acct-pass') || {}).value || '';
+      const err = document.getElementById('acct-err');
+      const say = (t) => { if (err) err.textContent = t; };
+      if (!normPhone(phone) || String(pass).length < 6) return say('اكتب رقم صحيح وكلمة سر.');
+      const slot = 'dc' + Date.now().toString(36);
+      let other;
+      try {
+        other = getAuth(initializeApp(firebaseConfig, slot));
+        const cred = await signInWithEmailAndPassword(other, phoneEmail(phone), pass);
+        const uid = cred.user.uid;
+        const snap = await getDoc(doc(getFirestore(initializeApp(firebaseConfig, slot)), 'users', uid));
+        const data = snap.exists() ? snap.data() : {};
+        const list = readAccounts().filter((a) => a.uid !== uid);
+        list.push({ uid, slot, name: data.name || '', phone: data.phone || normPhone(phone), photoURL: data.photoURL || '', addedAt: Date.now() });
+        writeAccounts(list);
+        await quietCurrentAccountPush();
+        try { localStorage.setItem(ACTIVE_SLOT_KEY, slot); } catch (e) {}
+        closeModal();
+        toast('الحساب اتضاف');
+        setTimeout(() => location.reload(), 350);
+      } catch (e) {
+        if (other) { try { await signOut(other); } catch (e2) {} }
+        say(e && e.code === 'auth/invalid-credential' ? 'الرقم أو كلمة السر مش صح.' : 'ماحصلش — حاول تاني.');
+      }
+    });
+}
+function openAccountsSheet() {
+  const list = accountsVisible();
+  const rows = list.map((a) => {
+    const current = !!(me && a.uid === me.uid);
+    return '<div class="prof-row acct-row" data-uid="' + esc(a.uid) + '">' +
+      '<div class="acct-id"><b>' + esc(a.name || a.phone || 'حساب') + '</b>' +
+      '<span class="muted small">' + esc(a.phone ? prettyPhone(a.phone) : '') + '</span></div>' +
+      (current ? '<span class="acct-now">الحالي</span>'
+               : '<button class="btn ghost small-btn" type="button" data-switch="' + esc(a.uid) + '">تبديل</button>') +
+      (current ? '' : '<button class="btn ghost small-btn acct-out" type="button" data-out="' + esc(a.uid) + '">خروج</button>') +
+      '</div>';
+  }).join('');
+  openModal('الحسابات',
+    '<p class="muted small" style="margin-top:0">الحسابات المحفوظة على الجهاز ده. التبديل بينهم مش محتاج كلمة سر.</p>' +
+    (rows || '<p class="muted small">مفيش حسابات تانية محفوظة.</p>') +
+    '<button class="btn ghost" id="acct-add" type="button" style="margin-top:10px">إضافة حساب</button>',
+    'تمام', () => closeModal());
+  const box = document.getElementById('modal-body');
+  if (box) {
+    box.querySelectorAll('[data-switch]').forEach((b) => b.addEventListener('click', () => {
+      const entry = readAccounts().find((a) => a.uid === b.getAttribute('data-switch'));
+      if (entry) switchAccount(entry);
+    }));
+    box.querySelectorAll('[data-out]').forEach((b) => b.addEventListener('click', async () => {
+      const entry = readAccounts().find((a) => a.uid === b.getAttribute('data-out'));
+      if (!entry) return;
+      if (!confirm('تسجّل خروج من ' + (entry.name || entry.phone || 'الحساب') + ' على الجهاز ده؟')) return;
+      b.disabled = true;
+      await signOutOneAccount(entry);
+    }));
+    const add = document.getElementById('acct-add');
+    if (add) add.addEventListener('click', () => startAddAccount());
+  }
+}
+window.__openAccountsSheet = openAccountsSheet;
+
 /* ------------------------------------------------------------------ auth state */
+function rememberAccount(user) {
+  if (!user || !user.uid) return;
+  const slot = app.name && app.name !== '[DEFAULT]' ? app.name : '';
+  const list = readAccounts();
+  let entry = list.find((a) => a.uid === user.uid);
+  if (!entry) {
+    entry = { uid: user.uid, slot, name: '', phone: '', photoURL: '', addedAt: Date.now() };
+    list.push(entry);
+  }
+  entry.slot = slot;
+  writeAccounts(list);
+  try { localStorage.setItem(ACTIVE_SLOT_KEY, slot); } catch (e) {}
+}
+function refreshAccountEntry() {
+  if (!me) return;
+  const list = readAccounts();
+  const entry = list.find((a) => a.uid === me.uid);
+  if (!entry) return;
+  const p = myProfile || {};
+  entry.name = p.name || entry.name || '';
+  entry.phone = p.phone || entry.phone || '';
+  entry.photoURL = p.photoURL || entry.photoURL || '';
+  entry.hidden = p.hidden === true || isHiddenUid(me.uid);
+  writeAccounts(list);
+}
+
+function showRevokedNotice() {
+  let note = null;
+  try { note = JSON.parse(localStorage.getItem('dchat.revokedNotice') || 'null'); } catch (e) { note = null; }
+  if (!note) return;
+  try { localStorage.removeItem('dchat.revokedNotice'); } catch (e) {}
+  const who = note.name || (note.phone ? prettyPhone(note.phone) : 'الحساب ده');
+  openModal('الحساب ده متصرف منه',
+    '<p class="muted small" style="margin-top:0">' + esc(who) + ' اتسجل خروجه من جهاز تاني، فمش مفتوح على الجهاز ده خلاص. سجّل دخول تاني عشان ترجع له.</p>',
+    'تسجيل الدخول', () => {
+      closeModal();
+      startAddAccount();
+      setTimeout(() => { const i = document.getElementById('acct-phone'); if (i && note.phone) i.value = prettyPhone(note.phone); }, 60);
+    });
+}
 onAuthStateChanged(auth, async (user) => {
-  me = user;
+  const run = ++deviceAuthRun;
+  pauseDeviceSession();
+  me = null;
+  setTimeout(showRevokedNotice, 900);
   if (myProfileUnsub) { myProfileUnsub(); myProfileUnsub = null; }
   if (!user) {
     show('#screen-auth');
     if (chatsUnsub) { chatsUnsub(); chatsUnsub = null; }
+    if (storiesUnsub) { storiesUnsub(); storiesUnsub = null; }
+    if (incomingUnsub) { incomingUnsub(); incomingUnsub = null; }
+    clearInterval(presenceTimer);
+    try {
+      if (!deviceForcedSignOut && sessionStorage.getItem('dchat.device-signed-out')) {
+        sessionStorage.removeItem('dchat.device-signed-out');
+        authError('تم تسجيل خروج الجهاز ده من D CHAT من جهاز تاني.');
+      }
+    } catch (e) {}
     return;
   }
+  if (await startDeviceSession(user) || run !== deviceAuthRun || auth.currentUser?.uid !== user.uid) return;
+  me = user;
+  rememberAccount(user);
   loadPrivate(user.uid);
+  try { setPresence(true); } catch (e) {}
+  try { startSchedulerTicker(); } catch (e) {}
+  try { initVoiceSearch(); } catch (e) {}
+  try { if (lockDue()) showLock(); else markActive(); } catch (e) {}
   myProfileUnsub = onSnapshot(doc(db, 'users', user.uid), (snap) => {
+    const snapData = snap.exists() ? snap.data() : {};
+    if (!uiPrefsHydrated) {
+      uiPrefsHydrated = true;
+      // the account carries the theme: a fresh device must not sit on the default until someone re-picks it
+      const remote = snapData.uiPrefs;
+      if (remote && typeof remote === 'object' && JSON.stringify(remote) !== JSON.stringify(uiPrefs)) {
+        Object.assign(uiPrefs, remote);
+        try { localStorage.setItem('uiPrefs', JSON.stringify(uiPrefs)); } catch (e) {}
+        applySkin();
+        try { refreshSettingsControls(); } catch (e) {}
+      }
+    }
     myProfile = Object.assign({}, snap.exists() ? snap.data() : {}, myPrivate || {});
     refreshSettingsControls();
     starredIds = new Set(((myProfile.starred) || []).map((s) => s.id));
     hiddenMsgs = new Set((myProfile.hiddenMsgs || []).filter(Boolean));
     renderMe();
+    refreshAccountEntry();
+    window.__paintOwnProfile?.();
     renderStories();
+    /* أي مشاركة موقع عدّت مدتها بتتمسح عند الفتح، حتى لو التطبيق كان مقفول وقت الانتهاء */
+    setTimeout(() => { try { sweepExpiredLiveLoc(); } catch (e) {} }, 1500);
   });
   let permsDone = '1';
   try { permsDone = localStorage.getItem('permsDone') || ''; } catch (e) {}
@@ -365,6 +890,8 @@ onAuthStateChanged(auth, async (user) => {
   watchChats();
   watchStories();
   initCalls();
+  try { loadHiddenUids(); } catch (e) {}
+  if (permsDone === '1') setTimeout(() => handleAppEntryLink(user.uid), 1200);
 });
 
 function renderMe() {
@@ -380,6 +907,20 @@ function watchChats() {
   chatsUnsub = onSnapshot(q, (snap) => {
     chatsLoaded = true;
     allChats = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    /* لو قايمة الحسابات المخفية ماقدرتش تتحمّل (القراءة الكاملة ممنوعة)، بنسأل عن
+       كل عضو في المحادثات واحد واحد — قراءة مستند مسموحة — وبعدها بنرسم تاني. */
+    try {
+      const need = new Set();
+      (allChats || []).forEach((c) => (c.members || []).forEach((u) => { if (u !== me.uid && !profileCache.has(u)) need.add(u); }));
+      const list = Array.from(need).slice(0, 80);
+      if (list.length) {
+        Promise.all(list.map((u) => loadProfile(u).catch(() => null))).then(() => {
+          try { renderChats(); window.__paintChannelsTab?.(); } catch (e) {}
+          try { renderStories(); window.__paintOwnProfile?.(); } catch (e) {}
+          try { if (window.__paintGroupsBlock) window.__paintGroupsBlock(); } catch (e) {}
+        });
+      }
+    } catch (e) {}
     maybeAutoReply(allChats);
     allChats.sort((a, b) => {
       const pa = (a.pinned || {})[me.uid] ? 1 : 0, pb = (b.pinned || {})[me.uid] ? 1 : 0;
@@ -387,6 +928,9 @@ function watchChats() {
       return (b.lastAt?.seconds || 0) - (a.lastAt?.seconds || 0);
     });
     renderChats();
+    window.__paintChannelsTab?.();
+    window.__paintOwnProfile?.();
+    try { checkMentions(allChats); } catch (e) {}
   }, (err) => { console.error(err); toast('مش قادر يجيب المحادثات'); });
 }
 
@@ -405,9 +949,23 @@ function renderTagChips() {
 }
 
 let shellUnreadOnly = false;
+let shellMediaOnly = false;
+let rowStats = { all: 0, unread: 0, media: 0, tags: {} };
+function chatHasMedia(c) {
+  if (c && c.hasMedia) return true;
+  return /^(🎤|📎|📍|🖼|🎥|صورة|فيديو)/.test(String((c && c.lastMessage) || ''));
+}
+
+function homeGroups() {
+  if (!me || archivedView) return [];
+  const queryText = ($('#search-input')?.value || '').trim().toLocaleLowerCase('ar');
+  return (allChats || []).filter(c => !c.channel && (c.type === 'group' || (c.members || []).length > 2) && !c.archived?.[me.uid] && chatIsVisible(c))
+    .filter(c => !queryText || ((c.name || c.title || '') + ' ' + (c.lastMessage || '')).toLocaleLowerCase('ar').includes(queryText));
+}
 async function renderChats() {
   const box = $('#chat-list');
   if (!box) return;
+  rowStats = { all: 0, unread: 0, media: 0, tags: {} };
   // Build the rows off-screen and swap them in at the end. Clearing first and then awaiting a
   // profile read for every row is what left the list empty for seconds after sign-in.
   const frag = document.createDocumentFragment();
@@ -419,6 +977,7 @@ async function renderChats() {
     const isGroup = c.type === 'group';
     const peerUid = isGroup ? null : (solo ? me.uid : (c.members || []).find((u) => u !== me.uid));
     if (!peerUid && !isGroup) continue;
+    if (!chatIsVisible(c)) continue;                    /* محادثة/جروب تجربة */
     const _autoDays = (myProfile && myProfile.autoArchive && Number(myProfile.autoArchive.days)) || 0;
     const _lastMs = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
     const _stale = _autoDays > 0 && _lastMs > 0 && (Date.now() - _lastMs) > _autoDays * 86400000;
@@ -427,7 +986,15 @@ async function renderChats() {
     const _inArchive = !!(c.archived || {})[me.uid] || (_stale && _unread === 0 && !(c.pinned || {})[me.uid] && _manualAt <= _lastMs);
     if (_inArchive !== archivedView) continue;
     if (!archivedView && (c.type === 'group' || (c.members || []).length > 2)) continue;   // groups have their own block
+    if (typeof rowStats === 'object') {
+      rowStats.all += 1;
+      if (((c.unread || {})[me.uid] || 0) > 0) rowStats.unread += 1;
+      if (chatHasMedia(c)) rowStats.media += 1;
+      const _tg = (c.tag || {})[me.uid];
+      if (_tg) rowStats.tags[_tg] = (rowStats.tags[_tg] || 0) + 1;
+    }
     if (shellUnreadOnly && !((c.unread || {})[me.uid] || 0)) continue;
+    if (shellMediaOnly && !chatHasMedia(c)) continue;
     if (chatTagFilter !== 'all' && ((c.tag || {})[me.uid] || '') !== chatTagFilter) continue;
     const p = isGroup ? { name: c.name || 'جروب', photoURL: c.photo || '' } : await loadProfile(peerUid);
     const label = isGroup ? (c.name || 'جروب') : solo ? 'رسالة لنفسك' : (c.title || p.name || prettyPhone(p.phone));
@@ -438,11 +1005,19 @@ async function renderChats() {
     if (p.photoURL) { const i = el('img'); i.src = p.photoURL; pic.appendChild(i); } else pic.textContent = initial(label);
     const body = el('div', 'body');
     const nameLine = el('div', 'name');
+    if (!isGroup && isOnlineNow(p)) {
+      const dot = el('span', 'online-dot');
+      dot.title = 'متصل';
+      nameLine.appendChild(dot);
+    }
     nameLine.appendChild(el('b', null, label));
-    if ((c.muted || {})[me.uid]) nameLine.appendChild(el('span', 'muted-ico', ' 🔇'));
+    const _muteUntil = Number((c.mutedUntil || {})[me.uid] || 0);
+    if ((c.muted || {})[me.uid] && (!_muteUntil || _muteUntil > Date.now())) nameLine.appendChild(el('span', 'muted-ico', ' 🔇'));
     if ((c.pinned || {})[me.uid]) nameLine.appendChild(el('span', 'muted-ico', ' 📌'));
     nameLine.appendChild(el('span', null, c.lastAt ? fmtTime(c.lastAt) : ''));
-    const unread = (c.unread || {})[me.uid] || 0;
+    const _peer = (c.members || []).length === 2 ? (c.members || []).find((u) => u !== me.uid) : '';
+    const _blk = _peer && blockEntry(_peer);
+    const unread = _blk ? 0 : ((c.unread || {})[me.uid] || 0);
     if (unread > 0) row.appendChild(el('span', 'badge', unread > 99 ? '99+' : String(unread)));
     body.appendChild(nameLine);
     const lastLine = el('div', 'last');
@@ -457,7 +1032,11 @@ async function renderChats() {
     lastLine.appendChild(document.createTextNode(c.lastMessage || 'ابدأ الكلام'));
     body.appendChild(lastLine);
     row.appendChild(pic); row.appendChild(body);
-    row.addEventListener('click', () => openChat(c.id, peerUid, label, isGroup ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null));
+    row.addEventListener('click', () => {
+      if (row.__swiped) { row.__swiped = false; return; }
+      openChat(c.id, peerUid, label, isGroup ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null);
+    });
+    attachChatSwipe(row, c);
     frag.appendChild(row);
    } catch (e) {
      // one broken conversation must never blank the whole list
@@ -472,7 +1051,12 @@ async function renderChats() {
   else if (loading) loading.remove();
   box.appendChild(frag);
   // "no conversations" must never be shown while the list is still loading — that reads as a broken app
-  $('#empty-home').hidden = shown > 0 || !chatsLoaded;
+  const visibleGroups = homeGroups();
+  $('#empty-home').hidden = shown > 0 || visibleGroups.length > 0 || !chatsLoaded;
+  window.__paintGroupsBlock?.(visibleGroups);
+  // the folder pills are painted from the same pass that built these rows, so their numbers can
+  // never disagree with what the list shows
+  try { if (window.__paintFolders) window.__paintFolders(); } catch (e) {}
 }
 /* ------------------------------------------------------------------ stories (24h) */
 let stories = [];
@@ -486,10 +1070,52 @@ function watchStories() {
     stories = snap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((s) => !s.expiresAt || s.expiresAt > now);   // anything older than 24h is gone
+    notifyNewStories();
     renderStories();
   }, () => {});
 }
 
+// A story from someone else shows up as a bar at the top, like a mention.
+let knownStoryIds = null;
+function notifyNewStories() {
+  const ids = new Set((stories || []).map((s) => s.id));
+  if (!knownStoryIds) { knownStoryIds = ids; return; }   // first snapshot is history, not news
+  const fresh = (stories || []).filter((s) => s.from !== me.uid && !knownStoryIds.has(s.id));
+  knownStoryIds = ids;
+  if (!fresh.length) return;
+  const s0 = fresh[0];
+  const who = senderName(s0.from) || 'حد';
+  let bar = document.getElementById('story-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'story-bar';
+    bar.className = 'mention-bar';
+    document.body.appendChild(bar);
+  }
+  bar.innerHTML = '<span class="mb-txt"><b>' + esc(who) + ' نزّل ستوري</b><span>بتختفي بعد ٢٤ ساعة</span></span>' +
+    '<button class="mb-btn" type="button">شوف</button><button class="mb-x" type="button" aria-label="إغلاق">✕</button>';
+  bar.hidden = false;
+  try {
+    loadProfile(s0.from).then((p) => {
+      const n = (p && (p.name || prettyPhone(p.phone))) || '';
+      const b = bar.querySelector('b');
+      if (n && b) b.textContent = n + ' نزّل ستوري';
+    }).catch(() => {});
+  } catch (e) {}
+  bar.querySelector('.mb-btn').addEventListener('click', () => {
+    bar.hidden = true;
+    try { openStoryViewer(storiesOf(s0.from), 0); } catch (e) {}
+  });
+  bar.querySelector('.mb-x').addEventListener('click', () => { bar.hidden = true; });
+  clearTimeout(window.__storyBarT);
+  window.__storyBarT = setTimeout(() => { bar.hidden = true; }, 20000);
+}
+
+function storiesOf(uid) {
+  if (isHiddenUid(uid)) return [];
+  return (stories || []).filter((s) => s.from === uid && (!s.expiresAt || s.expiresAt > Date.now()))
+    .sort((a, b) => (a.at || 0) - (b.at || 0));
+}
 function renderStories() {
   const strip = $('#story-strip');
   if (!strip) return;
@@ -499,10 +1125,12 @@ function renderStories() {
   const byAuthor = new Map();
   for (const s of stories) {
     if (s.from === me.uid) continue;
+    if (isHiddenUid(s.from)) continue;
     if (!byAuthor.has(s.from)) byAuthor.set(s.from, []);
     byAuthor.get(s.from).push(s);
   }
-  const mine = stories.filter((s) => s.from === me.uid);
+  byAuthor.forEach((l) => l.sort((a, b) => (a.at || 0) - (b.at || 0)));
+  const mine = stories.filter((s) => s.from === me.uid).sort((a, b) => (a.at || 0) - (b.at || 0));
   const add = el('button', 'story-bubble story-add', '+');
   add.title = 'أضف ستوري';
   add.addEventListener('click', addStory);
@@ -522,29 +1150,80 @@ function renderStories() {
   strip.hidden = strip.children.length <= 1 && !mine.length;
 }
 
-async function addStory() {
+let storyAnon = false;
+try { storyAnon = localStorage.getItem('anonStory') === '1'; } catch (e) {}
+let storyPick = null;   // the file chosen in the composer, kept until «انشر»
+let storyPreMedia = null;   // media carried in from a message, when the story starts from one
+async function addStory(prefill) {
+  storyPick = null;
+  storyPreMedia = (prefill && prefill.media) ? { data: prefill.media, mime: prefill.mime || 'image/png', kind: prefill.kind || 'photo' } : null;
   openModal('ستوري جديدة', `
-    <label class="field"><span>نص الستوري (بتختفي بعد 24 ساعة)</span><input id="story-text" placeholder="اكتب حاجة"></label>
-    <button class="btn ghost" id="story-photo" type="button">أو صورة من درايف</button>
-    <input id="story-file" type="file" accept="image/*" hidden>
+    <label class="field"><span>عنوان الستوري</span><input id="story-title" placeholder="عنوان قصير"></label>
+    <label class="field"><span>نص تحت العنوان (اختياري)</span><input id="story-text" placeholder="اكتب حاجة"></label>
+    <div class="story-pick">
+      <button class="btn ghost" id="story-pick-img" type="button">صورة من الجهاز</button>
+      <button class="btn ghost" id="story-pick-vid" type="button">فيديو من الجهاز</button>
+    </div>
+    <div id="story-prev" class="story-prev" hidden></div>
+    <input id="story-file" type="file" accept="image/*,video/*" hidden>
   `, 'انشر', async () => {
-    const text = $('#story-text').value.trim();
-    if (!text) return toast('اكتب حاجة');
-    await postStory({ kind: 'text', text });
-    closeModal();
+    const title = ($('#story-title').value || '').trim();
+    const text = ($('#story-text').value || '').trim();
+    if (!title && !text && !storyPick) return toast('اكتب عنوان أو اختار صورة/فيديو');
+    try {
+      if (!storyPick && storyPreMedia) {
+        if (storyPreMedia.data.length > 700000) return toast('الميديا كبيرة على الستوري');
+        await postStory({ kind: storyPreMedia.kind, title, text, media: storyPreMedia.data, mime: storyPreMedia.mime });
+        closeModal();
+        return;
+      }
+      if (!storyPick) { await postStory({ kind: 'text', title, text }); closeModal(); return; }
+      const f = storyPick;
+      const isVid = String(f.type || '').startsWith('video');
+      let data, mime = f.type || 'application/octet-stream';
+      if (!isVid) { const small = await shrinkImage(f); data = small.data; mime = small.mime; }
+      else { data = await readAsDataUrl(f); }
+      if (data.length > 700000) return toast('الملف كبير على الستوري — خليه أقل من ٥٠٠ كيلو');
+      await postStory({ kind: isVid ? 'video' : 'photo', title, text, media: data, name: f.name, mime, size: Number(f.size || 0) });
+      closeModal();
+    } catch (e) {
+      console.error('story', e);
+      toast('الستوري مابعتتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
+    }
   });
-  $('#story-photo').addEventListener('click', () => $('#story-file').click());
-  $('#story-file').addEventListener('change', async (ev) => {
+  if (prefill) {
+    const ti = document.getElementById('story-title');
+    const tx = document.getElementById('story-text');
+    if (ti && prefill.title) ti.value = prefill.title;
+    if (tx && prefill.text) tx.value = prefill.text;
+    if (storyPreMedia) {
+      const box = document.getElementById('story-prev');
+      if (box) {
+        box.hidden = false;
+        box.innerHTML = storyPreMedia.kind === 'video'
+          ? '<video src="' + storyPreMedia.data + '" controls playsinline></video><p class="muted small">من الرسالة</p>'
+          : '<img src="' + storyPreMedia.data + '" alt=""><p class="muted small">من الرسالة</p>';
+      }
+    }
+  }
+  const pick = (accept) => {
+    const inp = $('#story-file');
+    inp.accept = accept;
+    inp.click();
+  };
+  $('#story-pick-img').addEventListener('click', () => pick('image/*'));
+  $('#story-pick-vid').addEventListener('click', () => pick('video/*'));
+  $('#story-file').addEventListener('change', (ev) => {
     const f = ev.target.files && ev.target.files[0];
     ev.target.value = '';
     if (!f) return;
-    toast('بنرفع الصورة على درايف…');
-    try {
-      const token = await driveConnect();
-      const up = await driveUpload(f, token);
-      await postStory({ kind: 'photo', text: up.name || f.name, drive: { id: up.id, name: up.name || f.name, mime: up.mimeType || f.type, size: Number(up.size || f.size) } });
-      closeModal();
-    } catch (e) { toast('الصورة مابعتتش'); }
+    storyPick = f;
+    const box = $('#story-prev');
+    const url = URL.createObjectURL(f);
+    box.hidden = false;
+    box.innerHTML = String(f.type || '').startsWith('video')
+      ? '<video src="' + url + '" controls playsinline></video><p class="muted small">' + esc(f.name) + '</p>'
+      : '<img src="' + url + '" alt=""><p class="muted small">' + esc(f.name) + '</p>';
   });
 }
 
@@ -556,27 +1235,84 @@ async function postStory(data) {
   toast('الستوري اتنشرت');
 }
 
+let storyTimer = null;
+const STORY_MS = 5000;
+function closeStoryView() {
+  if (storyTimer) { clearTimeout(storyTimer); storyTimer = null; }
+  const v = document.getElementById('story-view');
+  if (v) { v.hidden = true; v.innerHTML = ''; }
+}
 function openStoryViewer(list, idx) {
   const s = list[idx];
   if (!s) return;
-  const body = s.kind === 'photo' && s.drive
-    ? `<p class="muted small">صورة على درايف: ${esc(s.text || '')}</p><button class="btn ghost" id="story-open" type="button">افتح الصورة</button>`
-    : `<p class="story-text">${esc(s.text || '')}</p>`;
-  openModal('ستوري', `${body}<p class="muted small">بتختفي بعد ٢٤ ساعة من النشر</p>`, 'تمام', async () => { closeModal(); });
-  if ($('#story-open')) {
-    $('#story-open').addEventListener('click', async () => {
+  if (storyTimer) { clearTimeout(storyTimer); storyTimer = null; }
+  let v = document.getElementById('story-view');
+  if (!v) { v = document.createElement('div'); v.id = 'story-view'; document.body.appendChild(v); }
+  const bars = list.map((_, i) => '<i class="' + (i < idx ? 'done' : i === idx ? 'on' : '') + '"></i>').join('');
+  const head = (s.title ? '<div class="sv-title">' + esc(s.title) + '</div>' : '') + (s.text ? '<p class="story-text">' + esc(s.text) + '</p>' : '');
+  let photo;
+  if (s.media && s.kind === 'photo') {
+    photo = '<div class="sv-body"><img src="' + s.media + '" alt="" class="sv-img">' + head + '</div>';
+  } else if (s.media && s.kind === 'video') {
+    photo = '<div class="sv-body"><video src="' + s.media + '" controls playsinline autoplay class="sv-video"></video>' + head + '</div>';
+  } else if (s.kind === 'photo' && s.drive) {
+    photo = '<div class="sv-body"><p class="muted small">صورة على درايف</p>' + head + '<button class="btn ghost" id="story-open" type="button">افتح الصورة</button></div>';
+  } else {
+    photo = '<div class="sv-body">' + head + '</div>';
+  }
+  v.innerHTML = '<div class="sv-top"><div class="story-prog">' + bars + '</div>' +
+    '<button class="sv-x" id="sv-close" type="button" aria-label="إغلاق">✕</button></div>' +
+    photo +
+    '<div class="sv-foot"><span id="sv-count">' + (idx + 1) + ' من ' + list.length + '</span>' +
+    '<button class="sv-anon' + (storyAnon ? ' on' : '') + '" id="sv-anon" type="button">' + (storyAnon ? '👁 بتتصفح مجهول' : '👁 تصفح مجهول') + '</button>' +
+    '<span class="muted small">بتختفي بعد ٢٤ ساعة</span></div>' +
+    '<button class="sv-zone left" id="sv-prev" type="button" aria-label="السابق"></button>' +
+    '<button class="sv-zone right" id="sv-next" type="button" aria-label="التالي"></button>';
+  v.hidden = false;
+  const go = (i) => { if (i < 0) return; if (i >= list.length) { closeStoryView(); return; } openStoryViewer(list, i); };
+  const gx = (id, fn) => { const b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
+  gx('sv-close', closeStoryView);
+  gx('sv-anon', () => {
+    storyAnon = !storyAnon;
+    try { localStorage.setItem('anonStory', storyAnon ? '1' : '0'); } catch (e) {}
+    const b = document.getElementById('sv-anon');
+    if (b) { b.classList.toggle('on', storyAnon); b.textContent = storyAnon ? '👁 بتتصفح مجهول' : '👁 تصفح مجهول'; }
+    toast(storyAnon ? 'بتتصفح مجهول — مشاهدتك مش هتتسجل على حسابك' : 'رجعت عادي — المشاهدة بتتسجل على حسابك');
+  });
+  gx('sv-prev', () => go(idx - 1));
+  gx('sv-next', () => go(idx + 1));
+  storyTimer = setTimeout(() => { const el = document.getElementById('story-view'); if (el && !el.hidden) go(idx + 1); }, STORY_MS);
+  if (document.getElementById('story-open')) {
+    document.getElementById('story-open').addEventListener('click', async () => {
       try {
         const token = await driveConnect();
-        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${s.drive.id}?alt=media`, { headers: { Authorization: 'Bearer ' + token } });
+        const r = await fetch('https://www.googleapis.com/drive/v3/files/' + s.drive.id + '?alt=media', { headers: { Authorization: 'Bearer ' + token } });
         const blob = await r.blob();
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
+        window.open(URL.createObjectURL(blob), '_blank');
       } catch (e) { toast('مش قادر أفتح الصورة'); }
     });
   }
+  // load the picture or the clip that belongs to this story
+  if (s.fileId && (s.kind === 'photo' || s.kind === 'video')) {
+    getDoc(doc(db, 'fileNotes', s.fileId)).then((snap) => {
+      const data = snap.exists() ? String(snap.data().data || '') : '';
+      const box = document.getElementById('sv-media');
+      if (!box) return;
+      if (!data) { box.innerHTML = '<div class="sv-loading">الميديا مش موجودة</div>'; return; }
+      const media = s.kind === 'video'
+        ? '<video src="' + data + '" controls playsinline autoplay class="sv-video"></video>'
+        : '<img src="' + data + '" alt="" class="sv-img">';
+      box.innerHTML = media + (s.title ? '<div class="sv-title">' + esc(s.title) + '</div>' : '') + (s.text ? '<p class="story-text">' + esc(s.text) + '</p>' : '');
+    }).catch(() => {});
+  }
   // mark seen so the ring goes away
   const seen = Array.from(new Set([...((myProfile && myProfile.seenStories) || []), s.id])).slice(-200);
-  setDoc(doc(db, 'users', me.uid), { seenStories: seen }, { merge: true }).catch(() => {});
+  if (storyAnon) {
+    // مجهول: المشاهدة بتتسجل على الجهاز بس، مش على الحساب
+    try { localStorage.setItem('seenStoriesLocal', JSON.stringify(seen)); } catch (e) {}
+  } else {
+    setDoc(doc(db, 'users', me.uid), { seenStories: seen }, { merge: true }).catch(() => {});
+  }
 }
 
 /* ------------------------------------------------------------- contacts (native read) */
@@ -595,7 +1331,8 @@ async function lookupPhones(phones, onResult, retried) {
       const ph = todo[i++];
       try {
         const snap = await getDoc(doc(db, 'phones', ph));
-        const uid = snap.exists() ? String(snap.data().uid || '') : '';
+        let uid = snap.exists() ? String(snap.data().uid || '') : '';
+        if (uid && isHiddenUid(uid)) uid = '';   // حساب تجربة: يبان كأنه مش على التطبيق
         PHONE_CACHE.set(ph, uid);
         if (onResult) { try { onResult(ph, uid); } catch (e) {} }
       } catch (e) { failed.push(ph); }   // a lookup that failed is not the same as "not on D CHAT"
@@ -641,6 +1378,8 @@ async function renderContacts() {
     row.addEventListener('click', async () => {
       const uid = PHONE_CACHE.get(ph) || '';
       if (uid) {
+        const pol = await peerPolicy(uid);
+        if (pol === 'none') return toast((c.name || prettyPhone(ph)) + ' مش بيستقبل محادثات جديدة');
         const id = [me.uid, uid].sort().join('_');
         rememberContact(ph);
         await setDoc(doc(db, 'chats', id), { members: [me.uid, uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
@@ -664,13 +1403,13 @@ async function renderContacts() {
 }
 
 function showContacts() {
+  if (window.__shellTab) return window.__shellTab('contacts');
   show('#screen-contacts');
   // the tab renderer owns the list: directory first, then the phone's own address book
   if (typeof window.__tgRenderContacts === 'function') { window.__tgRenderContacts(); return; }
   const state = $('#contacts-state');
   if (state) state.hidden = true;
 }
-$('#contacts-back').addEventListener('click', () => show('#screen-home'));
 
 $('#search-input').addEventListener('input', renderChats);
 
@@ -681,22 +1420,37 @@ $('#new-chat-btn').addEventListener('click', () => {
   openModal('محادثة جديدة', `
     <label class="field"><span>رقم الموبايل</span>
       <input id="new-phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx"></label>
+    <p id="new-phone-err" class="muted small" style="color:#e5484d;margin:6px 0 0" hidden></p>
     <button class="btn ghost" id="self-chat" type="button" style="margin-top:10px">رسالة لنفسك — ملاحظات وروابط</button>
   `, 'ابدأ', async () => {
-    const raw = $('#new-phone').value;
-    const phone = normPhone(raw);
-    if (phone.length < 10) return toast('رقم مش صح');
-    const snap = await getDoc(doc(db, 'phones', phone));
-    if (!snap.exists()) return toast('مفيش حد مسجل بالرقم ده');
-    const peerUid = snap.data().uid;
-    if (peerUid === me.uid) return toast('ده رقمك انت');
-    const chatId = chatMembers(peerUid).join('_');
-    await setDoc(doc(db, 'chats', chatId), {
-      members: chatMembers(peerUid), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '',
-    }, { merge: true });
-    closeModal();
-    const p = await loadProfile(peerUid);
-    openChat(chatId, peerUid, p.name || prettyPhone(p.phone));
+    /* الحساب المخفي مش بيظهر في البحث ولا جهات الاتصال، لكن اللي عارف الرقم بالظبط
+       يقدر يبعتله — الفلترة في البحث بس، مش هنا. */
+    const note = (m) => { const e = $('#new-phone-err'); if (e) { e.textContent = m || ''; e.hidden = !m; } return m; };
+    note('');
+    try {
+      const raw = $('#new-phone').value;
+      const phone = normPhone(raw);
+      if (phone.length < 10) return note('رقم مش صح');
+      const snap = await getDoc(doc(db, 'phones', phone));
+      if (!snap.exists()) return note('مفيش حد مسجل بالرقم ده');
+      const peerUid = snap.data().uid;
+      if (peerUid === me.uid) return note('ده رقمك انت');
+      const pol = await peerPolicy(peerUid);
+      if (pol === 'none') return note('الرقم ده مش بيستقبل محادثات جديدة');
+      const chatId = chatMembers(peerUid).join('_');
+      await setDoc(doc(db, 'chats', chatId), {
+        members: chatMembers(peerUid), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '',
+      }, { merge: true });
+      closeModal();
+      const p = await loadProfile(peerUid);
+      openChat(chatId, peerUid, p.name || prettyPhone(p.phone));
+    } catch (e) {
+      /* any failure keeps the sheet open and says something a person can read */
+      /* كل حساب بيسجل بيعمل مستند رقم، فالرفض معناه إن الرقم مش مسجل
+         أو صاحبه قافل البحث عنه */
+      const denied = String(e?.code || e?.message || '').indexOf('permission') >= 0;
+      note(denied ? 'مفيش حد مسجل بالرقم ده' : 'مش قادر أبدأ المحادثة دلوقتي — حاول تاني');
+    }
   });
   const selfBtn = $('#self-chat');
   if (selfBtn) selfBtn.addEventListener('click', async () => {
@@ -707,7 +1461,27 @@ $('#new-chat-btn').addEventListener('click', () => {
 });
 
 /* ------------------------------------------------------------------ profile */
-async function openProfileModal() {
+/* A long address gets break points where a reader expects them: after the @ and after a dot,
+   so it wraps cleanly inside its card instead of splitting a word down the middle. */
+function breakable(text) {
+  return esc(String(text || ''))
+    .replace(/@/g, '@&#8203;')
+    .replace(/\./g, '.&#8203;');
+}
+
+const PROFILE_SECTIONS = {
+  account: 'حسابي',
+  notifications: 'الإشعارات',
+  privacy: 'الخصوصية والأمان',
+  chats: 'إعدادات المحادثات',
+  appearance: 'المظهر',
+};
+
+/* One page per section, opened from its own row in the settings list.
+   Every field is read only if it exists, so saving one section can never clear another. */
+async function openProfileModal(section) {
+  window.__profPeerChat = null;
+  const sec = PROFILE_SECTIONS[section] ? section : 'account';
   if (!myProfile || !myProfile.name) {
     try {
       const snap = await getDoc(doc(db, 'users', me.uid));
@@ -715,37 +1489,55 @@ async function openProfileModal() {
     } catch (e) { console.warn('profile load failed', String(e)); }
   }
   const p = myProfile || {};
-  const hasLockBridge = !!(window.NativeLock && window.NativeLock.getLockDelay);
-  refreshSettingsControls();
-  openModal('حسابي', `
-    <div class="profile-edit">
+  try { refreshSettingsControls(); } catch (e) {}
+
+  const avatarBlock = `
       <div class="avatar-pick" id="avatar-pick">
-        ${p.photoURL ? `<img id="avatar-preview" src="${p.photoURL}">` : `<div id="avatar-preview" class="pic big">${initial(p.name || p.phone || 'م')}</div>`}
+        ${p.photoURL ? `<img id="avatar-preview" src="${esc(p.photoURL)}">` : `<div id="avatar-preview" class="pic big">${initial(p.name || p.phone || 'م')}</div>`}
         <button class="btn ghost small-btn" id="pick-photo" type="button">من الملفات</button>
         <button class="btn ghost small-btn" id="pick-camera" type="button">كاميرا</button>
         <input id="photo-input" type="file" accept="image/*" hidden>
         <input id="photo-camera" type="file" accept="image/*" capture="user" hidden>
-      </div>
-      <label class="field"><span>الاسم</span><input id="prof-name" value="${(p.name || '').replace(/"/g, '&quot;')}"></label>
+      </div>`;
+
+  const parts = {
+    account: avatarBlock +
+      `<label class="field"><span>الاسم</span><input id="prof-name-input" value="${(p.name || '').replace(/"/g, '&quot;')}"></label>
       <label class="field"><span>رقم الموبايل</span><input id="prof-phone" value="${prettyPhone(p.phone || '')}" inputmode="tel"></label>
+      <label class="field"><span>اسم المستخدم</span><input id="prof-username" value="${(p.username || '').replace(/"/g, '&quot;')}" placeholder="حروف وأرقام بدون مسافات"></label>
+      <label class="field"><span>نبذة</span><input id="prof-bio" maxlength="160" value="${(p.bio || '').replace(/"/g, '&quot;')}" placeholder="سطر عنك يظهر في بطاقتك"></label>
+      <div class="prof-card" style="margin-top:12px">
+        <div class="prof-row wide"><span>الإيميل</span><b>${breakable(auth.currentUser?.email || '—')}</b></div>
+        <div class="prof-row wide"><span>المعرّف</span><b>@${String(me.uid).slice(0, 8).toLowerCase()}</b></div>
+      </div>
+      <button class="btn ghost" id="signout-btn" type="button" style="margin-top:12px">تسجيل الخروج</button>`,
+
+    notifications: `
       <div class="field" id="push-status">
         <span>الإشعارات</span>
         <p class="muted small" id="push-status-text">بنتأكد…</p>
         <button class="btn" id="push-enable" type="button" hidden>فعّل</button>
-        <button class="btn ghost" id="push-test" type="button">جرّب الإشعار</button>
       </div>
+      <p class="muted small">الإشعارات بتوصلك حتى لو التطبيق مقفول. تقدر تظبط عدم الإزعاج من الإعدادات.</p>`,
+
+    privacy: `
       <label class="field"><span>ظهوري في البحث</span>
         <select id="priv-visibility">
           <option value="all">الكل</option>
           <option value="chats">اللي كلّمتهم أنا</option>
           <option value="none">محدش</option>
         </select></label>
-      <label class="field"><span>مين يقدر يبعتلي ويتصل بيا</span>
+      <label class="field"><span>مين يقدر يبدأ محادثة معايا ويبعتلي</span>
         <select id="priv-allow">
           <option value="all">الكل</option>
           <option value="chats">اللي كلّمتهم أنا</option>
           <option value="none">محدش</option>
         </select></label>
+      <label class="toggle-row"><input type="checkbox" id="prof-receipts" ${(p.readReceipts !== false) ? 'checked' : ''}> <span>علامة القراءة (✓✓) — لو قفلتها مش هتبين للطرف التاني</span></label>
+      <div class="lock-row">
+        <div><b>قفل التطبيق برقم سري</b><div class="muted small" id="lock-state">—</div></div>
+        <button class="btn ghost small-btn" id="lock-set" type="button">تحديد</button>
+      </div>
       <label class="field"><span>بيقفل التطبيق بكلمة السر بعد</span>
         <select id="lock-delay">
           <option value="0">فورًا — أول ما أخرج</option>
@@ -755,7 +1547,9 @@ async function openProfileModal() {
           <option value="1800000">30 دقيقة</option>
           <option value="-1">مبيقفلش لوحده</option>
         </select></label>
-      <p class="muted small">«فورًا» يعني أول ما تخرج من التطبيق يطلب منك الرقم السري تاني.</p>
+      <p class="muted small">«فورًا» يعني أول ما تخرج من التطبيق يطلب منك الرقم السري تاني.</p>`,
+
+    chats: `
       <label class="field"><span>أرشفة تلقائية للمحادثات اللي ساكتة</span>
         <select id="auto-archive">
           <option value="0">مقفولة</option>
@@ -763,70 +1557,117 @@ async function openProfileModal() {
           <option value="30">بعد 30 يوم</option>
           <option value="90">بعد 3 شهور</option>
         </select></label>
-      <p class="muted small">المحادثة اللي مفيش فيها كلام جديد بتتحول للأرشيف لوحدها. أول ما يجيلها رسالة بترجع للقايمة. مفيش حاجة بتتمسح.</p>
-      <label class="toggle-row"><input type="checkbox" id="prof-data-saver" ${dataSaver ? 'checked' : ''}> <span>توفير البيانات — جودة أقل وبيوفر في النت</span></label>
-      <label class="toggle-row"><input type="checkbox" id="prof-receipts" ${(p.readReceipts !== false) ? 'checked' : ''}> <span>علامة القراءة (✓✓) — اقفلها لو مش عايزه يشوف إنك قريت</span></label>
-      <div class="sheet-label" style="margin-top:14px">الشكل</div>
-      <label class="field"><span>الستايل</span><select id="ui-skin"><option value="telegram">تيليجرام</option><option value="whatsapp">واتساب</option></select></label>
-      <label class="field"><span>الوضع</span><select id="ui-theme"><option value="dark">ليلي</option><option value="light">نهاري</option><option value="system">حسب النظام</option></select></label>
-      <label class="field"><span>اللون</span><input id="ui-accent" type="color" style="width:64px;height:36px;padding:2px"></label>
-      <label class="field"><span>حجم الخط</span><input id="ui-fs" type="range" min="13" max="20" step="1"></label>
-      <label class="toggle-row"><input type="checkbox" id="prof-autoreply" ${((p.autoReply || {}).on) ? 'checked' : ''}> <span>رد آلي لما أكون مش فاضي</span></label>
+      <p class="muted small">المحادثة اللي مفيش فيها كلام جديد بتتحول للأرشيف لوحدها. أول ما يجيلها رسالة بترجع للقايمة.</p>
+      <label class="toggle-row"><input type="checkbox" id="prof-autoreply" ${((p.autoReply || {}).on) ? 'checked' : ''}> <span>رد آلي لما أكون مش موجود</span></label>
       <label class="field"><span>نص الرد الآلي</span>
-        <input id="prof-autoreply-text" value="${((p.autoReply || {}).text || 'مشغول دلوقتي، هرد عليك أول ما أفضى').replace(/"/g, '&quot;')}"></label>
+        <input id="prof-autoreply-text" value="${((p.autoReply || {}).text || 'مشغول دلوقتي، هرد عليك أول ما أفضى').replace(/"/g, '&quot;')}">
+      </label>
       <p class="muted small">الرد الآلي بيتبعت تلقائيًا من حسابك مرة كل ساعة لكل محادثة، والتطبيق مفتوح بس. مقفول افتراضيًا.</p>
-      <p class="muted small">${auth.currentUser?.email || ''}</p>
-      <button class="btn ghost" id="signout-btn" type="button" style="margin-top:10px">تسجيل الخروج</button>
+      <label class="toggle-row"><input type="checkbox" id="prof-data-saver" ${dataSaver ? 'checked' : ''}> <span>توفير البيانات — جودة أقل للصور والوسائط</span></label>`,
+
+    appearance: `
+      <label class="field"><span>الستايل</span><select id="ui-skin"><option value="dchat">D CHAT — أخضر (افتراضي)</option><option value="telegram">تيليجرام — أزرق</option><option value="whatsapp">واتساب — أخضر</option></select></label>
+      <label class="field"><span>الوضع</span><select id="ui-theme"><option value="dark">ليلي</option><option value="light">نهاري</option><option value="amoled">AMOLED — أسود خالص</option><option value="system">زي النظام</option></select></label>
+      <label class="field"><span>اللون</span><span class="color-row"><input id="ui-accent" type="color" aria-label="لون التطبيق"><button class="btn ghost small-btn" id="ui-accent-reset" type="button">الافتراضي</button></span></label>
+      <label class="field"><span>حجم الخط</span><input id="ui-fs" type="range" min="13" max="20" step="1"></label>`,
+  };
+
+  window.__dcProfileSec = sec;
+  openModal(PROFILE_SECTIONS[sec], `
+    <div class="profile-edit">
+      ${parts[sec]}
     </div>
-  `, 'حفظ', async () => {
-    if (window.NativeLock && window.NativeLock.setLockDelay) {
-      window.NativeLock.setLockDelay(Number($('#lock-delay').value));
+  `, sec === 'account' ? 'حفظ' : 'حفظ', async () => {
+    const val = (id) => { const e = document.getElementById(id); return e ? e.value : null; };
+    const chk = (id) => { const e = document.getElementById(id); return e ? !!e.checked : null; };
+    const patch = {};
+    const name = val('prof-name-input');
+    if (name !== null) {
+      if (name.trim().length < 2) return toast('اكتب اسمك');
+      patch.name = name.trim();
     }
-    const name = $('#prof-name').value.trim();
-    const phone = normPhone($('#prof-phone').value);
-    if (name.length < 2) return toast('اكتب اسمك');
-    dataSaver = $('#prof-data-saver').checked;
-    try { localStorage.setItem('dataSaver', dataSaver ? '1' : '0'); } catch (e) {}
-    if (pc) tuneSenders(pc, call && call.kind);
+    const phone = val('prof-phone');
+    if (phone !== null) patch.phone = normPhone(phone);
+    const uname = val('prof-username');
+    if (uname !== null) {
+      const u = uname.trim().replace(/^@/, '');
+      if (u && !/^[A-Za-z0-9_.]{3,20}$/.test(u)) return toast('اسم المستخدم: ٣-٢٠ حرف إنجليزي أو رقم أو _');
+      patch.username = u;
+    }
+    const bio = val('prof-bio');
+    if (bio !== null) patch.bio = bio.trim().slice(0, 160);
+    const vis = val('priv-visibility');
+    if (vis !== null) patch.searchVisibility = vis;
+    const allow = val('priv-allow');
+    if (allow !== null) patch.allowFrom = allow;
+    if (allow !== null) { try { await mirrorPolicy(allow); } catch (e) {} }
+    const rec = chk('prof-receipts');
+    if (rec !== null) patch.readReceipts = rec;
+    const arOn = chk('prof-autoreply');
+    const arText = val('prof-autoreply-text');
+    if (arOn !== null || arText !== null) {
+      patch.autoReply = {
+        on: arOn !== null ? arOn : !!((p.autoReply || {}).on),
+        text: String(arText !== null ? arText : ((p.autoReply || {}).text || '')).trim().slice(0, 300),
+      };
+    }
+    const aa = val('auto-archive');
+    if (aa !== null) patch.autoArchive = { days: Number(aa) || 0 };
+    const ds = chk('prof-data-saver');
+    if (ds !== null) {
+      dataSaver = ds;
+      try { localStorage.setItem('dataSaver', ds ? '1' : '0'); } catch (e) {}
+      try { tgRenderSettings(); } catch (e) {}
+    }
+    const lock = val('lock-delay');
+    if (lock !== null) {
+      patch.lockDelay = Number(lock);
+      if (window.NativeLock && window.NativeLock.setLockDelay) {
+        try { window.NativeLock.setLockDelay(Number(lock)); } catch (e) {}
+      }
+    }
+    if (!Object.keys(patch).length) { closeModal(); return; }
     try {
-    await saveProfile(me.uid, {
-      name, phone,
-      readReceipts: $('#prof-receipts').checked,
-      searchVisibility: $('#priv-visibility').value,
-      allowFrom: $('#priv-allow').value,
-      autoReply: { on: $('#prof-autoreply').checked, text: ($('#prof-autoreply-text').value || '').trim().slice(0, 300) },
-      autoArchive: { days: Number(($('#auto-archive') || {}).value || 0) },
-    });
-    myProfile = Object.assign({}, myProfile, { autoReply: { on: $('#prof-autoreply').checked, text: ($('#prof-autoreply-text').value || '').trim().slice(0, 300) }, autoArchive: { days: Number(($('#auto-archive') || {}).value || 0) } });
-    renderChats();
-    try { await setDoc(doc(db, 'users', me.uid), { visibility: $('#priv-visibility').value || 'all' }, { merge: true }); } catch (e) {}
-    if (phone.length >= 10) await reservePhone(phone, me.uid);
-    await updateProfile(auth.currentUser, { displayName: name });
-    closeModal(); toast('اتحفظ');
+      await saveProfile(me.uid, patch);
+      myProfile = Object.assign({}, myProfile, patch);
+      if (patch.searchVisibility) {
+        try { await setDoc(doc(db, 'users', me.uid), { visibility: patch.searchVisibility }, { merge: true }); } catch (e) {}
+      }
+      if (patch.phone && String(patch.phone).length >= 10) await reservePhone(patch.phone, me.uid);
+      if (patch.name) { try { await updateProfile(auth.currentUser, { displayName: patch.name }); } catch (e) {} }
+      renderChats();
+      closeModal();
+      toast('اتحفظ');
     } catch (e) {
-      /* a silent save is the worst outcome: say it failed and keep the sheet open */
       console.error('settings save', e);
       toast('ماحفظش — حاول تاني (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
     }
   });
-  $('#pick-photo').addEventListener('click', () => $('#photo-input').click());
-  if ($('#pick-camera')) $('#pick-camera').addEventListener('click', () => $('#photo-camera').click());
+
+  const pickPhoto = document.getElementById('pick-photo');
+  const photoInput = document.getElementById('photo-input');
+  const pickCamera = document.getElementById('pick-camera');
+  const photoCamera = document.getElementById('photo-camera');
+  if (pickPhoto && photoInput) pickPhoto.addEventListener('click', () => photoInput.click());
+  if (pickCamera && photoCamera) pickCamera.addEventListener('click', () => photoCamera.click());
   const handlePhoto = async (ev) => {
-    const f = ev.target.files?.[0]; if (!f) return;
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
     toast('بيرفع الصورة…');
     try {
-      const url = await cropSquareData(f, 256);      // inline data URL: Storage needs Blaze on this project
+      const url = await cropSquareData(f, 256);
       if (url.length > 400000) return toast('الصورة كبيرة، جرب صورة أصغر');
       await saveProfile(me.uid, { photoURL: url });
-      const prev = $('#avatar-preview');
+      const prev = document.getElementById('avatar-preview');
       const img = el('img'); img.id = 'avatar-preview'; img.src = url;
-      prev.replaceWith(img);
+      if (prev) prev.replaceWith(img);
       toast('اتغيرت الصورة');
     } catch (e) { console.error(e); toast('مش قادر يرفع الصورة'); }
   };
-  $('#photo-input').addEventListener('change', handlePhoto);
-  if ($('#photo-camera')) $('#photo-camera').addEventListener('change', handlePhoto);
-  $('#signout-btn').addEventListener('click', async () => { closeModal(); await signOut(auth); });
+  if (photoInput) photoInput.addEventListener('change', handlePhoto);
+  if (photoCamera) photoCamera.addEventListener('change', handlePhoto);
+  const signoutBtn = document.getElementById('signout-btn');
+  if (signoutBtn) signoutBtn.addEventListener('click', async () => { closeModal(); await endCurrentDeviceSession(); });
 }
 
 function cropSquareData(file, size) {
@@ -868,11 +1709,15 @@ function cropSquare(file, size) {
 /* ------------------------------------------------------------------ modal */
 let modalOkHandler = null;
 function openModal(title, html, okText, onOk) {
+  delete $('#modal').dataset.surface;
   $('#modal-title').textContent = title;
   $('#modal-body').innerHTML = html;
   $('#modal-ok').textContent = okText || 'تمام';
+  $('#modal-ok').disabled = false;
+  { const cb = document.getElementById('modal-cancel'); if (cb) cb.textContent = 'إلغاء'; }
   modalOkHandler = onOk;
   $('#modal').hidden = false;
+  if (window.__dcProfileSec) { $('#modal').dataset.surface = 'profile-' + window.__dcProfileSec; window.__dcProfileSec = ''; }
   const pst = $('#push-status-text');
   if (pst) {
     const tok = window.__fcmToken || (window.NativePush && window.NativePush.getToken ? window.NativePush.getToken() : '');
@@ -892,19 +1737,30 @@ function openModal(title, html, okText, onOk) {
   if ($('#priv-visibility')) $('#priv-visibility').value = (myProfile && myProfile.searchVisibility) || 'all';
   if ($('#auto-archive')) $('#auto-archive').value = String(((myProfile && myProfile.autoArchive) || {}).days || 0);
   if ($('#priv-allow')) $('#priv-allow').value = (myProfile && myProfile.allowFrom) || 'all';
-  if ($('#lock-delay') && window.NativeLock && window.NativeLock.getLockDelay) {
-    try { $('#lock-delay').value = String(window.NativeLock.getLockDelay()); } catch (e) {}
+  if ($('#lock-delay')) {
+    let d = (myProfile && myProfile.lockDelay !== undefined) ? myProfile.lockDelay : null;
+    if (d === null && window.NativeLock && window.NativeLock.getLockDelay) {
+      try { d = window.NativeLock.getLockDelay(); } catch (e) {}
+    }
+    if (d !== null && d !== undefined) $('#lock-delay').value = String(d);
   }
 }
-function closeModal() { $('#modal').hidden = true; modalOkHandler = null; }
+function closeModal() { $('#modal').hidden = true; delete $('#modal').dataset.surface; modalOkHandler = null; }
 $('#modal-cancel').addEventListener('click', closeModal);
-$('#modal-ok').addEventListener('click', async () => { if (modalOkHandler) await modalOkHandler(); });
+$('#modal-ok').addEventListener('click', async () => {
+  if (!modalOkHandler) return;
+  const handler = modalOkHandler;
+  try { await handler(); }
+  catch (e) { try { toast('حصل خطأ — جرّب تاني'); } catch (x) {} }
+});
 
 /* ------------------------------------------------------------------ chat */
 // ---- incremental message rendering -------------------------------------------------
 // Rebuilding the whole list on every snapshot killed voice playback and jumped the scroll.
 // Now each message is built once, cached by a signature of what it displays, and only the
 // ones that actually changed are rebuilt; the rest keep their DOM, and their audio, alive.
+const MSG_CACHE_MAX = 600;   // a long chat must not turn into an ever-growing map
+const DAY_CACHE_MAX = 80;
 let msgCache = new Map();   // id -> { sig, nodes }
 let pendingMsgs = [];       // sent but not yet echoed back by Firestore
 const dayCache = new Map(); // day label -> divider node
@@ -914,6 +1770,10 @@ function msgSignature(id, m) {
     id, m.type || 'text', m.text || '', m.deleted ? 1 : 0, m.editedAt || 0,
     m.reactions || null, m.secs || 0, m.audioId || '', m.file || null,
     m.ts && m.ts.seconds ? m.ts.seconds : 0, starredIds.has(id) ? 1 : 0,
+    /* أصوات الاستفتاء جزء من اللي الرسالة بتعرضه: من غير كده الكاش بيرجّع نفس العناصر
+       فالأصوات بتتحفظ ومابتبانش */
+    (chatMeta && chatMeta.polls && chatMeta.polls[id]) || null,
+    pollLocal[id] || null,
   ]);
 }
 
@@ -938,6 +1798,9 @@ function tgHasContent(m) {
   if (m.url) return true;
   if (m.audio || m.media || m.location) return true;
   if (m.type && ['image','video','audio','file','location','sticker','gif','contact'].indexOf(m.type) >= 0 && m.url) return true;
+  if (m.type === 'album' && Array.isArray(m.album) && m.album.length) return true;
+  if (m.type === 'sticker' && m.sticker) return true;
+  if (m.type === 'outing' && m.outing) return true;
   return false;
 }
 function wireBubble(node, d, m) {
@@ -960,13 +1823,25 @@ function wireBubble(node, d, m) {
     keys.forEach((k) => row.appendChild(el('span', null, k + ' ' + reacts[k].length)));
     node.appendChild(row);
   }
-  if (!m.deleted) node.addEventListener('click', (ev) => {
-    // a control inside the bubble (play, اعرض الصورة, شغّل الفيديو, a link) does its own job;
-    // without this the action sheet opened on top of whatever the tap was meant to do
-    if (ev && ev.target && ev.target.closest && ev.target.closest('button, a, video, audio, input, textarea, select')) return;
-    if (selectMode) return toggleSelected(node, d.id);
-    messageActions(d, m);
-  });
+  if (!m.deleted) {
+    /* القائمة بتفتح بالضغط المطوّل (٤٨٠ms) زي أي تطبيق شات — الضغط العادي مابيعملش حاجة */
+    let lpTimer = null, lpFired = false, sx = 0, sy = 0;
+    const lpCancel = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } };
+    node.addEventListener('pointerdown', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('button, a, video, audio, input, textarea, select')) return;
+      sx = ev.clientX; sy = ev.clientY; lpFired = false; lpCancel();
+      lpTimer = setTimeout(() => { lpFired = true; lpTimer = null; try { messageActions(d, m); } catch (e) {} }, 480);
+    });
+    node.addEventListener('pointermove', (ev) => { if (Math.abs(ev.clientX - sx) > 10 || Math.abs(ev.clientY - sy) > 10) lpCancel(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => node.addEventListener(t, lpCancel));
+    node.addEventListener('contextmenu', (ev) => { ev.preventDefault(); try { messageActions(d, m); } catch (e) {} });
+    node.addEventListener('click', (ev) => {
+      if (ev && ev.target && ev.target.closest && ev.target.closest('button, a, video, audio, input, textarea, select')) return;
+      if (selectMode) return toggleSelected(node, d.id);
+      if (lpFired) { lpFired = false; return; }
+      /* ضغطة عادية: مفيش قائمة */
+    });
+  }
   return node;
 }
 function deletedBubble(m) {
@@ -975,12 +1850,130 @@ function deletedBubble(m) {
   return b;
 }
 
+/* ---------- link previews and in-place translation (both opt-in, both cached) ---------- */
+const LINK_TTL = 7 * 86400000;
+
+/* Only a real public http(s) address gets fetched: no localhost, no private ranges, no .local. */
+function firstUrl(text) {
+  const m = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
+  if (!m) return '';
+  const raw = m[0].replace(/[)\]}.,;:!?]+$/, '');
+  try {
+    const p = new URL(raw);
+    if (p.protocol !== 'http:' && p.protocol !== 'https:') return '';
+    const h = p.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (h === 'localhost' || h === '::1' || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.localhost')) return '';
+    if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) return '';
+    if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return '';
+    if (/^[0-9.]+$/.test(h) && h.split('.').some((x) => Number(x) > 255)) return '';
+    return p.toString();
+  } catch (e) { return ''; }
+}
+function linkCacheGet(url) {
+  try { const o = JSON.parse(localStorage.getItem('lp:' + url) || 'null'); return (o && Date.now() - o.at < LINK_TTL) ? o : null; } catch (e) { return null; }
+}
+function linkCacheSet(url, o) { try { localStorage.setItem('lp:' + url, JSON.stringify({ title: o.title, desc: o.desc, image: o.image, at: Date.now() })); } catch (e) {} }
+
+/* Four seconds, then give up: the message is already sent, a preview is never worth a hang. */
+async function fillLinkCard(card, url) {
+  const host0 = (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } })();
+  const paintMini = () => {
+    if (!card) return;
+    card.innerHTML = '';
+    card.classList.remove('on');
+    card.classList.add('mini');
+    const row = el('a', 'lc-mini');
+    row.href = url; row.target = '_blank'; row.rel = 'noopener';
+    const ic = el('span', 'lc-fav');
+    const im = document.createElement('img');
+    im.alt = ''; im.loading = 'lazy';
+    im.src = 'https://www.google.com/s2/favicons?sz=64&domain=' + encodeURIComponent(host0);
+    im.onerror = () => { im.remove(); ic.textContent = (host0[0] || '?').toUpperCase(); };
+    ic.appendChild(im);
+    row.appendChild(ic);
+    row.appendChild(el('span', 'lc-host', host0 || url));
+    row.appendChild(el('span', 'lc-arrow', '›'));
+    card.appendChild(row);
+  };
+  const paint = (o) => {
+    if (!card || !o) return;
+    card.innerHTML = '';
+    card.classList.remove('mini');
+    if (o.image) {
+      const im = document.createElement('img');
+      im.src = o.image; im.alt = ''; im.loading = 'lazy';
+      im.onerror = () => im.remove();
+      card.appendChild(im);
+    }
+    const box = el('div', 'lc-txt');
+    if (o.title) box.appendChild(el('div', 'lc-title', String(o.title).slice(0, 120)));
+    if (o.desc) box.appendChild(el('div', 'lc-desc', String(o.desc).slice(0, 180)));
+    try { box.appendChild(el('div', 'lc-host', new URL(url).hostname.replace(/^www\./, ''))); } catch (e) {}
+    card.appendChild(box);
+    card.classList.add('on');
+  };
+  const hit = linkCacheGet(url);
+  if (hit) return paint(hit);
+  if (dataSaver) { try { paintMini(); } catch (e) {} return; }   // data saver: compact row only, no network call
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch('https://api.microlink.io/?url=' + encodeURIComponent(url), { signal: ctl.signal });
+    clearTimeout(timer);
+    const j = await r.json();
+    const d = (j && j.data) || {};
+    const img = d.image ? (typeof d.image === 'string' ? d.image : (d.image.url || '')) : '';
+    const o = { title: d.title || '', desc: d.description || '', image: img || '' };
+    if (o.title || o.desc) { linkCacheSet(url, o); paint(o); }
+  } catch (e) { /* no metadata: the card keeps the domain instead of an empty box */ }
+  // a compact row first (favicon + domain + arrow); the big card replaces it only with real metadata
+  try { paintMini(); } catch (e) {}
+}
+
+/* Translation is a button, not an automatic pass: nothing leaves the device until it is pressed,
+   and the answer is cached so the same message is never sent twice. */
+function trKey(text) {
+  const s = String(text || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return 'tr:' + Math.abs(h) + ':' + s.length;
+}
+function cachedTranslation(text) { try { return localStorage.getItem(trKey(text)) || ''; } catch (e) { return ''; } }
+async function translateText(text) {
+  const hit = cachedTranslation(text);
+  if (hit) return hit;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 6000);
+  const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(String(text).slice(0, 1200));
+  const r = await fetch(u, { signal: ctl.signal });
+  clearTimeout(timer);
+  const j = await r.json();
+  const out = (j && j[0] && j[0].map) ? j[0].map((x) => (x && x[0]) || '').join('') : '';
+  if (out) { try { localStorage.setItem(trKey(text), out); } catch (e) {} }
+  return out;
+}
+async function translateBubble(bubble, m, btn) {
+  btn.disabled = true;
+  const was = btn.textContent;
+  btn.textContent = '…';
+  try {
+    const out = await translateText(m.text);
+    if (!out) { btn.disabled = false; btn.textContent = was; return toast('الترجمة ماحصلتش'); }
+    btn.remove();
+    bubble.appendChild(el('div', 'tr-text', out));
+  } catch (e) {
+    btn.disabled = false; btn.textContent = was;
+    toast('الترجمة ماحصلتش');
+  }
+}
+
 function buildMessageNodes(d, m) {
   const out = [];
     if (m.type === 'audio') {
       const bub = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'));
       const au = el('audio');
       au.controls = true; au.src = m.url; au.style.maxWidth = '220px';
+      au.setAttribute('aria-label', 'رسالة صوتية' + (m.from === me.uid ? ' بعتها' : ' واردة'));
       bub.appendChild(au);
       bub.appendChild(el('span', 't', fmtTime(m.ts)));
       out.push(wireBubble(bub, d, m));
@@ -990,8 +1983,15 @@ function buildMessageNodes(d, m) {
       const lb = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'), '');
       lb.appendChild(el('div', null, '📍 موقعي'));
       const a = el('a', 'loc-link', 'افتح على الخريطة');
-      a.href = 'https://maps.google.com/?q=' + m.lat + ',' + m.lon;
-      a.target = '_blank'; a.rel = 'noopener';
+      const href = mapsLink(m.lat, m.lon);
+      if (!href) {
+        a.textContent = 'الموقع مش متاح';
+        a.style.opacity = '.6';
+      } else {
+        a.href = href;
+        a.target = '_blank'; a.rel = 'noopener';
+        a.setAttribute('dir', 'ltr');
+      }
       a.style.cssText = 'display:inline-block;margin-top:6px;color:#0b1220;background:#38bdf8;padding:6px 10px;border-radius:10px;text-decoration:none;font-size:13px';
       lb.appendChild(a);
       lb.appendChild(el('span', 't', fmtTime(m.ts)));
@@ -1000,16 +2000,108 @@ function buildMessageNodes(d, m) {
     }
     if (m.type === 'voice' && (m.audio || m.audioId)) {
       const vb = el('div', 'msg voice-msg ' + (m.from === me.uid ? 'me' : 'them'), '');
-      vb.appendChild(voiceBubble(m));
+      vb.appendChild(voiceBubble(m, d.id));
       vb.appendChild(el('span', 't', fmtTime(m.ts)));
       out.push(m.deleted ? deletedBubble(m) : wireBubble(vb, d, m));
+      return out;
+    }
+    if (m.type === 'poll' && m.poll) {
+      const pb = el('div', 'msg poll-msg ' + (m.from === me.uid ? 'me' : 'them'));
+      const qEl = el('div', 'poll-q', String(m.poll.q || 'استفتاء'));
+      qEl.setAttribute('dir', 'auto');
+      pb.appendChild(qEl);
+      const opts = Array.isArray(m.poll.opts) ? m.poll.opts : [];
+      const serverVotes = (chatMeta && chatMeta.polls && chatMeta.polls[d.id]) || {};
+      const votesMap = { ...serverVotes, ...(pollLocal[d.id] || {}) };
+      const counts = opts.map((_, i) => Object.keys(votesMap).filter((u) => Number(votesMap[u]) === i).length);
+      const total = counts.reduce((a, b) => a + b, 0);
+      const myVote = votesMap[me.uid] === undefined || votesMap[me.uid] === null ? -1 : Number(votesMap[me.uid]);
+      opts.forEach((o, i) => {
+        const votes = { length: counts[i] };
+        const mine = myVote === i;
+        const row = el('button', 'poll-opt' + (mine ? ' mine' : ''));
+        row.type = 'button';
+        const pct = total ? Math.round((votes.length / total) * 100) : 0;
+        /* خيارات الاستفتاء كانت بتتبني بـ innerHTML + esc؛ بتتبني دلوقتي بعناصر ونص خام،
+           فمفيش أي احتمال إن نص المستخدم يتحوّل لـ HTML مهما كان اللي مكتوب. */
+        const barEl = el('span', 'poll-bar', '');
+        barEl.style.width = pct + '%';
+        const txtEl = el('span', 'poll-txt', String(o.t || ''));
+        txtEl.setAttribute('dir', 'auto');
+        const numEl = el('span', 'poll-num', String(votes.length) + ' · ' + pct + '%');
+        row.appendChild(barEl); row.appendChild(txtEl); row.appendChild(numEl);
+        row.setAttribute('aria-pressed', mine ? 'true' : 'false');
+        row.setAttribute('aria-label', 'اختيار: ' + String(o.t || '') + ' — ' + votes.length + ' صوت، ' + pct + '%' + (mine ? ' — اختيارك' : ''));
+        row.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          if (!activeChat) return;
+          const next = mine ? null : i;
+          try {
+            pollLocal[d.id] = { ...(pollLocal[d.id] || {}), [me.uid]: next };
+            rerenderMessages();
+            await setDoc(doc(db, 'chats', activeChat.id), { polls: { [d.id]: { [me.uid]: next } } }, { merge: true });
+          } catch (e) { toast('التصويت ماحصلش'); }
+        }, true);   // capture: the bubble's own click handler would otherwise open the menu first
+        pb.appendChild(row);
+      });
+      pb.appendChild(el('div', 'poll-total', total ? total + ' صوت' : 'مفيش أصوات لسه — اضغط اختيارك'));
+      pb.appendChild(el('span', 't', fmtTime(m.ts)));
+      out.push(m.deleted ? deletedBubble(m) : wireBubble(pb, d, m));
+      return out;
+    }
+    if (m.type === 'contact' && m.contact) {
+      const cb = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'), '');
+      const card = el('div', 'contact-card', '');
+      card.appendChild(el('div', 'cc-ava', initial(m.contact.name || '؟')));
+      const info = el('div', 'cc-info', '');
+      info.appendChild(el('b', null, m.contact.name || 'جهة اتصال'));
+      if (m.contact.phone) info.appendChild(el('span', 'cc-phone', prettyPhone(m.contact.phone)));
+      card.appendChild(info);
+      if (m.contact.uid && m.contact.uid !== me.uid) {
+        const open = el('button', 'btn ghost cc-open', 'افتح المحادثة');
+        open.type = 'button';
+        open.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const id2 = [me.uid, m.contact.uid].sort().join('_');
+          await setDoc(doc(db, 'chats', id2), { members: [me.uid, m.contact.uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+          openChat(id2, m.contact.uid, m.contact.name || '');
+        });
+        card.appendChild(open);
+      }
+      cb.appendChild(card);
+      cb.appendChild(el('span', 't', fmtTime(m.ts)));
+      out.push(m.deleted ? deletedBubble(m) : wireBubble(cb, d, m));
       return out;
     }
     if (m.type === 'file' && m.file) {
       const fb = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'), '');
       fb.appendChild(inlineFileBubble(m));
+      const capTxt = (m.text && m.file && m.text !== m.file.name) ? String(m.text) : '';
+      if (capTxt) fb.appendChild(el('div', 'file-caption', capTxt));
       fb.appendChild(el('span', 't', fmtTime(m.ts)));
       out.push(m.deleted ? deletedBubble(m) : wireBubble(fb, d, m));
+      return out;
+    }
+    if (m.type === 'outing' && m.outing) {
+      const ob = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'), '');
+      ob.appendChild(outingBubble({ ...m, id: d.id }));
+      ob.appendChild(el('span', 't', fmtTime(m.ts)));
+      out.push(m.deleted ? deletedBubble(m) : wireBubble(ob, d, m));
+      return out;
+    }
+    if (m.type === 'sticker' && m.sticker) {
+      const sb = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them') + ' stk-msg', '');
+      sb.appendChild(stickerBubble(m));
+      sb.appendChild(el('span', 't', fmtTime(m.ts)));
+      out.push(m.deleted ? deletedBubble(m) : wireBubble(sb, d, m));
+      return out;
+    }
+    if (m.type === 'album' && Array.isArray(m.album) && m.album.length) {
+      const ab = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'), '');
+      ab.appendChild(albumBubble(m));
+      ab.appendChild(el('span', 't', fmtTime(m.ts)));
+      out.push(m.deleted ? deletedBubble(m) : wireBubble(ab, d, m));
       return out;
     }
     if (m.type === 'drive') {
@@ -1028,9 +2120,56 @@ function buildMessageNodes(d, m) {
       bubble.appendChild(qt);
     }
     if (m.forwarded && !m.deleted) bubble.appendChild(el('span', 'edited', '↪︎ محوّلة'));
-    bubble.appendChild(document.createTextNode(m.deleted ? 'تم حذف الرسالة' : (m.text || '')));
+    if (m.deleted) bubble.appendChild(document.createTextNode('تم حذف الرسالة'));
+    else {
+      let _txt = String(m.text || '');
+      /* فلتر الكلمات: تغطية الكلمة أو إخفاء الرسالة كلها */
+      const _wf = wfHit(_txt);
+      if (_wf) {
+        if (wordFilter.mode === 'hide') _txt = '🚫 رسالة فيها كلمة ممنوعة عندك';
+        else _txt = wfMask(_txt);
+      }
+      const _long = _txt.length > 400 || _txt.split('\n').length > 8;
+      if (_long) {
+        const wrap = el('div', 'msg-body msg-txt clamp');
+        wrap.setAttribute('dir', 'auto');
+        wrap.appendChild(mentionFragment(_txt, m.mentions));
+        bubble.appendChild(wrap);
+        const more = el('button', 'more-btn', 'اقرأ المزيد');
+        more.type = 'button';
+        more.addEventListener('click', (ev) => {
+          ev.stopPropagation(); ev.preventDefault();
+          const stillClamped = wrap.classList.toggle('clamp');
+          more.textContent = stillClamped ? 'اقرأ المزيد' : 'اقرأ أقل';
+        });
+        bubble.appendChild(more);
+      } else {
+        /* عربي + إنجليزي في نفس الرسالة: الاتجاه بيتحدد من أول حرف قوي، والمحاذاة بتبدأ من ناحية النص */
+        const tw = el('div', 'msg-body msg-txt');
+        tw.setAttribute('dir', 'auto');
+        tw.appendChild(mentionFragment(_txt, m.mentions));
+        bubble.appendChild(tw);
+      }
+    }
     if (m.editedAt && !m.deleted) bubble.appendChild(el('span', 'edited', 'معدلة'));
     if (starredIds.has(d.id)) bubble.appendChild(el('span', 'starred', '★'));
+    if (!m.deleted && m.text) {
+      const url = firstUrl(m.text);
+      if (url) {
+        const card = el('div', 'link-card');
+        bubble.appendChild(card);
+        fillLinkCard(card, url);
+      }
+      const cached = cachedTranslation(m.text);
+      if (cached) {
+        bubble.appendChild(el('div', 'tr-text', cached));
+      } else {
+        const tr = el('button', 'tr-btn', 'ترجمة');
+        tr.type = 'button';
+        tr.addEventListener('click', (ev) => { ev.stopPropagation(); translateBubble(bubble, m, tr); });
+        bubble.appendChild(tr);
+      }
+    }
     bubble.appendChild(el('span', 't', fmtTime(m.ts)));
     out.push(wireBubble(bubble, d, m));
   return out;
@@ -1050,11 +2189,14 @@ function renderMessageList(snap) {
   const before = box.children.length;
   const desired = [];
   const keep = new Set();
+  const peerBlockedNow = (activeChat && activeChat.peerUid && blockEntry(activeChat.peerUid)) ? activeChat.peerUid : '';
   let lastDay = '';
   snap.forEach((d) => {
     const m = d.data();
+    if (m.type === 'board') return;   // إعلانات اللوحة مش رسايل في الشات
     if (m.expiresAt && m.expiresAt < Date.now()) return;
     if (hiddenMsgs.has(d.id)) return;   // removed for me only
+    if (peerBlockedNow && m.from === peerBlockedNow) return;   // رسايل المحظور مش بتظهر
     if (chatSearch && !m.deleted && !String(m.text || '').toLowerCase().includes(chatSearch)) return;
     const day = fmtDay(m.ts);
     if (day && day !== lastDay) {
@@ -1062,13 +2204,19 @@ function renderMessageList(snap) {
       if (!dn) { dn = el('div', 'day', day); dayCache.set(day, dn); }
       desired.push(dn); lastDay = day;
     }
-    const sig = msgSignature(d.id, m);
+    const _hl = ((((chatMeta || {}).highlights || {})[d.id] || {})[me.uid]) || '';
+    const sig = msgSignature(d.id, m) + '|hl:' + _hl;
     let entry = msgCache.get(d.id);
     if (!entry || entry.sig !== sig) {
       entry = { sig, nodes: buildMessageNodes(d, m) };
       msgCache.set(d.id, entry);
     }
-    entry.nodes.forEach((n) => desired.push(n));
+    if (_hl && entry.nodes && entry.nodes[0] && entry.nodes[0].classList && entry.nodes[0].classList.contains('msg')) {
+      entry.nodes[0].style.background = _hl;
+      entry.nodes[0].style.color = '#10151c';
+    }
+    const _tsMs = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
+    entry.nodes.forEach((n) => { if (n.dataset) n.dataset.ts = String(_tsMs); desired.push(n); });
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
       const realMs = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
@@ -1085,6 +2233,15 @@ function renderMessageList(snap) {
     desired.push(node);
   });
   Array.from(msgCache.keys()).forEach((id) => { if (!keep.has(id)) msgCache.delete(id); });
+  // سقف صريح: الرسايل القديمة اللي خرجت من الشاشة مالهاش لازمة، والخرايط مالهاش تتضخم
+  while (msgCache.size > MSG_CACHE_MAX) { const first = msgCache.keys().next().value; if (first === undefined) break; msgCache.delete(first); }
+  if (dayCache.size > DAY_CACHE_MAX) {
+    const usedDays = new Set(desired.filter((n) => n && n.classList && n.classList.contains('day')).map((n) => n.textContent));
+    Array.from(dayCache.keys()).forEach((k) => { if (!usedDays.has(k) && dayCache.size > DAY_CACHE_MAX) dayCache.delete(k); });
+  }
+  while (pendingMsgs.length > 40) pendingMsgs.shift();
+  const stalePending = Date.now() - 5 * 60000;
+  for (let i = pendingMsgs.length - 1; i >= 0; i--) { if (pendingMsgs[i] && pendingMsgs[i].tsLocal && pendingMsgs[i].tsLocal < stalePending) pendingMsgs.splice(i, 1); }
   if (lastMessagesSnap && lastMessagesSnap.docs && lastMessagesSnap.docs.length >= msgPage) {
     let older = document.getElementById('load-older');
     if (!older) {
@@ -1097,13 +2254,20 @@ function renderMessageList(snap) {
     desired.unshift(older);
   }
   reconcileList(box, desired);
+  try { paintUnreadJump(); } catch (e) {}
+  /* شريط الحظر بيتحدّث مع كل رسم: البروفايل ممكن يوصل بعد فتح المحادثة */
+  try { paintBlockBar(); lockComposerForBlock(); } catch (e) {}
   if (desired.length !== before || nearBottom) box.scrollTop = box.scrollHeight;
   renderTicks();
   markChatRead();
+  /* الزرار مابيتشالش مع أول رسم: المحادثة بتفتح على الآخر أصلًا، فلو مسحناه هنا
+     كان بيختفي قبل ما حد يشوفه. بيتشال لما المستخدم ينزل لتحت بنفسه. */
   scheduleVanish();
 }
 
-function resetMessageCache() { msgCache.clear(); dayCache.clear(); }
+function resetMessageCache() { msgCache.clear(); dayCache.clear(); pendingMsgs.length = 0; }
+/* أرقام حقيقية من الذاكرة نفسها، عشان أي حد يقدر يتأكد إن السقف شغال */
+window.__cacheSizes = () => ({ msg: msgCache.size, day: dayCache.size, pending: pendingMsgs.length, maxMsg: MSG_CACHE_MAX, maxDay: DAY_CACHE_MAX });
 
 /* ---------- multi-select ---------- */
 let selectMode = false;
@@ -1112,6 +2276,16 @@ function updateSelectBar() {
   const c = document.getElementById('select-count');
   if (c) c.textContent = selectedIds.size ? String(selectedIds.size) + ' محدد' : 'اختار رسايل';
 }
+function tgEnterSelect(id) {
+  setSelectMode(true);
+  if (!id) return;
+  const node = document.querySelector('#messages .msg[data-mid="' + String(id).replace(/"/g, '') + '"]');
+  if (node) toggleSelected(node, id);
+  const bar = document.getElementById('select-bar');
+  if (bar) bar.scrollIntoView({ block: 'nearest' });
+}
+window.tgEnterSelect = tgEnterSelect;
+
 function setSelectMode(on) {
   selectMode = !!on;
   const bar = document.getElementById('select-bar');
@@ -1127,14 +2301,13 @@ function toggleSelected(node, id) {
   else { selectedIds.add(id); node.classList.add('selected'); }
   updateSelectBar();
 }
-function selectedTexts() {
-  const out = [];
+/* Selection order is not reading order: walk the conversation, not the tap sequence. */
+function selectedDocs() {
   const docs = (lastMessagesSnap && lastMessagesSnap.docs) || [];
-  selectedIds.forEach((id) => {
-    const d = docs.find((x) => x.id === id);
-    if (d) out.push(String(d.data().text || '').slice(0, 1000));
-  });
-  return out.filter(Boolean);
+  return docs.filter((d) => selectedIds.has(d.id));
+}
+function selectedTexts() {
+  return selectedDocs().map((d) => String(d.data().text || '').slice(0, 1000)).filter(Boolean);
 }
 async function forwardTexts(texts) {
   const others = (allChats || []).filter((c) => c.id !== (activeChat && activeChat.id));
@@ -1179,16 +2352,63 @@ function jumpToMessage(id) {
 // Newest first, and older ones on demand — a long conversation opens at its recent end
 // and nothing is unreachable behind a fixed cap.
 let msgPage = 300;
+
+/* ===== نغمة لكل محادثة ===== */
+const TONE_PRESETS = { a: [660, 880], b: [523, 659, 784], c: [880, 0, 880], d: [392, 523] };
+const toneKey = (chatId) => 'dc_tone_' + chatId;
+function chatTone(chatId) { try { return localStorage.getItem(toneKey(chatId)) || 'default'; } catch (e) { return 'default'; } }
+function setChatTone(chatId, v) { try { localStorage.setItem(toneKey(chatId), v); } catch (e) {} }
+function playChatTone(chatId) {
+  const v = chatTone(chatId);
+  try { window.__toneLog = (window.__toneLog || []).concat([chatId + ':' + v + '@' + Date.now()]); } catch (e) {}
+  if (v === 'off') return;
+  const notes = TONE_PRESETS[v] || TONE_PRESETS.a;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    let t = ac.currentTime;
+    notes.forEach((f) => {
+      if (!f) { t += 0.12; return; }
+      const o = ac.createOscillator(); const g = ac.createGain();
+      o.frequency.value = f; o.type = 'sine';
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.18, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + 0.24);
+      t += 0.2;
+    });
+    setTimeout(() => { try { ac.close(); } catch (e) {} }, 1600);
+  } catch (e) {}
+}
+const TONE_LABELS = { default: 'الافتراضي', a: 'نغمة ١', b: 'نغمة ٢', c: 'نغمة ٣', d: 'نغمة ٤', off: 'صامت' };
+
+let lastSeenMsgId = null;
+function applyMessagesSnap(chatId, snap) {
+  // read the hidden list at render time, straight from the private record as well as memory
+  const hiddenNow = new Set(Array.from(hiddenMsgs).concat(((myPrivate && myPrivate.hiddenMsgs) || [])));
+  const docs = snap.docs.slice().reverse().filter((d) => !hiddenNow.has(d.id));
+  const newest = docs[docs.length - 1];
+  if (newest) {
+    const nm = newest.data();
+    if (newest.id !== lastSeenMsgId && nm.from && nm.from !== me.uid && !nm.deleted) playChatTone(chatId);
+    lastSeenMsgId = newest.id;
+  }
+  lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
+  renderMessageList(lastMessagesSnap);
+}
+let serverFilledChat = '';
 function subscribeMessages(chatId) {
   if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
   const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(msgPage));
-  messagesUnsub = onSnapshot(q, (snap) => {
-    // read the hidden list at render time, straight from the private record as well as memory
-    const hiddenNow = new Set(Array.from(hiddenMsgs).concat(((myPrivate && myPrivate.hiddenMsgs) || [])));
-    const docs = snap.docs.slice().reverse().filter((d) => !hiddenNow.has(d.id));
-    lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
-    renderMessageList(lastMessagesSnap);
-  });
+  messagesUnsub = onSnapshot(q, (snap) => applyMessagesSnap(chatId, snap));
+  /* أول فتح للمحادثة: الكاش المحلي ممكن يكون ناقص، فبنجيب آخر الرسايل من السيرفر
+     مرة واحدة ونرسمها — الشاشة ما تفضلش على «Hi!» قديمة وتحس إن رسايل ضاعت. */
+  if (serverFilledChat !== chatId) {
+    serverFilledChat = chatId;
+    getDocsFromServer(q)
+      .then((snap) => { if (activeChat && activeChat.id === chatId) applyMessagesSnap(chatId, snap); })
+      .catch(() => {});
+  }
 }
 function loadOlderMessages() {
   if (!activeChat) return;
@@ -1245,6 +2465,39 @@ function tuneReceivers(pc) {
 let statsTimer = null;
 // Publish our own call numbers onto the call document every few seconds, so a call from the
 // user's own phone leaves evidence behind even when nobody is watching a console.
+/* ---------- مؤشر جودة الشبكة في المكالمة ---------- */
+function paintNetQuality(out) {
+  let box = document.getElementById('net-quality');
+  if (!box) {
+    const screen = document.getElementById('screen-call');
+    if (!screen) return;
+    box = document.createElement('div');
+    box.id = 'net-quality';
+    box.className = 'net-quality';
+    screen.appendChild(box);
+  }
+  const rtt = (out && out.pair && Number(out.pair.rtt)) || 0;   // seconds
+  let recv = 0, lost = 0;
+  Object.keys((out && out.in) || {}).forEach((k) => {
+    recv += Number(out.in[k].pk || 0);
+    lost += Math.max(0, Number(out.in[k].lost || 0));
+  });
+  const loss = (recv + lost) > 0 ? lost / (recv + lost) : 0;
+  let level = 'good';
+  if (rtt > 0.35 || loss > 0.08) level = 'bad';
+  else if (rtt > 0.15 || loss > 0.03) level = 'fair';
+  const label = level === 'good' ? 'الشبكة كويسة' : level === 'fair' ? 'الشبكة متوسطة' : 'الشبكة ضعيفة';
+  box.className = 'net-quality ' + level + (box.classList.contains('open') ? ' open' : '');
+  box.innerHTML = '<i></i><i></i><i></i><span>' + label + '</span>' +
+    '<span class="nq-det">' + Math.round(rtt * 1000) + 'ms · ' + Math.round(loss * 100) + '% فقدان</span>';
+  box.title = 'زمن الاستجابة ' + Math.round(rtt * 1000) + 'ms · فقدان ' + Math.round(loss * 100) + '%';
+  if (!box.__wired) {
+    box.__wired = true;
+    box.addEventListener('click', () => box.classList.toggle('open'));
+  }
+}
+window.__paintNetQuality = paintNetQuality;
+
 function startCallStats() {
   stopCallStats();
   statsTimer = setInterval(async () => {
@@ -1277,6 +2530,7 @@ function startCallStats() {
           out.out[k] = { b: r.bytesSent, pk: r.packetsSent, fe: r.framesEncoded, w: r.frameWidth, h: r.frameHeight, tb: r.targetBitrate };
         }
       });
+      paintNetQuality(out);
       await setDoc(doc(db, 'calls', call.id), { stats: { [me.uid]: out } }, { merge: true });
     } catch (e) { /* never let diagnostics break a call */ }
   }, 4000);
@@ -1297,13 +2551,27 @@ function renderTicks() {
 }
 
 // Tell the chat we have read up to now, and clear our unread badge on it.
+/* المحادثة «ظاهرة» يعني شاشتها مفتوحة والتطبيق في المقدمة.
+   من غير الشرط ده كان أي سنابشوت واصل وهو لسه مشترك بيعلّم الرسالة مقروءة
+   والمستخدم واقف في القايمة — فالعدّاد مابيبانش أصلًا. */
+function chatVisible() {
+  try {
+    if (!activeChat || document.hidden) return false;
+    const sc = document.getElementById('screen-chat');
+    return !!(sc && sc.classList.contains('active'));
+  } catch (e) { return false; }
+}
 async function markChatRead() {
   if (!activeChat) return;
+  if (!chatVisible()) return;
   const { id } = activeChat;
   const now = Date.now();
+  try { localStorage.setItem('lastRead:' + id, String(now)); } catch (e) {}
   try {
-    if (receiptsOn()) await setDoc(doc(db, 'chats', id), { reads: { [me.uid]: now }, unread: { [me.uid]: 0 } }, { merge: true });
-    else await setDoc(doc(db, 'chats', id), { unread: { [me.uid]: 0 } }, { merge: true });
+    /* مفتاح منقّط برضه: خريطة جوه setDoc بتمسح علامات القراءة بتاعة الطرف التاني */
+    const upd = { ['unread.' + me.uid]: 0 };
+    if (receiptsOn()) upd['reads.' + me.uid] = now;
+    await updateDoc(doc(db, 'chats', id), upd);
   } catch (e) { /* not fatal */ }
 }
 
@@ -1324,7 +2592,27 @@ function messageActions(ref, m) {
     <button class="btn ghost" id="act-forward" type="button" style="margin-top:8px">تحويل لمحادثة تانية</button>
     <button class="btn ghost" id="act-hide" type="button" style="margin-top:8px">حذف عندي أنا بس</button>
     <button class="btn ghost" id="act-copy" type="button" style="margin-top:8px">نسخ النص</button>
+    <button class="btn ghost" id="act-hl" type="button" style="margin-top:8px">تظليل الرسالة بلون</button>
   `, 'تمام', async () => { closeModal(); });
+
+
+  const hlBtn = document.getElementById('act-hl');
+  if (hlBtn) hlBtn.addEventListener('click', () => {
+    const colors = [['', 'بدون'], ['#f5d76e', 'أصفر'], ['#7ee081', 'أخضر'], ['#7fb8f5', 'أزرق'], ['#f19bb6', 'وردي']];
+    openModal('تظليل الرسالة',
+      '<p class="muted small">التظليل بيبان عندك انت بس.</p>' +
+      '<div class="hl-grid">' + colors.map((c) => '<button type="button" class="hl-sw" data-c="' + c[0] + '" style="background:' + (c[0] || 'transparent') + '">' + c[1] + '</button>').join('') + '</div>',
+      'إغلاق', () => closeModal());
+    document.querySelectorAll('.hl-sw').forEach((b) => b.addEventListener('click', async () => {
+      const col = b.dataset.c;
+      closeModal();
+      try {
+        if (!activeChat) return;
+        await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('highlights', ref.id, me.uid), col);
+        toast(col ? 'اتظللت' : 'اتشال التظليل');
+      } catch (e) { toast('ماحصلش'); }
+    }));
+  });
 
   document.querySelectorAll('#react-row button').forEach((b) => {
     b.addEventListener('click', async () => {
@@ -1390,16 +2678,20 @@ function messageActions(ref, m) {
       } catch (e) { console.error('forward', e); toast('التحويل ماحصلش'); }
     }));
   });
-  $('#act-hide').addEventListener('click', async () => {
+  $('#act-hide').addEventListener('click', () => {
     closeModal();
-    hiddenMsgs.add(ref.id);
-    rerenderMessages();
-    try { await saveProfile(me.uid, { hiddenMsgs: arrayUnion(ref.id) }); toast('اتشالت عندك'); }
-    catch (e) { hiddenMsgs.delete(ref.id); rerenderMessages(); toast('الحذف ماحصلش'); }
+    // the same click is still bubbling, and the document's outside-click closes the modal it opens,
+    // so the confirmation is raised on the next tick instead
+    setTimeout(() => openModal('إخفاء الرسالة؟',
+      '<p class="muted small">هتتشال من عندك انت بس، ومش هتتشال من عند اللي بعتها.</p>' +
+      '<p class="muted small">تقدر ترجّعها في أي وقت من الإعدادات ← الرسائل المخفية.</p>',
+      'إخفاء', async () => { closeModal(); await hideMessages([ref.id]); }), 60);
   });
   $('#act-copy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(m.text || ''); toast('اتنسخت'); } catch (e) { toast('مش قادر أنسخ'); }
     closeModal();
+    if (!m.text) return toast('مفيش نص يتنسخ');
+    const ok = await copyText(m.text);
+    toast(ok ? 'اتنسخت' : 'مش قادر أنسخ');
   });
   if (mine) {
     $('#act-edit').addEventListener('click', () => {
@@ -1407,11 +2699,24 @@ function messageActions(ref, m) {
       openModal('تعديل الرسالة', '<label class="field"><span>النص</span><input id="edit-text" value="' + q(m.text) + '"></label>', 'حفظ', async () => {
         const v = $('#edit-text').value.trim();
         if (!v) return toast('اكتب حاجة');
-        try { await updateDoc(ref.ref, { text: v, editedAt: Date.now() }); closeModal(); }
+        try {
+          await updateDoc(ref.ref, { text: v, editedAt: Date.now() });
+          if (activeChat && m.text && m.text !== v) {
+            try {
+              await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('editLog', ref.id),
+                arrayUnion({ text: m.text, at: Date.now(), by: me.uid }));
+            } catch (e2) {}
+          }
+          closeModal();
+        }
         catch (e) { toast('التعديل ماحصلش: ' + (e && (e.code || e.message))); }
       });
     });
-    $('#act-del').addEventListener('click', async () => {
+    $('#act-del').addEventListener('click', () => {
+      closeModal();
+      openModal('حذف الرسالة للطرفين؟',
+        '<p class="muted small">الرسالة هتتشال عندك وعند الطرف التاني نهائي، ومش هينفع ترجع.</p>',
+        'حذف للطرفين', async () => {
       closeModal();
       try {
         await updateDoc(ref.ref, { deleted: true, text: '', editedAt: Date.now() });
@@ -1421,6 +2726,7 @@ function messageActions(ref, m) {
         toast('اتحذفت عند الطرفين');
       }
       catch (e) { toast('الحذف ماحصلش: ' + (e && (e.code || e.message))); }
+        });
     });
   }
 }
@@ -1462,22 +2768,126 @@ function askChatPin(chatId, title) {
   });
 }
 
+function channelSubs(c) {
+  const mem = (c && c.members) || [];
+  const un = (c && c.unsubscribed) || {};
+  return mem.filter((u) => !un[u]).length;
+}
+function groupIsAdmin(list) {
+  return Array.isArray(list) && list.indexOf(me.uid) >= 0;
+}
+function applyChannelMode() {
+  const composer = document.getElementById('composer');
+  const mic = document.getElementById('mic-hold-btn');
+  if (!composer) return;
+  const cc = (allChats || []).find((x) => x.id === (activeChat && activeChat.id)) || {};
+  const left = !!(cc.unsubscribed || {})[me.uid];
+  /* قناة: صاحبها بس بيكتب. جروب في وضع القراءة فقط: الأدمنز بس بيكتبوا. */
+  const grpReadOnly = !!(activeChat && activeChat.isGroup && !activeChat.isChannel
+    && activeChat.readOnly && !groupIsAdmin(activeChat.admins));
+  const readOnly = !!(activeChat && activeChat.isChannel && ((activeChat.owner && activeChat.owner !== me.uid) || left)) || grpReadOnly;
+  composer.classList.toggle('readonly-channel', readOnly);
+  /* القناة للقراءة بس: الكومبوزر بيتشال خالص بدل ما يفضل قدام المشترك ويطلع خطأ عند الإرسال */
+  composer.hidden = readOnly;
+  let roBar = document.getElementById('chan-ro-bar');
+  if (!roBar) {
+    roBar = document.createElement('div');
+    roBar.id = 'chan-ro-bar';
+    roBar.className = 'muted small';
+    roBar.style.cssText = 'padding:14px 16px;text-align:center';
+    if (composer.parentElement) composer.parentElement.insertBefore(roBar, composer.nextSibling);
+  }
+  roBar.hidden = !readOnly;
+  roBar.textContent = readOnly ? (grpReadOnly ? 'المجموعة للقراءة بس — الأدمنز بس بيكتبوا' : 'القناة للقراءة بس — البوستات من صاحبها') : '';
+  const input = document.getElementById('msg-input');
+  if (input) {
+    input.disabled = readOnly;
+    input.placeholder = readOnly
+      ? (grpReadOnly ? 'المجموعة للقراءة بس — الأدمنز بس بيكتبوا' : 'القناة للقراءة بس — البوستات من صاحبها')
+      : 'الرسالة';
+  }
+  if (mic) mic.hidden = readOnly;
+  const send = document.getElementById('send-btn');
+  if (send) send.hidden = readOnly;
+}
+
 async function openChat(chatId, peerUid, label, meta) {
+  const from = document.body.dataset.screen;
+  const returnTab = from === '#screen-channels' ? 'channels' : from === '#screen-groups' ? 'groups' : from === '#screen-contacts' ? 'contacts' : 'chats';
   if (chatPin(chatId) && !chatUnlocked.has(chatId)) {
     const ok = await askChatPin(chatId);
-    if (!ok) { show('#screen-home'); return; }
+    if (!ok) { if (window.__shellTab) window.__shellTab(returnTab); else show('#screen-home'); return; }
   }
   const isGroup = !!(meta && meta.isGroup);
-  activeChat = { id: chatId, peerUid, label, isGroup, members: (meta && meta.members) || null };
+  activeChat = { id: chatId, peerUid, label, isGroup, returnTab, members: (meta && meta.members) || null,
+                 isChannel: !!(meta && meta.channel), owner: (meta && meta.owner) || null,
+                 readOnly: false, admins: [] };
   $('#peer-name').textContent = label;
+  try { document.querySelectorAll('#audio-call-btn,#video-call-btn').forEach((b) => { b.hidden = !!(meta && meta.channel); }); } catch (e) {}
+  /* أول رسالة غير مقروءة بتتحسب من وقت آخر قراءة مسجل في مستند المحادثة —
+     عدّاد القايمة بيتصفّر بسرعة، والوقت ده أوضح وأصدق. */
+  firstUnreadN = 0; firstUnreadNode = null;
+  blockedMe = false;
+  if (peerUid && peerUid !== me.uid) {
+    try {
+      const ps = await getDoc(doc(db, 'users', peerUid));
+      const pb = (ps.exists() && ps.data().blocked) || {};
+      const v = pb[me.uid];
+      if (v) { const until = Number(v) || 0; blockedMe = !(until > 0 && until <= Date.now()); }
+    } catch (e) {}
+  }
+  peerPolicyState = '';
+  if (peerUid && peerUid !== me.uid && !isGroup) {
+    const pol = await peerPolicy(peerUid);
+    if (pol === 'none') peerPolicyState = 'none';
+  }
+  paintBlockBar();
+  try {
+    const cs = await getDoc(doc(db, 'chats', chatId));
+    const cd = cs.exists() ? cs.data() : {};
+    /* وقت آخر قراءة: من المستند لو إيصالات القراءة مفتوحة، وإلا من الجهاز نفسه —
+       من غير الرجوع التاني مفيش مرجع خالص والزرار يفضل مخفي. */
+    if (isGroup) { activeChat.readOnly = !!cd.readOnly; activeChat.admins = Array.isArray(cd.admins) ? cd.admins : []; }
+    let localRead = 0;
+    try { localRead = Number(localStorage.getItem('lastRead:' + chatId) || 0) || 0; } catch (e) {}
+    firstUnreadAt = Math.max(Number(((cd.reads || {})[me.uid]) || 0), localRead);
+    docUnread = Math.max(0, Number(((cd.unread || {})[me.uid]) || 0));
+  } catch (e) { firstUnreadAt = 0; }
+  paintUnreadJump();
+  try {
+    const box = $('#messages');
+    const t0 = Date.now();
+    if (box && !box.dataset.unreadWire) {
+      box.dataset.unreadWire = '1';
+      box.addEventListener('scroll', () => {
+        if (!firstUnreadN || Date.now() - (Number(box.dataset.unreadAt) || 0) < 2500) return;
+        if ((box.scrollHeight - box.scrollTop - box.clientHeight) < 60) { firstUnreadN = 0; paintUnreadJump(); }
+      });
+    }
+    if (box) box.dataset.unreadAt = String(Date.now());
+  } catch (e) {}
+  watchPeerLiveLoc(peerUid);
   $('#peer-avatar').removeAttribute('src');
-  $('#peer-state').textContent = isGroup ? (groupMembers(activeChat.members).length + ' أعضاء') : '';
+  $('#peer-state').textContent = isGroup
+    ? (activeChat.isChannel ? ('قناة · ' + channelSubs((allChats || []).find((x) => x.id === chatId) || { members: activeChat.members }) + ' مشترك') : (groupMembers(activeChat.members).length + ' أعضاء'))
+    : '';
+  applyChannelMode();
+  const _pav = document.querySelector('.pp-av');
+  if (_pav) { _pav.classList.remove('has-story'); _pav.onclick = null; _pav.title = ''; }
   if (isGroup) {
     if (meta && meta.photo) $('#peer-avatar').src = meta.photo;
   } else {
+    const _ps = storiesOf(peerUid);
+    if (_pav && _ps.length) {
+      _pav.classList.add('has-story');
+      _pav.title = 'ستوري';
+      _pav.onclick = () => openStoryViewer(_ps, 0);
+    }
     const p = await loadProfile(peerUid);
     if (p.photoURL) $('#peer-avatar').src = p.photoURL;
   }
+  applyFocusRead();
+  try { applyWallpaper(activeChat ? activeChat.id : ''); } catch (e) {}
   show('#screen-chat');
   $('#messages').innerHTML = '';
   resetMessageCache();
@@ -1490,6 +2900,16 @@ async function openChat(chatId, peerUid, label, meta) {
       hiddenMsgs = new Set((myPrivate.hiddenMsgs || []).filter(Boolean));
     }
   } catch (e) { console.warn('private record', String(e)); }
+  if (peerStateTimer) { clearInterval(peerStateTimer); peerStateTimer = null; }
+  peerStateTimer = setInterval(() => {
+    if (!lastPeerProfile) return;
+    const el = document.getElementById('peer-state');
+    if (!el || el.textContent === 'بيكتب…') return;
+    const hidHere = !!(peerUid && chatPresenceHidden[peerUid]);
+    const label = hidHere ? 'آخر ظهور مخفي' : presenceLabel(lastPeerProfile);
+    if (el.textContent !== label) el.textContent = label;
+    el.classList.toggle('is-online', !hidHere && isOnlineNow(lastPeerProfile));
+  }, 15000);
   if (messagesUnsub) messagesUnsub();
   if (peerUnsub) { peerUnsub(); peerUnsub = null; }
   if (!isGroup && peerUid) peerUnsub = onSnapshot(doc(db, 'users', peerUid), (s) => {
@@ -1497,14 +2917,48 @@ async function openChat(chatId, peerUid, label, meta) {
     const d = s.data();
     $('#peer-name').textContent = d.name || label;
     if (d.photoURL) $('#peer-avatar').src = d.photoURL;
-    lastPeerState = d.online ? 'متصل دلوقتي' : (d.phone ? prettyPhone(d.phone) : '');
-    if ($('#peer-state').textContent !== 'بيكتب…') $('#peer-state').textContent = lastPeerState;
+    lastPeerProfile = d;
+    const hidHere = !!(peerUid && chatPresenceHidden[peerUid]);
+    lastPeerState = hidHere ? 'آخر ظهور مخفي' : presenceLabel(d);
+    const stEl = $('#peer-state');
+    if (stEl) {
+      stEl.classList.toggle('is-online', !hidHere && isOnlineNow(d));
+      if (stEl.textContent !== 'بيكتب…') stEl.textContent = lastPeerState;
+    }
   });
   if (chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
   chatDocUnsub = onSnapshot(doc(db, 'chats', chatId), (s) => {
     if (!s.exists()) return;
     const c = s.data() || {};
+    chatMeta = c;
+    startDeleteSweeper();
+    chatPresenceHidden = c.presenceHidden || {};
+    if (peerUid && chatPresenceHidden[peerUid]) {
+      const st = $('#peer-state');
+      if (st && st.textContent !== 'بيكتب…') { st.textContent = 'آخر ظهور مخفي'; st.classList.remove('is-online'); }
+      lastPeerState = 'آخر ظهور مخفي';
+    }
+    // once the server carries the vote I made, the local copy is no longer needed
+    Object.keys(pollLocal).forEach((mid) => {
+      const srv = (c.polls || {})[mid] || {};
+      Object.keys(pollLocal[mid]).forEach((u) => { if (String(srv[u]) === String(pollLocal[mid][u])) delete pollLocal[mid][u]; });
+      if (!Object.keys(pollLocal[mid]).length) delete pollLocal[mid];
+    });
+    const sig = JSON.stringify(c.polls || {});
+    if (sig !== pollSig) { pollSig = sig; setTimeout(() => { try { rerenderMessages(); } catch (e) {} }, 0); }
+    const ssig = JSON.stringify(c.scheduledDeletes || {});
+    if (ssig !== sdSig) { sdSig = ssig; setTimeout(() => { try { rerenderMessages(); } catch (e) {} }, 0); }
+    const esig = JSON.stringify(c.editLog || {});
+    if (esig !== elSig) { elSig = esig; setTimeout(() => { try { rerenderMessages(); } catch (e) {} }, 0); }
+    const hsig = JSON.stringify(c.highlights || {});
+    if (hsig !== hlSig) { hlSig = hsig; setTimeout(() => { try { rerenderMessages(); } catch (e) {} }, 0); }
     if (activeChat && activeChat.isGroup && c.members) activeChat.members = c.members;
+    if (activeChat && activeChat.isGroup) {
+      const wasRO = !!activeChat.readOnly;
+      activeChat.readOnly = !!c.readOnly;
+      activeChat.admins = Array.isArray(c.admins) ? c.admins : [];
+      if (wasRO !== activeChat.readOnly) { try { applyChannelMode(); } catch (e) {} }
+    }
     const ty = c.typing || {};
     const t = Object.keys(ty).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number(ty[u] || 0)), 0);
     if (Date.now() - t < 5000) {
@@ -1535,6 +2989,23 @@ async function openChat(chatId, peerUid, label, meta) {
 /* swipe a message to the side to reply to it — the gesture a chat app is expected to have */
 let swipeStart = null;
 const msgBox = $('#messages');
+/* «نط للجديد»: shows up when the conversation is scrolled away from the newest message */
+(function jumpToNew() {
+  const btn = document.getElementById('jump-new');
+  if (!btn || !msgBox) return;
+  const atBottom = () => (msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight) < 80;
+  const paint = () => {
+    const away = !atBottom() && msgBox.scrollHeight > msgBox.clientHeight + 40;
+    btn.hidden = !away;
+  };
+  msgBox.addEventListener('scroll', paint, { passive: true });
+  btn.addEventListener('click', () => {
+    msgBox.scrollTo({ top: msgBox.scrollHeight, behavior: 'smooth' });
+    setTimeout(paint, 350);
+  });
+  setInterval(paint, 1500);
+  window.__paintJump = paint;
+})();
 if (msgBox) {
   msgBox.addEventListener('touchstart', (ev) => {
     const b = ev.target.closest && ev.target.closest('.msg');
@@ -1566,15 +3037,80 @@ if (msgBox) {
 }
 
 if ($('#sel-cancel')) $('#sel-cancel').addEventListener('click', () => setSelectMode(false));
-if ($('#sel-hide')) $('#sel-hide').addEventListener('click', async () => {
+/* Hiding a message is reversible now: it asks first, offers an undo straight away,
+   and every hidden message can be brought back from الإعدادات ← الرسائل المخفية. */
+async function restoreHiddenMessages(ids) {
+  ids.forEach((id) => hiddenMsgs.delete(id));
+  try { rerenderMessages(); } catch (e) {}
+  try {
+    for (const id of ids) await saveProfile(me.uid, { hiddenMsgs: arrayRemove(id) });
+    toast('رجعت');
+  } catch (e) {
+    ids.forEach((id) => hiddenMsgs.add(id));
+    try { rerenderMessages(); } catch (e2) {}
+    toast('مش قادر أرجّعها دلوقتي');
+  }
+}
+
+async function hideMessages(ids) {
+  if (!ids.length) return;
+  ids.forEach((id) => hiddenMsgs.add(id));
+  try { rerenderMessages(); } catch (e) {}
+  setSelectMode(false);
+  try {
+    for (const id of ids) await saveProfile(me.uid, { hiddenMsgs: arrayUnion(id) });
+    openModal('اتشالت عندك',
+      '<p class="muted small">' + (ids.length > 1 ? ids.length + ' رسالة اتشالت' : 'الرسالة اتشالت') + ' من عندك انت بس.</p>' +
+      '<p class="muted small">لو ده حصل بالغلط، اضغط «تراجع» وترجع في مكانها.</p>',
+      'تراجع', async () => { closeModal(); await restoreHiddenMessages(ids); });
+  } catch (e) {
+    ids.forEach((id) => hiddenMsgs.delete(id));
+    try { rerenderMessages(); } catch (e2) {}
+    toast('الحذف ماحصلش');
+  }
+}
+
+if ($('#sel-hide')) $('#sel-hide').addEventListener('click', () => {
   if (!selectedIds.size) return toast('اختار رسالة الأول');
   const ids = Array.from(selectedIds);
-  ids.forEach((id) => hiddenMsgs.add(id));
-  rerenderMessages();
-  setSelectMode(false);
-  try { for (const id of ids) await saveProfile(me.uid, { hiddenMsgs: arrayUnion(id) }); toast('اتشالت عندك'); }
-  catch (e) { toast('الحذف ماحصلش'); }
+  setTimeout(() => openModal('إخفاء ' + ids.length + ' رسالة؟',
+    '<p class="muted small">هتتشال من عندك انت بس، ومش هتتشال من عند اللي بعتها.</p>' +
+    '<p class="muted small">تقدر ترجّعها في أي وقت من الإعدادات ← الرسائل المخفية.</p>',
+    'إخفاء', async () => { closeModal(); await hideMessages(ids); }), 60);
 });
+/* Quote several messages at once: they go into the reply in reading order, oldest first. */
+if ($('#sel-copy')) $('#sel-copy').addEventListener('click', async () => {
+  const docs = selectedDocs();
+  if (!docs.length) return toast('اختار رسالة الأول');
+  const lines = docs.map((d) => String(d.data().text || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!lines.length) return toast('مفيش نص في اللي اخترته');
+  const ok = await copyText(lines.join('\n'));
+  toast(ok ? ('اتنسخ ' + lines.length + ' رسالة') : 'النسخ ماحصلش');
+});
+if ($('#sel-quote')) $('#sel-quote').addEventListener('click', () => {
+  const docs = selectedDocs();
+  if (!docs.length) return toast('اختار رسالة الأول');
+  const lines = docs.map((d) => String(d.data().text || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!lines.length) return toast('مفيش نص في اللي اخترته');
+  const joined = lines.map((t, i) => (i + 1) + '. ' + t).join('\n');
+  const last = docs[docs.length - 1];
+  replyTo = {
+    id: last.id,
+    text: (lines.length > 1 ? lines.length + ' رسائل: ' : '') + lines[0].slice(0, 80),
+    from: last.data().from,
+    quote: joined.slice(0, 400),
+  };
+  const who = document.getElementById('reply-who');
+  const txt = document.getElementById('reply-text');
+  if (who) who.textContent = lines.length > 1 ? 'رد على ' + lines.length + ' رسائل' : 'رد على الرسالة';
+  if (txt) txt.textContent = replyTo.text;
+  const bar = document.getElementById('reply-bar');
+  if (bar) bar.hidden = false;
+  setSelectMode(false);
+  const input = document.getElementById('msg-input');
+  if (input) input.focus();
+});
+
 if ($('#sel-forward')) $('#sel-forward').addEventListener('click', async () => {
   const texts = selectedTexts();
   if (!texts.length) return toast('مفيش رسالة نصية في اللي اخترته');
@@ -1582,19 +3118,823 @@ if ($('#sel-forward')) $('#sel-forward').addEventListener('click', async () => {
 });
 
 $('#back-btn').addEventListener('click', () => {
+  const returnTab = activeChat?.returnTab || 'chats';
   setPresence(false);
   if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
   if (peerUnsub) { peerUnsub(); peerUnsub = null; }
   if (chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
   activeChat = null;
-  show('#screen-home');
+  chatMeta = {}; pollSig = '';
+  if (window.__shellTab) window.__shellTab(returnTab); else show('#screen-home');
 });
 
+function paintCharCount() {
+  const el2 = document.getElementById('char-count');
+  const inp = $('#msg-input');
+  if (!el2 || !inp) return;
+  const n = (inp.value || '').length;
+  el2.hidden = n === 0;
+  el2.textContent = n >= 900 ? (n + '/1000') : String(n);
+  el2.classList.toggle('warn', n >= 900);
+}
 $('#msg-input').addEventListener('input', () => {
+  try { paintCharCount(); } catch (e) {}
   clearTimeout(typingTimer);
   typingTimer = setTimeout(() => { typingSentAt = 0; }, 3000);
   sendTyping();
+  try { watchMentionTyping(); } catch (e) {}
 });
+$('#msg-input').addEventListener('keydown', (ev) => {
+  const pop = document.getElementById('mention-pop');
+  if (!pop || pop.hidden) return;
+  const rows = [...pop.querySelectorAll('.mention-row')];
+  const cur = rows.findIndex((r) => r.classList.contains('on'));
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    const next = ev.key === 'ArrowDown' ? Math.min(cur + 1, rows.length - 1) : Math.max(cur - 1, 0);
+    rows.forEach((r, i) => r.classList.toggle('on', i === next));
+    return;
+  }
+  if (ev.key === 'Enter' && cur >= 0) {
+    ev.preventDefault();
+    rows[cur].click();
+    return;
+  }
+  if (ev.key === 'Escape') hideMentionPop();
+});
+
+/* ---------- قفل التطبيق على الويب: رقم سري محفوظ على الجهاز (هاش) ---------- */
+const LOCK_KEY = 'appLock:pin';
+const LOCK_LAST = 'appLock:last';
+async function hashPin(pin) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('dchat:' + String(pin)));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function lockHash() { try { return localStorage.getItem(LOCK_KEY) || ''; } catch (e) { return ''; } }
+function lockDelayMs() {
+  const v = myProfile && myProfile.lockDelay;
+  if (v === -1) return -1;
+  return Number(v || 0);
+}
+function markActive() { try { localStorage.setItem(LOCK_LAST, String(Date.now())); } catch (e) {} }
+function lockDue() {
+  const h = lockHash();
+  if (!h) return false;
+  const d = lockDelayMs();
+  if (d < 0) return false;
+  let last = 0;
+  try { last = Number(localStorage.getItem(LOCK_LAST) || '0'); } catch (e) {}
+  if (!last) return true;
+  return (Date.now() - last) >= d;
+}
+function showLock() {
+  let v = document.getElementById('app-lock');
+  if (!v) { v = document.createElement('div'); v.id = 'app-lock'; document.body.appendChild(v); }
+  v.innerHTML = '<div class="lock-box">' +
+    '<div class="lock-ico">🔒</div>' +
+    '<h3>التطبيق مقفول</h3>' +
+    '<p class="muted small">اكتب الرقم السري اللي حددته</p>' +
+    '<input id="lock-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="••••">' +
+    '<p class="lock-err" id="lock-err"></p>' +
+    '<button class="btn primary" id="lock-open" type="button">فتح</button>' +
+    '<button class="btn ghost small-btn" id="lock-forgot" type="button">نسيت الرقم؟</button>' +
+    '</div>';
+  v.hidden = false;
+  const input = document.getElementById('lock-pin');
+  const err = document.getElementById('lock-err');
+  const open = async () => {
+    const pin = (input.value || '').trim();
+    if (!pin) return;
+    const h = await hashPin(pin);
+    if (h === lockHash()) { v.hidden = true; v.innerHTML = ''; markActive(); }
+    else { err.textContent = 'الرقم غلط'; input.value = ''; input.focus(); }
+  };
+  document.getElementById('lock-open').addEventListener('click', open);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+  document.getElementById('lock-forgot').addEventListener('click', async () => {
+    const ok = confirm('لو نسيت الرقم، الخروج من الحساب والدخول تاني بيفتح التطبيق، وبعدها تقدر تحدد رقم جديد. نخرج؟');
+    if (!ok) return;
+    try { localStorage.removeItem(LOCK_KEY); } catch (e) {}
+    try { await endCurrentDeviceSession(); } catch (e) {}
+    location.reload();
+  });
+  setTimeout(() => { try { input.focus(); } catch (e) {} }, 150);
+}
+window.__showLock = showLock;
+function setLockPin() {
+  openModal('قفل التطبيق برقم سري',
+    '<label class="field"><span>الرقم السري (4 لـ8 أرقام)</span><input id="lock-new" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></label>' +
+    '<label class="field"><span>كرر الرقم</span><input id="lock-new2" type="password" inputmode="numeric" maxlength="8" placeholder="••••"></label>' +
+    '<p class="muted small">الرقم بيتحفظ على الجهاز ده بس، ومحدش يقدر يقراه — ولا إحنا.</p>',
+    'حفظ', async () => {
+      const a = ((document.getElementById('lock-new') || {}).value || '').trim();
+      const b = ((document.getElementById('lock-new2') || {}).value || '').trim();
+      if (!/^[0-9]{4,8}$/.test(a)) return toast('الرقم 4 لـ8 أرقام');
+      if (a !== b) return toast('الرقمين مش زي بعض');
+      try { localStorage.setItem(LOCK_KEY, await hashPin(a)); } catch (e) {}
+      markActive();
+      closeModal();
+      toast('القفل اتفعّل');
+      refreshLockRow();
+    });
+}
+function clearLockPin() {
+  try { localStorage.removeItem(LOCK_KEY); } catch (e) {}
+  toast('القفل اتشال');
+  refreshLockRow();
+}
+function refreshLockRow() {
+  const st = document.getElementById('lock-state');
+  const btn = document.getElementById('lock-set');
+  if (!st || !btn) return;
+  if (lockHash()) { st.textContent = 'مفعّل على الجهاز ده'; btn.textContent = 'شيل القفل'; btn.dataset.on = '1'; }
+  else { st.textContent = 'مقفول مش مفعّل'; btn.textContent = 'تحديد'; btn.dataset.on = ''; }
+}
+window.__refreshLockRow = refreshLockRow;
+document.addEventListener('click', (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('#lock-set') : null;
+  if (!b) return;
+  ev.preventDefault();
+  if (b.dataset.on === '1') clearLockPin(); else setLockPin();
+});
+
+/* ---------- الرسايل المجدولة: بتتخزن في وثيقة المستخدم، والتطبيق بيبعتها لما وقتها يجي ---------- */
+function schedList() { return ((myProfile && myProfile.scheduled) || []).filter((x) => x && x.text && x.at); }
+async function saveSched(list) {
+  await setDoc(doc(db, 'users', me.uid), { scheduled: list }, { merge: true }).catch(() => toast('ماحفظتش'));
+}
+function openScheduler() {
+  if (!activeChat) return;
+  const chatId = activeChat.id, label = activeChat.label || '';
+  const now = new Date(Date.now() + 5 * 60000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const local = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + 'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+  openModal('جدولة رسالة',
+    '<p class="muted small">لـ' + esc(label) + '</p>' +
+    '<label class="field"><span>النص</span><input id="sched-text" placeholder="اكتب الرسالة" maxlength="900"></label>' +
+    '<label class="field"><span>تبعت امتى</span><input id="sched-when" type="datetime-local" value="' + local + '"></label>' +
+    '<p class="muted small">التطبيق بيبعت الرسالة وقتها لما يكون مفتوح — مفيش سيرفر مجاني يبعت وهو مقفول.</p>',
+    'جدول', async () => {
+      const text = ((document.getElementById('sched-text') || {}).value || '').trim();
+      const when = ((document.getElementById('sched-when') || {}).value || '');
+      if (!text) return toast('اكتب الرسالة');
+      const at = new Date(when).getTime();
+      if (!at || at < Date.now() + 30000) return toast('اختار وقت بعد دلوقتي بدقيقة على الأقل');
+      const list = schedList();
+      list.push({ id: 's' + Date.now().toString(36), chatId, label, text, at });
+      await saveSched(list);
+      closeModal();
+      toast('اتجدولت — هتتبعت ' + new Date(at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+    });
+}
+let schedTimer = null;
+function startSchedulerTicker() {
+  clearInterval(schedTimer);
+  schedTimer = setInterval(async () => {
+    if (!me || document.hidden) return;
+    const due = schedList().filter((x) => x.at <= Date.now());
+    if (!due.length) return;
+    for (const it of due) {
+      try {
+        await addDoc(collection(db, 'chats', it.chatId, 'messages'), { from: me.uid, text: it.text, ts: serverTimestamp(), type: 'text', scheduled: true });
+        await touchChat(it.chatId, null, { lastMessage: it.text.slice(0, 80), lastAt: serverTimestamp() });
+        toast('اتبعتت الرسالة المجدولة');
+      } catch (e) { toast('الرسالة المجدولة مابعتتش'); }
+    }
+    await saveSched(schedList().filter((x) => x.at > Date.now()));
+  }, 15000);
+}
+function openScheduledList() {
+  const list = schedList().sort((a, b) => a.at - b.at);
+  if (!list.length) return openModal('الرسايل المجدولة', '<p class="muted small">مفيش رسايل مجدولة.</p>', 'تمام', closeModal);
+  const rows = list.map((x, i) => '<div class="sched-row"><div><b>' + esc(x.text.slice(0, 60)) + '</b><div class="muted small">' +
+    esc((x.label || '') + ' · ' + new Date(x.at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) +
+    '</div></div><button class="btn ghost small-btn" data-i="' + i + '" type="button">إلغاء</button></div>').join('');
+  openModal('الرسايل المجدولة', rows, 'تمام', () => closeModal());
+  document.querySelectorAll('.sched-row button[data-i]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const i = Number(b.dataset.i);
+      const cur = schedList().sort((a, b2) => a.at - b2.at);
+      cur.splice(i, 1);
+      await saveSched(cur);
+      closeModal();
+      toast('اتلغت');
+    });
+  });
+}
+window.__openScheduledList = openScheduledList;
+
+/* ---------- تذكير برسالة: بيفضل في وثيقة المستخدم، والتطبيق بينبّهك لما وقتها يجي ---------- */
+function remindList() { return ((myProfile && myProfile.reminders) || []).filter((x) => x && x.at); }
+async function saveRemind(list) {
+  await setDoc(doc(db, 'users', me.uid), { reminders: list }, { merge: true }).catch(() => toast('ماحفظتش'));
+}
+function reminderPermission() {
+  try {
+    if (!('Notification' in window)) return;
+    if (Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  } catch (e) {}
+}
+function openReminder(m) {
+  if (!activeChat) return;
+  const now = new Date(Date.now() + 10 * 60000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const local = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + 'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+  const snippet = (m.text || (m.type === 'audio' ? 'رسالة صوتية' : m.type === 'image' ? 'صورة' : 'رسالة')).slice(0, 70);
+  openModal('تذكير بالرسالة',
+    '<div class="prof-card"><div class="prof-row"><b>' + esc(snippet) + '</b><span>الرسالة</span></div></div>' +
+    '<label class="field"><span>فكّرني امتى</span><input id="rem-when" type="datetime-local" value="' + local + '"></label>' +
+    '<label class="field"><span>ملاحظة (اختياري)</span><input id="rem-note" placeholder="مثال: رد على السؤال ده" maxlength="120"></label>' +
+    '<p class="muted small">التطبيق بينبّهك وقتها لما يكون مفتوح أو في الخلفية — التذكير بيتخزن على حسابك.</p>',
+    'ذكّرني', async () => {
+      const when = ((document.getElementById('rem-when') || {}).value || '');
+      const at = new Date(when).getTime();
+      if (!at || at < Date.now() + 30000) return toast('اختار وقت بعد دلوقتي بدقيقة على الأقل');
+      const note = ((document.getElementById('rem-note') || {}).value || '').trim();
+      const list = remindList();
+      list.push({ id: 'r' + Date.now().toString(36), chatId: activeChat.id, label: activeChat.label || '', msgId: m.id || '', text: snippet, note, at });
+      await saveRemind(list);
+      reminderPermission();
+      closeModal();
+      toast('تمام — هفكّرك ' + new Date(at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+    });
+}
+function openChatById(id) {
+  const c = (allChats || []).find((x) => x && x.id === id);
+  if (!c) { setTab('chats'); return; }
+  const isGroup = c.type === 'group';
+  const peerUid = isGroup ? null : (c.members || []).find((u) => u !== me.uid);
+  openChat(c.id, peerUid, c.label || c.name || 'المحادثة', isGroup ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null);
+}
+function fireReminder(it) {
+  const body = (it.note ? it.note + ' — ' : '') + (it.label ? it.label + ': ' : '') + (it.text || '');
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification('تذكير من D CHAT', { body, tag: it.id });
+      n.onclick = () => { try { window.focus(); openChatById(it.chatId); } catch (e) {} n.close(); };
+    } else { toast('تذكير: ' + body); }
+  } catch (e) { toast('تذكير: ' + body); }
+  const bar = document.getElementById('rem-banner');
+  if (bar) {
+    bar.innerHTML = '<b>تذكير</b> <span>' + esc(body) + '</span>';
+    bar.hidden = false;
+    clearTimeout(window.__remBarT);
+    window.__remBarT = setTimeout(() => { bar.hidden = true; }, 12000);
+  }
+}
+let remTimer = null;
+function startReminderTicker() {
+  clearInterval(remTimer);
+  remTimer = setInterval(async () => {
+    if (!me) return;
+    const due = remindList().filter((x) => x.at <= Date.now());
+    if (!due.length) return;
+    due.forEach(fireReminder);
+    await saveRemind(remindList().filter((x) => x.at > Date.now()));
+  }, 15000);
+}
+function openRemindersList() {
+  const list = remindList().sort((a, b) => a.at - b.at);
+  if (!list.length) return openModal('التذكيرات', '<p class="muted small">مفيش تذكيرات.</p>', 'تمام', closeModal);
+  const rows = list.map((x, i) => '<div class="sched-row"><div><b>' + esc((x.note || x.text || '').slice(0, 60)) + '</b><div class="muted small">' +
+    esc((x.label || '') + ' · ' + new Date(x.at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) +
+    '</div></div><button class="btn ghost small-btn" data-i="' + i + '" type="button">إلغاء</button></div>').join('');
+  openModal('التذكيرات', rows, 'تمام', () => closeModal());
+  document.querySelectorAll('.sched-row button[data-i]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const i = Number(b.dataset.i);
+      const cur = remindList().sort((a, b2) => a.at - b2.at);
+      cur.splice(i, 1);
+      await saveRemind(cur);
+      closeModal();
+      toast('اتلغى');
+    });
+  });
+}
+window.__openRemindersList = openRemindersList;
+
+/* ---------- سوايب على المحادثة: يمين = أرشفة، شمال = كتم ---------- */
+function attachChatSwipe(row, c) {
+  let sx = 0, sy = 0, dx = 0, active = false;
+  row.addEventListener('touchstart', (e) => {
+    const t = e.touches && e.touches[0]; if (!t) return;
+    sx = t.clientX; sy = t.clientY; dx = 0; active = true; row.__swiped = false;
+    row.style.transition = 'none';
+  }, { passive: true });
+  row.addEventListener('touchmove', (e) => {
+    if (!active) return;
+    const t = e.touches && e.touches[0]; if (!t) return;
+    const ddx = t.clientX - sx, ddy = t.clientY - sy;
+    if (Math.abs(ddx) < 10 || Math.abs(ddx) <= Math.abs(ddy)) return;
+    dx = Math.max(-96, Math.min(96, ddx));
+    row.style.transform = 'translateX(' + dx + 'px)';
+    row.style.background = dx > 0 ? 'rgba(224,165,0,.18)' : 'rgba(229,72,77,.18)';
+  }, { passive: true });
+  const finish = async () => {
+    if (!active) return;
+    active = false;
+    row.style.transition = 'transform .16s ease-out';
+    row.style.transform = '';
+    row.style.background = '';
+    if (Math.abs(dx) < 70) { dx = 0; return; }
+    row.__swiped = true;
+    try {
+      if (dx > 0) {
+        const on = !((c.archived || {})[me.uid]);
+        await setDoc(doc(db, 'chats', c.id), { archived: { [me.uid]: on } }, { merge: true });
+        toast(on ? 'اتأرشف' : 'رجعت من الأرشيف');
+      } else {
+        const on = !((c.muted || {})[me.uid]);
+        await setDoc(doc(db, 'chats', c.id), { muted: { [me.uid]: on } }, { merge: true });
+        toast(on ? 'اتكتمت' : 'اتفك الكتم');
+      }
+    } catch (e) { toast('الحركة ماحصلتش'); }
+    dx = 0;
+    setTimeout(() => { row.__swiped = false; }, 400);
+  };
+  row.addEventListener('touchend', finish);
+  row.addEventListener('touchcancel', finish);
+}
+
+/* ---------- تنبيه منشن: بيوصل حتى لو المحادثة مكتومة ---------- */
+const mentionSeenLocal = new Map();   // chatId -> آخر منشن اتفتح
+function showMentionBar(chat, at) {
+  let bar = document.getElementById('mention-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'mention-bar';
+    bar.className = 'mention-bar';
+    document.body.appendChild(bar);
+  }
+  const label = chat.name || chat.label || 'محادثة';
+  const who = (chat.mentionsBy && chat.mentionsBy[me.uid]) || '';
+  bar.innerHTML = '<span class="mb-txt"><b>عمل لك منشن' + (who ? ' — ' + esc(who) : '') + '</b><span>' + esc(label) + '</span></span>' +
+    '<button class="mb-btn" type="button">افتح</button><button class="mb-x" type="button" aria-label="إغلاق">✕</button>';
+  bar.hidden = false;
+  bar.dataset.chat = chat.id;
+  bar.querySelector('.mb-btn').addEventListener('click', () => {
+    bar.hidden = true;
+    mentionSeenLocal.set(chat.id, at);
+    setDoc(doc(db, 'chats', chat.id), { mentionsSeen: { [me.uid]: at } }, { merge: true }).catch(() => {});
+    try { openChatById(chat.id); } catch (e) {}
+  });
+  bar.querySelector('.mb-x').addEventListener('click', () => {
+    bar.hidden = true; mentionSeenLocal.set(chat.id, at);
+    /* الإخفاء يفضل محفوظ: من غير كده التنبيه يرجع تاني بعد أي ريلود */
+    setDoc(doc(db, 'chats', chat.id), { mentionsSeen: { [me.uid]: at } }, { merge: true }).catch(() => {});
+  });
+  clearTimeout(window.__mentionT);
+  window.__mentionT = setTimeout(() => { bar.hidden = true; }, 20000);
+}
+function checkMentions(chats) {
+  if (!me) return;
+  /* شريط البحث مفتوح: أي بانر فوقه بيغطيه، فالمنشن بيستنى لما البحث يقفل */
+  const sbNow = document.getElementById('chat-search-bar');
+  if (sbNow && !sbNow.hidden) return;
+  (chats || []).forEach((c) => {
+    const when = (c.mentions || {})[me.uid];
+    if (!when) return;
+    const seen = Math.max(Number((c.mentionsSeen || {})[me.uid] || 0), Number(mentionSeenLocal.get(c.id) || 0));
+    if (when <= seen) return;
+    if (activeChat && activeChat.id === c.id) return;
+    const muted = !!((c.muted || {})[me.uid]);
+    showMentionBar(c, when);
+    if (!muted) return;   // an unmuted chat already gets its normal badge
+  });
+}
+window.__checkMentions = checkMentions;
+
+/* ---------- مشاركة من تطبيقات تانية (share target) ---------- */
+function sharePayload() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem('pendingShare') || 'null'); } catch (e) { raw = null; }
+  if (!raw) return null;
+  if (Date.now() - Number(raw.at || 0) > 30 * 60 * 1000) { try { localStorage.removeItem('pendingShare'); } catch (e) {} return null; }
+  const body = [raw.title, raw.text, raw.url].filter(Boolean).join('\n').trim();
+  if (!body) { try { localStorage.removeItem('pendingShare'); } catch (e) {} return null; }
+  return { body, raw };
+}
+async function shareTargetPicker() {
+  const pay = sharePayload();
+  if (!pay || !me) return;
+  const chats = (allChats || []).filter((c) => !((c.archived || {})[me.uid]) && !c.isChannel).slice(0, 12);
+  /* أسماء حقيقية زي قايمة المحادثات، مش «محادثة» مكررة */
+  const labels = [];
+  for (const c of chats) {
+    const isGroup = !!c.isGroup || ((c.members || []).length > 2);
+    let label = c.name || c.title || '';
+    if (!label && !isGroup) {
+      const peerUid = c.peerUid || (c.members || []).find((u) => u !== me.uid);
+      const pr = peerUid ? await loadProfile(peerUid).catch(() => null) : null;
+      label = (pr && (pr.name || pr.phone)) || '';
+    }
+    labels.push(label || (isGroup ? 'جروب' : 'محادثة'));
+  }
+  const rows = chats.map((c, i) => {
+    const label = labels[i];
+    return '<button class="btn ghost share-pick" data-i="' + i + '" type="button" style="margin-top:8px">' + esc(label) + '</button>';
+  }).join('');
+  openModal('ابعت المشاركة لـ',
+    '<div class="prof-card" style="margin-bottom:10px"><div class="prof-row wide"><span>المحتوى</span><b style="direction:auto">' +
+    esc(pay.body.slice(0, 200)) + '</b></div></div>' +
+    (rows || '<p class="muted small">مفيش محادثات لسه.</p>'),
+    'إغلاق', () => { try { localStorage.removeItem('pendingShare'); } catch (e) {} closeModal(); });
+  setTimeout(() => {
+    document.querySelectorAll('.share-pick').forEach((b) => {
+      b.addEventListener('click', () => {
+        const chat = chats[Number(b.getAttribute('data-i'))];
+        closeModal();
+        if (!chat) return;
+        try { openChatById(chat.id); } catch (e) {}
+        setTimeout(() => {
+          const inp = document.getElementById('msg-input');
+          const send = document.getElementById('send-btn');
+          if (!inp || !send) { toast('مقدرتش أفتح المحادثة'); return; }
+          inp.value = pay.body;
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          send.click();
+          try { localStorage.removeItem('pendingShare'); } catch (e) {}
+          toast('اتبعتت المشاركة');
+        }, 900);
+      });
+    });
+  }, 60);
+}
+window.__shareTargetPicker = shareTargetPicker;
+let shareTargetDone = false;
+function maybeShareTarget() {
+  if (shareTargetDone || !me) return;
+  if (!localStorage.getItem('pendingShare')) return;
+  if (!(allChats || []).length) return;
+  shareTargetDone = true;
+  shareTargetPicker();
+}
+setInterval(maybeShareTarget, 2000);
+setTimeout(maybeShareTarget, 1500);
+
+/* ---------- الردود السريعة: جُمل جاهزة تتكتب في الشات بضغطة ---------- */
+function quickReplies() {
+  try { const v = JSON.parse(localStorage.getItem('quickReplies') || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, 20) : []; }
+  catch (e) { return []; }
+}
+function saveQuickReplies(list) {
+  const clean = (list || []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 20);
+  try { localStorage.setItem('quickReplies', JSON.stringify(clean)); } catch (e) {}
+  return clean;
+}
+function openQuickReplies() {
+  const list = quickReplies();
+  const draft = ((document.getElementById('msg-input') || {}).value || '').trim();
+  const rowsHtml = list.length
+    ? list.map((t, i) => '<div class="qr-row"><span class="qr-txt">' + esc(t) + '</span>' +
+        '<button class="qr-use" type="button" data-i="' + i + '">استخدم</button>' +
+        '<button class="qr-del" type="button" data-i="' + i + '" aria-label="امسح">✕</button></div>').join('')
+    : '<p class="muted small">مفيش ردود محفوظة لسه. اكتب رد تحت واضغط «أضف».</p>';
+  openModal('الردود السريعة',
+    '<div class="qr-list">' + rowsHtml + '</div>' +
+    '<label class="field"><span>رد جديد</span><input id="qr-new" type="text" maxlength="200" placeholder="مثال: تمام، هرد عليك بعد شوية"></label>' +
+    (draft ? '<button class="btn ghost" id="qr-save-draft" type="button" style="margin-top:8px">احفظ المكتوب في الشات كرد سريع</button>' : ''),
+    'إضافة', () => {
+      const box = document.getElementById('qr-new');
+      const t = box ? box.value : '';
+      if (!String(t || '').trim()) { toast('اكتب الرد الأول'); return false; }
+      add(t);
+      return false;
+    });
+  const cancelBtn = document.getElementById('modal-cancel');
+  if (cancelBtn) cancelBtn.textContent = 'إغلاق';
+  const add = (text) => {
+    const t = String(text || '').trim();
+    if (!t) return toast('اكتب الرد الأول');
+    saveQuickReplies(quickReplies().concat([t]));
+    toast('اتحفظ');
+    closeModal();
+    setTimeout(openQuickReplies, 60);
+  };
+  document.querySelectorAll('.qr-use').forEach((b) => b.addEventListener('click', () => {
+    const t = quickReplies()[Number(b.dataset.i)] || '';
+    closeModal();
+    const inp = document.getElementById('msg-input');
+    if (inp) { inp.value = t; inp.focus(); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  }));
+  document.querySelectorAll('.qr-del').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.i);
+    const list2 = quickReplies(); list2.splice(i, 1); saveQuickReplies(list2);
+    closeModal(); setTimeout(openQuickReplies, 60);
+  }));
+  const nb = document.getElementById('qr-new');
+  if (nb) nb.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(nb.value); } });
+  const sd = document.getElementById('qr-save-draft');
+  if (sd) sd.addEventListener('click', () => add(draft));
+}
+window.__openQuickReplies = openQuickReplies;
+
+/* ---------- إرسال من غير إشعار: علامة على المحادثة، بتخلي الرسالة توصل بدون تنبيه ولا عدّاد ---------- */
+function silentSend(chatId) { try { return localStorage.getItem('silent:' + chatId) === '1'; } catch (e) { return false; } }
+function setSilentSend(chatId, on) { try { if (on) localStorage.setItem('silent:' + chatId, '1'); else localStorage.removeItem('silent:' + chatId); } catch (e) {} }
+window.__silentSend = silentSend;
+
+/* ---------- ملخص المحادثة: بيتحسب من آخر ٣٠٠ رسالة على الجهاز، مفيش خدمة مدفوعة ---------- */
+const SUM_STOP = new Set(['في','من','على','عن','أن','ان','انا','أنا','هو','هي','ما','مش','ده','دي','ثم','كل','بس','لو','كان','كانت','عشان','علشان','يعني','كمان','بعد','قبل','ايه','إيه','ليه','فين','ازاي','إزاي','يا','اي','أي','اللي','اللى','علي','عليه','عليها','بيه','بها','له','لها','فيه','فيها','كانو','كانوا','هنا','هناك','كده','برضو','برضه','the','and','for','you','are','with','this','that','have','not','but','was','from','they','will']);
+function chatSummaryHtml(stats) {
+  const row = (label, val) => '<div class="prof-row"><b>' + esc(String(val)) + '</b><span>' + esc(label) + '</span></div>';
+  const list = (arr) => arr.length ? '<div class="prof-card">' + arr.map((x) => '<div class="prof-row"><b>' + esc(x) + '</b></div>').join('') + '</div>' : '<p class="muted small">مفيش</p>';
+  return '<div class="prof-card">' +
+    row('رسالة في المحادثة', stats.count) +
+    row('أول رسالة', stats.from) +
+    row('آخر رسالة', stats.to) +
+    row('صور/فيديو/صوت/ملفات', stats.media) +
+    row('لينك', stats.links.length) +
+    row('سؤال', stats.questions) +
+    '</div>' +
+    '<p class="muted small" style="margin:10px 0 4px">أكتر اللي بيتكلموا</p>' + list(stats.people) +
+    '<p class="muted small" style="margin:10px 0 4px">أكتر الكلمات</p>' + list(stats.words) +
+    (stats.links.length ? '<p class="muted small" style="margin:10px 0 4px">آخر اللينكات</p>' + list(stats.links.slice(0, 5)) : '') +
+    '<p class="muted small" style="margin-top:10px">ملخص محسوب من الرسايل نفسها على الجهاز — مفيش ذكاء اصطناعي مدفوع.</p>';
+}
+async function openChatSummary() {
+  if (!activeChat) return;
+  const chatId = activeChat.id;
+  toast('بجمع الرسايل…');
+  const snap = await getDocs(query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(300))).catch(() => null);
+  if (!snap) return toast('مش قادر أقرا الرسايل');
+  const msgs = snap.docs.map((d) => d.data()).filter((m) => m && !m.deleted);
+  if (!msgs.length) return openModal('ملخص المحادثة', '<p class="muted small">مفيش رسايل كفاية.</p>', 'تمام', closeModal);
+  const per = {}, words = {}, links = [];
+  let media = 0, questions = 0, first = 0, last = 0;
+  msgs.forEach((m) => {
+    const t = (m.ts && m.ts.toMillis) ? m.ts.toMillis() : 0;
+    if (t) { if (!first || t < first) first = t; if (!last || t > last) last = t; }
+    per[m.from || '?'] = (per[m.from || '?'] || 0) + 1;
+    if (m.type === 'image' || m.type === 'video' || m.type === 'audio' || m.type === 'file') media++;
+    const txt = String(m.text || '');
+    (txt.match(/https?:\/\/[^\s]+/g) || []).forEach((u) => { if (links.indexOf(u) < 0) links.push(u); });
+    if (/[?؟]\s*$/.test(txt)) questions++;
+    txt.replace(/https?:\/\/[^\s]+/g, ' ').split(/[^\p{L}\p{N}]+/u).forEach((w) => {
+      const k = w.toLowerCase();
+      if (k.length < 3 || SUM_STOP.has(k) || /^\d+$/.test(k)) return;
+      words[k] = (words[k] || 0) + 1;
+    });
+  });
+  await Promise.all(Object.keys(per).slice(0, 12).map((u) => loadProfile(u).then((pp) => { senderCache.set(u, pp.name || prettyPhone(pp.phone) || 'عضو'); }).catch(() => {})));
+  const fmt = (t) => t ? new Date(t).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  const stats = {
+    count: msgs.length,
+    from: fmt(first), to: fmt(last),
+    media, questions, links,
+    people: Object.entries(per).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([u, n]) => senderName(u) + ' — ' + n + ' رسالة'),
+    words: Object.entries(words).sort((a, b) => b[1] - a[1]).slice(0, 8).filter((x) => x[1] > 1).map(([w, n]) => w + ' (' + n + ')')
+  };
+  openModal('ملخص المحادثة', chatSummaryHtml(stats), 'تمام', () => closeModal());
+}
+window.__openChatSummary = openChatSummary;
+
+/* ---------- البحث بالصوت: مايك جنب خانة البحث بيحوّل الكلام لنص ---------- */
+const MIC_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-4 4.9V19h3v2H8v-2h3v-3.1A5 5 0 0 1 7 11h2a3 3 0 0 0 6 0h2z"/></svg>';
+function attachVoiceSearch(inputId) {
+  const inp = document.getElementById(inputId);
+  if (!inp || document.getElementById('mic-' + inputId)) return;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'mic-btn' + (/search/i.test(inputId) ? ' mic-inline' : ''); b.id = 'mic-' + inputId;
+  b.setAttribute('aria-label', 'بحث بالصوت'); b.title = 'بحث بالصوت'; b.innerHTML = MIC_SVG;
+  inp.parentNode.insertBefore(b, inp.nextSibling);
+  let rec = null;
+  b.addEventListener('click', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return toast('المتصفح ده مش بيدعم البحث بالصوت');
+    if (rec) { try { rec.stop(); } catch (e) {} rec = null; b.classList.remove('listening'); return; }
+    try {
+      rec = new SR();
+      rec.lang = 'ar-EG';
+      rec.interimResults = true;
+      rec.continuous = false;
+      b.classList.add('listening');
+      rec.onresult = (e) => {
+        let txt = '';
+        for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+        inp.value = txt.trim();
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      rec.onerror = (e) => {
+        b.classList.remove('listening'); rec = null;
+        const code = (e && e.error) || '';
+        if (code === 'not-allowed' || code === 'service-not-allowed') toast('محتاج تسمح للمايك من إعدادات المتصفح');
+        else if (code === 'no-speech') toast('ماسمعتش حاجة — جرّب تاني');
+        else toast('البحث بالصوت ماحصلش');
+      };
+      rec.onend = () => { b.classList.remove('listening'); rec = null; };
+      rec.start();
+    } catch (e) { b.classList.remove('listening'); rec = null; toast('البحث بالصوت ماحصلش'); }
+  });
+}
+function initVoiceSearch() {
+  attachVoiceSearch('search-input');
+  attachVoiceSearch('chat-search-input');
+  startReminderTicker();
+}
+
+/* ---------- @منشنز: اقتراح الأعضاء وتمييز المنشن ---------- */
+let mentionPick = new Map();      // name -> uid  (picked in this message)
+const mentionNames = {};          // uid -> display name, filled from profiles
+function mentionTargets() {
+  if (!activeChat) return [];
+  const ids = (activeChat.members && activeChat.members.length ? activeChat.members : [])
+    .filter((u) => u && u !== me.uid);
+  return ids.map((u) => ({ uid: u, name: (mentionNames[u] || '') }));
+}
+function hideMentionPop() {
+  const p = document.getElementById('mention-pop');
+  if (p) { p.hidden = true; p.innerHTML = ''; }
+}
+function renderMentionPop(query) {
+  const pop = document.getElementById('mention-pop');
+  if (!pop || !activeChat) return;
+  const q = String(query || '').toLowerCase();
+  const all = mentionTargets();
+  const unknown = all.filter((t) => !t.name);
+  if (unknown.length) {
+    Promise.all(unknown.slice(0, 12).map((t) => loadProfile(t.uid).then((p) => {
+      mentionNames[t.uid] = p.name || prettyPhone(p.phone || '') || '';
+    }).catch(() => {}))).then(() => {
+      const p2 = document.getElementById('mention-pop');
+      const i2 = $('#msg-input');
+      if (p2 && !p2.hidden && i2) renderMentionPop((i2.value.slice(i2.value.lastIndexOf('@') + 1) || ''));
+    });
+  }
+  const list = all.filter((t) => t.name).filter((t) => !q || t.name.toLowerCase().indexOf(q) >= 0);
+  if (!list.length) { pop.hidden = true; pop.innerHTML = ''; return; }
+  pop.innerHTML = '';
+  list.slice(0, 8).forEach((t, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mention-row' + (i === 0 ? ' on' : '');
+    b.innerHTML = '<b>' + esc(t.name || 'عضو') + '</b><span>@' + esc(t.name || '') + '</span>';
+    b.addEventListener('click', () => insertMention(t));
+    pop.appendChild(b);
+  });
+  pop.hidden = false;
+  pop.dataset.q = q;
+}
+function insertMention(t) {
+  const input = $('#msg-input');
+  const v = input.value;
+  const at = v.lastIndexOf('@');
+  const before = at >= 0 ? v.slice(0, at) : v;
+  const nm = (t.name || 'عضو');
+  mentionPick.set(nm, t.uid);
+  input.value = before + '@' + nm + ' ';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  hideMentionPop();
+  input.focus();
+}
+function watchMentionTyping() {
+  const input = $('#msg-input');
+  if (!input) return;
+  const v = input.value;
+  const at = v.lastIndexOf('@');
+  if (at < 0 || v.slice(at).indexOf(' ') > 0 && v.slice(at).length > 1) { hideMentionPop(); return; }
+  const query = v.slice(at + 1);
+  if (/\s/.test(query)) { hideMentionPop(); return; }
+  renderMentionPop(query);
+}
+function isolateRuns(text) {
+  const frag = document.createDocumentFragment();
+  const src = String(text || '');
+  const re = /(https?:\/\/[^\s]+)|([0-9][0-9\u0660-\u0669.,:\/-]*[0-9]|[0-9])/g;
+  let last = 0, m;
+  while ((m = re.exec(src))) {
+    if (m.index > last) frag.appendChild(document.createTextNode(src.slice(last, m.index)));
+    const sp = document.createElement('span');
+    sp.className = 'bidi-ltr';
+    sp.dir = 'ltr';
+    sp.textContent = m[0];
+    frag.appendChild(sp);
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) frag.appendChild(document.createTextNode(src.slice(last)));
+  return frag;
+}
+function mentionFragment(text, mentions) {
+  const frag = document.createDocumentFragment();
+  const list = (mentions || []).filter((m) => m && m.name);
+  if (!list.length) { return isolateRuns(text); }
+  const marks = list.map((m) => '@' + m.name).sort((a, b) => b.length - a.length);
+  let rest = String(text || '');
+  while (rest.length) {
+    let hit = -1, hitMark = '';
+    for (const mk of marks) { const i = rest.indexOf(mk); if (i >= 0 && (hit < 0 || i < hit)) { hit = i; hitMark = mk; } }
+    if (hit < 0) { frag.appendChild(isolateRuns(rest)); break; }
+    if (hit > 0) frag.appendChild(isolateRuns(rest.slice(0, hit)));
+    const sp = document.createElement('span');
+    sp.className = 'mention';
+    sp.textContent = hitMark;
+    frag.appendChild(sp);
+    rest = rest.slice(hit + hitMark.length);
+  }
+  return frag;
+}
+window.__mentionFragment = mentionFragment;
+
+/* ---------- مشاركة جهة اتصال كبطاقة ---------- */
+async function openContactPicker() {
+  if (!activeChat) return;
+  const seen = new Set();
+  const people = [];
+  for (const c of (allChats || [])) {
+    if (c.type === 'group') continue;
+    const peer = (c.members || []).find((u) => u !== me.uid) || (c.members || [])[0];
+    if (!peer || seen.has(peer)) continue;
+    seen.add(peer);
+    let p = null;
+    try { p = await loadProfile(peer); } catch (e) {}
+    const rawName = String((c.title || (p && p.name) || '') || '').trim();
+    const ph = String((p && (p.phone || p.phoneNumber)) || '').trim();
+    const name = (rawName && rawName !== 'مستخدم') ? rawName : 'مستخدم';
+    people.push({ uid: peer, name, phone: ph, label: ph ? (name + ' · ' + prettyPhone(ph)) : (name + ' · بدون رقم') });
+    if (people.length >= 30) break;
+  }
+  const body = people.length
+    ? '<div class="qr-list">' + people.map((pp, i) => '<div class="qr-row"><span class="qr-txt">' + esc(pp.label || pp.name) + '</span><button class="qr-use cp-pick" type="button" data-i="' + i + '">ابعت</button></div>').join('') + '</div>'
+    : '<p class="muted small">مفيش ناس في محادثاتك تبعتها لسه.</p>';
+  openModal('ابعت جهة اتصال', body, 'إغلاق', () => closeModal());
+  document.querySelectorAll('.cp-pick').forEach((b) => b.addEventListener('click', async () => {
+    const pp = people[Number(b.dataset.i)];
+    closeModal();
+    if (!pp) return;
+    const { id, peerUid } = activeChat;
+    try {
+      await addDoc(collection(db, 'chats', id, 'messages'), {
+        from: me.uid, type: 'contact', text: pp.name, ts: serverTimestamp(),
+        contact: { name: pp.name, phone: pp.phone || '', uid: pp.uid || '' },
+      });
+      await touchChat(id, peerUid, { lastMessage: '👤 ' + pp.name, unread: { [peerUid]: increment(1) } });
+      notifyMessage(id, '');
+      toast('اتبعتت');
+    } catch (e) { toast('مابعتتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
+  }));
+}
+window.__openContactPicker = openContactPicker;
+
+/* ---------- خلفية لكل محادثة ---------- */
+const WALLS = [
+  { k: '', n: 'بدون', css: '' },
+  { k: 'night', n: 'ليل', css: 'linear-gradient(160deg,#0d1420,#101a2b 60%,#0b1220)' },
+  { k: 'sea', n: 'بحر', css: 'linear-gradient(160deg,#07202b,#0b3446 60%,#06202a)' },
+  { k: 'grape', n: 'عنب', css: 'linear-gradient(160deg,#1a1030,#2a1748 60%,#150c26)' },
+  { k: 'sand', n: 'رمل', css: 'linear-gradient(160deg,#231a10,#33261a 60%,#1c1409)' },
+  { k: 'forest', n: 'غابة', css: 'linear-gradient(160deg,#0c1c14,#123024 60%,#0a1810)' },
+];
+function wallFor(chatId) { try { return localStorage.getItem('wall:' + chatId) || ''; } catch (e) { return ''; } }
+function applyWallpaper(chatId) {
+  const box = document.getElementById('messages');
+  if (!box) return;
+  const k = wallFor(chatId);
+  const w = WALLS.find((x) => x.k === k);
+  box.style.background = w && w.css ? w.css : '';
+}
+window.__applyWallpaper = applyWallpaper;
+function openWallpaperPicker(chatId) {
+  const cur = wallFor(chatId);
+  openModal('خلفية المحادثة',
+    '<p class="muted small">الخلفية بتتغير عندك انت بس، ومحفوظة على الجهاز.</p>' +
+    '<div class="wall-grid">' + WALLS.map((w) => '<button type="button" class="wall-swatch' + (w.k === cur ? ' on' : '') + '" data-k="' + w.k + '" style="background:' + (w.css || 'transparent') + '">' + esc(w.n) + '</button>').join('') + '</div>',
+    'إغلاق', () => closeModal());
+  document.querySelectorAll('.wall-swatch').forEach((b) => b.addEventListener('click', () => {
+    try { localStorage.setItem('wall:' + chatId, b.dataset.k); } catch (e) {}
+    applyWallpaper(chatId);
+    closeModal();
+    toast('الخلفية اتغيرت');
+  }));
+}
+window.__openWallpaperPicker = openWallpaperPicker;
+
+/* ---------- وضع القراءة المركّز: نص أكبر ومن غير وقت ولا علامات ---------- */
+function focusReadOn() { try { return localStorage.getItem('focusRead') === '1'; } catch (e) { return false; } }
+function applyFocusRead() {
+  const sc = document.getElementById('screen-chat');
+  if (sc) sc.classList.toggle('focus-read', focusReadOn());
+}
+window.__applyFocusRead = applyFocusRead;
+
+/* ---------- التوقيع: سطر بيتضاف تلقائيًا في آخر كل رسالة ---------- */
+function signatureText() { try { return String(localStorage.getItem('signature') || '').trim(); } catch (e) { return ''; } }
+function openSignature() {
+  const cur = signatureText();
+  openModal('التوقيع',
+    '<p class="muted small">السطر ده بيتضاف في آخر كل رسالة بتكتبها. سيبه فاضي لو مش عايزه.</p>' +
+    '<label class="field"><span>التوقيع</span><input id="sig-input" type="text" maxlength="60" value="' + esc(cur) + '" placeholder="مثال: دراكولا"></label>' +
+    (cur ? '<button class="btn ghost" id="sig-clear" type="button" style="margin-top:8px">شيل التوقيع</button>' : ''),
+    'احفظ', async () => {
+      const v = ((document.getElementById('sig-input') || {}).value || '').trim();
+      try { localStorage.setItem('signature', v); } catch (e) {}
+      closeModal(); toast(v ? 'التوقيع اتحفظ' : 'اتشال');
+      try { window.__tgRenderSettings(); } catch (e) {}
+    });
+  const cb = document.getElementById('sig-clear');
+  if (cb) cb.addEventListener('click', () => { try { localStorage.removeItem('signature'); } catch (e) {} closeModal(); toast('اتشال'); try { window.__tgRenderSettings(); } catch (e) {} });
+}
+window.__openSignature = openSignature;
 
 $('#composer').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -1604,11 +3944,20 @@ $('#composer').addEventListener('submit', async (ev) => {
   input.value = '';
   refreshComposerButtons();
   const { id, peerUid } = activeChat;
-  const payload = { from: me.uid, text, ts: serverTimestamp(), type: 'text' };
+  const _men = [];
+  mentionPick.forEach((uid, name) => { if (text.indexOf('@' + name) >= 0) _men.push({ uid, name }); });
+  const _sig = signatureText();
+  const _outText = _sig ? (text + '\n— ' + _sig) : text;
+  const payload = { from: me.uid, text: _outText, ts: serverTimestamp(), type: 'text' };
+  const _silent = silentSend(id);
+  if (_silent) payload.silent = true;
+  if (_men.length) payload.mentions = _men;
+  hideMentionPop();
+  mentionPick.clear();
   if (vanishSec) payload.expiresAt = Date.now() + vanishSec * 1000;
   if (replyTo) payload.replyTo = { id: replyTo.id, text: replyTo.text, quote: replyTo.quote || '', from: replyTo.from };
   rememberContact(peerUid);
-  const pending = { text, tsLocal: Date.now() };
+  const pending = { text: _outText, tsLocal: Date.now() };
   pendingMsgs.push(pending);
   rerenderMessages();
   let sentRef = null;
@@ -1618,30 +3967,693 @@ $('#composer').addEventListener('submit', async (ev) => {
     pendingMsgs = pendingMsgs.filter((p) => p !== pending);
     rerenderMessages();
     console.error('message write', e);
+    const off = (typeof navigator !== 'undefined' && navigator.onLine === false) || /unavailable|offline|network|failed to get/i.test(String((e && (e.code || e.message)) || ''));
+    if (off) {
+      outboxAdd({ chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || 0 });
+      replyTo = null; const rb = $('#reply-bar'); if (rb) rb.hidden = true;
+      try { localStorage.removeItem('draft:' + id); } catch (e2) {}
+      return toast('مفيش نت — الرسالة في الطابور وهتتبعت لوحدها أول ما يرجع');
+    }
     input.value = text;
+    if (/permission-denied|insufficient/i.test(String((e && e.code) || ''))) {
+      /* القواعد رفضت: معناها إن الطرف التاني مستقبل رسايل من اللي كلّمهم بس */
+      peerPolicyState = 'chats';
+      try { paintBlockBar(); } catch (e3) {}
+      return toast('مش قادر تبعت — ' + ((activeChat && activeChat.label) || 'الطرف التاني') + ' بيستقبل رسايل من اللي كلّمهم بس');
+    }
     return toast('الرسالة مابعتتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
   }
   replyTo = null; $('#reply-bar').hidden = true;
-  if (sentRef) notifyMessage(id, sentRef.id);
+  if (sentRef && !_silent) notifyMessage(id, sentRef.id);
+  if (_men.length && sentRef) {
+    const mts = {};
+    _men.forEach((m) => { mts[m.uid] = Date.now(); });
+    setDoc(doc(db, 'chats', id), { mentions: mts }, { merge: true }).catch(() => {});
+    toast('اتعمل منشن لـ ' + _men.map((m) => m.name).join('، '));
+  }
   try { localStorage.removeItem('draft:' + id); } catch (e) {}
-  await touchChat(id, peerUid, {
-    lastMessage: text.slice(0, 80),
-    unread: { [peerUid]: increment(1) },
-    typing: { [me.uid]: 0 },
-  });
+  if (_silent) {
+    await touchChat(id, peerUid, { lastMessage: '🔕 ' + text.slice(0, 78), typing: { [me.uid]: 0 } });
+  } else {
+    await touchChat(id, peerUid, {
+      lastMessage: text.slice(0, 80),
+      unread: { [peerUid]: increment(1) },
+      typing: { [me.uid]: 0 },
+    });
+  }
 });
+
+/* ---------------- طابور الإرسال أوفلاين ---------------- */
+function outboxRead() {
+  try { return JSON.parse(localStorage.getItem('outbox') || '[]'); } catch (e) { return []; }
+}
+function outboxWrite(q) {
+  try { localStorage.setItem('outbox', JSON.stringify(q.slice(-50))); } catch (e) {}
+  renderOutboxBar();
+}
+function outboxAdd(item) {
+  const q = outboxRead();
+  q.push({ ...item, at: Date.now() });
+  outboxWrite(q);
+}
+function renderOutboxBar() {
+  const q = outboxRead();
+  const offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
+  let bar = document.getElementById('outbox-bar');
+  if (!q.length && !offline) { if (bar) bar.hidden = true; return; }
+  if (!q.length && offline) {
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'outbox-bar';
+      bar.className = 'outbox-bar';
+      document.body.appendChild(bar);
+    }
+    bar.innerHTML = '<span>📴 مفيش نت — أي رسالة بتتخزن وبتتبعت لوحدها أول ما النت يرجع</span>';
+    bar.hidden = false;
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'outbox-bar';
+    bar.className = 'outbox-bar';
+    document.body.appendChild(bar);
+  }
+  bar.innerHTML = '<span>⏳ ' + q.length + ' رسالة مستنية النت — هتتبعت لوحدها</span><button type="button" class="ob-now">جرّب دلوقتي</button>';
+  bar.hidden = false;
+  const b = bar.querySelector('.ob-now');
+  if (b) b.addEventListener('click', () => flushOutbox(true));
+}
+let outboxBusy = false;
+async function flushOutbox(manual) {
+  if (outboxBusy) return;
+  const q = outboxRead();
+  if (!q.length) { renderOutboxBar(); return; }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { if (manual) toast('لسه مفيش نت'); return; }
+  outboxBusy = true;
+  const left = [];
+  for (const it of q) {
+    try {
+      const payload = { from: me.uid, text: it.text, ts: serverTimestamp(), type: 'text' };
+      if (it.silent) payload.silent = true;
+      if (it.mentions && it.mentions.length) payload.mentions = it.mentions;
+      if (it.expiresAt) payload.expiresAt = it.expiresAt;
+      if (it.replyTo) payload.replyTo = it.replyTo;
+      const ref2 = await addDoc(collection(db, 'chats', it.chatId, 'messages'), payload);
+      if (!it.silent) notifyMessage(it.chatId, ref2.id);
+      await touchChat(it.chatId, it.peerUid, it.silent
+        ? { lastMessage: '🔕 ' + String(it.text || '').slice(0, 78) }
+        : { lastMessage: String(it.text || '').slice(0, 80), unread: { [it.peerUid]: increment(1) } });
+    } catch (e) {
+      left.push(it);
+    }
+  }
+  outboxBusy = false;
+  outboxWrite(left);
+  if (!left.length) toast('اتبعتت الرسايل المستنية');
+}
+window.addEventListener('online', () => { renderOutboxBar(); flushOutbox(); });
+window.addEventListener('offline', () => renderOutboxBar());
+setInterval(renderOutboxBar, 5000);
+setInterval(() => { if (outboxRead().length) flushOutbox(); }, 15000);
+setTimeout(() => renderOutboxBar(), 1500);
 
 /* --------------------------------------------------- batch 2: pins, search, mute, archive, stars, voice, drafts */
 $('#chat-search-btn').addEventListener('click', () => {
   const bar = $('#chat-search-bar');
+  /* تنبيه المنشن كان بيغطي شريط البحث في أعلى الشات — بنخفيه وهو مفتوح */
+  if (bar && bar.hidden) { const mb = document.getElementById('mention-bar'); if (mb) mb.hidden = true; }
   bar.hidden = !bar.hidden;
   if (!bar.hidden) $('#chat-search-input').focus(); else { chatSearch = ''; rerenderMessages(); }
 });
-$('#chat-search-input').addEventListener('input', (e) => { chatSearch = e.target.value.trim().toLowerCase(); rerenderMessages(); });
-$('#chat-search-close').addEventListener('click', () => { chatSearch = ''; $('#chat-search-input').value = ''; $('#chat-search-bar').hidden = true; rerenderMessages(); });
+let searchHits = [];
+let searchIx = -1;
+function paintSearchCount() {
+  const c = document.getElementById('chat-search-count');
+  if (!c) return;
+  c.textContent = searchHits.length ? (searchIx + 1) + ' من ' + searchHits.length : '0 من 0';
+  const prev = document.getElementById('chat-search-prev'), next = document.getElementById('chat-search-next');
+  if (prev) prev.disabled = !searchHits.length;
+  if (next) next.disabled = !searchHits.length;
+}
+function collectSearchHits() {
+  searchHits = Array.from(document.querySelectorAll('#messages .msg'));
+  document.querySelectorAll('#messages .msg.hit-now').forEach((n) => n.classList.remove('hit-now'));
+  searchIx = searchHits.length ? 0 : -1;
+  if (searchIx >= 0) focusHit(0);
+  paintSearchCount();
+}
+function focusHit(i) {
+  if (!searchHits.length) return;
+  searchIx = (i + searchHits.length) % searchHits.length;
+  document.querySelectorAll('#messages .msg.hit-now').forEach((n) => n.classList.remove('hit-now'));
+  const node = searchHits[searchIx];
+  if (node) { node.classList.add('hit-now'); node.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  paintSearchCount();
+}
+$('#chat-search-input').addEventListener('input', (e) => {
+  chatSearch = e.target.value.trim().toLowerCase();
+  rerenderMessages();
+  if (chatSearch) collectSearchHits(); else { searchHits = []; searchIx = -1; paintSearchCount(); }
+});
+$('#chat-search-prev').addEventListener('click', () => focusHit(searchIx - 1));
+$('#chat-search-next').addEventListener('click', () => focusHit(searchIx + 1));
+$('#chat-search-close').addEventListener('click', () => {
+  chatSearch = ''; $('#chat-search-input').value = ''; $('#chat-search-bar').hidden = true;
+  searchHits = []; searchIx = -1; paintSearchCount(); rerenderMessages();
+});
 
 let lastMessagesSnap = null;
+// Scheduled deletes run on whichever device has the chat open.
+let sdTimer = null;
+function startDeleteSweeper() {
+  if (sdTimer) return;
+  sdTimer = setInterval(async () => {
+    if (!activeChat) return;
+    const map = (chatMeta || {}).scheduledDeletes || {};
+    const now = Date.now();
+    for (const mid of Object.keys(map)) {
+      const v = map[mid];
+      if (!v || !v.at || v.at > now) continue;
+      try {
+        await updateDoc(doc(db, 'chats', activeChat.id, 'messages', mid), { deleted: true, text: '', editedAt: Date.now() });
+        await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('scheduledDeletes', mid), null);
+        toast('اتحذفت رسالة كانت مجدولة');
+      } catch (e) {}
+    }
+  }, 15000);
+}
+
 function rerenderMessages() { if (lastMessagesSnap) renderMessageList(lastMessagesSnap); }
+
+/* ---------------- الحظر (نهائي أو لمدة) ----------------
+   القيمة في users/{uid}.blocked[other] = 0 (نهائي) أو وقت الانتهاء بالمللي ثانية.
+   الحظر بيمنع رسايل الطرف التاني من إنها تظهر وتوقف الإشعارات، والطرف التاني
+   مابيقدرش يبعت (بنقرا حالته قبل ما نفتح المحادثة). */
+function blockEntry(uid) {
+  if (!uid) return 0;
+  const b = (myProfile && myProfile.blocked) || {};
+  /* الصفر معناه «محظور نهائي»، فمينفعش نستخدم !v — لازم نتأكد إن المفتاح موجود أصلًا */
+  if (!Object.prototype.hasOwnProperty.call(b, uid)) return 0;
+  const v = b[uid];
+  const until = Number(v) || 0;
+  if (until > 0 && until <= Date.now()) return 0;   // المدة خلصت
+  return until || -1;                                // -1 = نهائي
+}
+function isBlockedUid(uid) { return !!blockEntry(uid); }
+function blockLabel(uid) {
+  const e = blockEntry(uid);
+  if (!e) return '';
+  if (e === -1) return 'محظور';
+  const left = Math.max(0, e - Date.now());
+  const mins = Math.ceil(left / 60000);
+  if (mins < 60) return 'محظور ' + mins + ' دقيقة';
+  const hrs = Math.ceil(mins / 60);
+  if (hrs < 24) return 'محظور ' + hrs + ' ساعة';
+  return 'محظور ' + Math.ceil(hrs / 24) + ' يوم';
+}
+async function setBlock(uid, ms) {
+  if (!uid) return;
+  const val = ms ? Date.now() + ms : 0;
+  await setDoc(doc(db, 'users', me.uid), { blocked: { [uid]: val } }, { merge: true });
+  if (!myProfile) myProfile = {};
+  myProfile.blocked = { ...(myProfile.blocked || {}), [uid]: val };
+}
+async function clearBlock(uid) {
+  if (!uid) return;
+  /* الحذف بنفس الطريقة اللي مستخدمة في باقي الحقول (deleteField)، ولو فشل
+     بنكتب وقت قديم — blockEntry بتعتبر أي وقت عدّى «مش محظور». */
+  try {
+    await setDoc(doc(db, 'users', me.uid), { blocked: { [uid]: deleteField() } }, { merge: true });
+  } catch (e) {
+    try { await setDoc(doc(db, 'users', me.uid), { blocked: { [uid]: 1 } }, { merge: true }); } catch (e2) {}
+  }
+  if (!myProfile) myProfile = {};
+  if (myProfile.blocked) { try { delete myProfile.blocked[uid]; } catch (e) {} }
+}
+let blockedMe = false;   // الطرف التاني حاجبني؟
+
+/* ---------------- مين يقدر يبدأ محادثة معايا ----------------
+   الإعداد الأصلي في users/{uid}/private/me.allowFrom، وده المالك بس اللي يقراه،
+   فبنحط نسخة عامة على مستند المستخدم: users/{uid}.msgPolicy.
+   all = الكل، chats = اللي أنا كلّمتهم أنا، none = محدش.
+   المستند العام مقروء لأي مستخدم مسجل، والنسخة دي مجرد سياسة — مش قايمة ناس. */
+const POLICY_CACHE = new Map();
+let peerPolicyState = '';   // 'none' لما الطرف التاني قافل المحادثات الجديدة
+async function peerPolicy(uid) {
+  if (!uid || uid === me.uid) return 'all';
+  const c = POLICY_CACHE.get(uid);
+  if (c && Date.now() - c.at < 300000) return c.v;
+  let v = 'all';
+  try {
+    const s = await getDoc(doc(db, 'users', uid));
+    if (s.exists()) v = String(s.data().msgPolicy || 'all');
+  } catch (e) {}
+  POLICY_CACHE.set(uid, { v, at: Date.now() });
+  return v;
+}
+/* ---------------- فلتر الكلمات ----------------
+   القايمة محفوظة عند صاحب الحساب في users/{uid}/private/me.wordFilter،
+   وبتتطبق على نص الرسايل وقت العرض: تغطية الكلمة أو إخفاء الرسالة كلها. */
+let wordFilter = { on: false, words: [], mode: 'mask' };   // mode: mask | hide
+function wfWords() {
+  if (!wordFilter || !wordFilter.on) return [];
+  return (wordFilter.words || []).map((w) => String(w || '').trim()).filter(Boolean);
+}
+function wfHit(text) {
+  const words = wfWords();
+  if (!words.length) return '';
+  const low = String(text || '').toLowerCase();
+  for (const w of words) { if (low.indexOf(w.toLowerCase()) >= 0) return w; }
+  return '';
+}
+function wfMask(text) {
+  let out = String(text || '');
+  const words = wfWords();
+  for (const w of words) {
+    if (!w) continue;
+    try {
+      const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      out = out.replace(re, '•••');
+    } catch (e) {}
+  }
+  return out;
+}
+async function saveWordFilter() {
+  try { await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { wordFilter }, { merge: true }); } catch (e) {}
+}
+function openWordFilter() {
+  const words = (wordFilter.words || []).join('\n');
+  openModal('فلتر الكلمات',
+    '<p class="muted small" style="margin-top:0">الكلمات اللي تضيفها هنا مش هتظهرلك في المحادثات — كلمة بكلمة في سطر.</p>' +
+    '<label class="toggle-row"><input type="checkbox" id="wf-on" ' + (wordFilter.on ? 'checked' : '') + '> <span>شغّل الفلتر</span></label>' +
+    '<label class="field"><span>الكلمات</span><textarea id="wf-words" rows="4" placeholder="كلمة في كل سطر">' + esc(words) + '</textarea></label>' +
+    '<label class="field"><span>لما الكلمة تظهر</span><select id="wf-mode">' +
+      '<option value="mask"' + (wordFilter.mode !== 'hide' ? ' selected' : '') + '>غطّي الكلمة بس</option>' +
+      '<option value="hide"' + (wordFilter.mode === 'hide' ? ' selected' : '') + '>اخفي الرسالة كلها</option>' +
+    '</select></label>',
+    'احفظ', async () => {
+      const on = !!(document.getElementById('wf-on') || {}).checked;
+      const raw = String((document.getElementById('wf-words') || {}).value || '');
+      const mode = (document.getElementById('wf-mode') || {}).value || 'mask';
+      wordFilter = { on, mode, words: raw.split(/\n|,/).map((w) => w.trim()).filter(Boolean).slice(0, 200) };
+      await saveWordFilter();
+      closeModal();
+      toast(on ? ('الفلتر شغال على ' + wordFilter.words.length + ' كلمة') : 'الفلتر مقفول');
+      try { resetMessageCache(); rerenderMessages(); } catch (e) {}
+    });
+}
+window.__openWordFilter = openWordFilter;
+
+/* ---------------- رابط دعوة بانتهاء ----------------
+   الرابط شكله ?join=<uid>.<code>. الكود محفوظ على مستند صاحبه العام مع وقت انتهاء،
+   واللي يفتحه قبل الانتهاء بتتفتح له محادثة مباشرة مع صاحب الرابط.
+   من غير أي مجموعة جديدة، فمحتاجش أي صلاحية زيادة على القواعد الحالية. */
+function inviteLinkFor(uid, code) {
+  return location.origin + '/?join=' + encodeURIComponent(uid) + '.' + encodeURIComponent(code);
+}
+function newInviteCode() {
+  return Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
+}
+function openInviteLink() {
+  const cur = (myProfile && myProfile.inviteLink) || {};
+  const live = cur.code && Number(cur.exp) > Date.now();
+  const left = live ? Math.max(1, Math.round((Number(cur.exp) - Date.now()) / 60000)) : 0;
+  const link = live ? inviteLinkFor(me.uid, cur.code) : '';
+  openModal('رابط دعوة بانتهاء',
+    '<p class="muted small" style="margin-top:0">اللي يفتح الرابط قبل ما ينتهي بتتفتح له محادثة معاك. بعد الانتهاء الرابط مايبقاش شغال.</p>' +
+    '<label class="field"><span>مدة الرابط</span><select id="inv-dur">' +
+      '<option value="60">ساعة</option><option value="1440" selected>يوم</option><option value="10080">أسبوع</option>' +
+    '</select></label>' +
+    (live ? '<div class="field"><span>الرابط الحالي (فاضل ' + left + ' دقيقة)</span>' +
+      '<div class="invite-link" id="inv-link" dir="ltr">' + esc(link) + '</div></div>' : '') +
+    '<button class="btn ghost" id="inv-gen" type="button">' + (live ? 'ولّد رابط جديد' : 'ولّد رابط') + '</button>' +
+    (live ? '<button class="btn ghost" id="inv-copy" type="button" style="margin-top:8px">انسخ الرابط</button>' +
+            '<button class="btn ghost" id="inv-off" type="button" style="margin-top:8px;color:#fca5a5">ألغي الرابط</button>' : ''),
+    'تمام', async () => { closeModal(); });
+  const gen = document.getElementById('inv-gen');
+  if (gen) gen.addEventListener('click', async () => {
+    const mins = Number((document.getElementById('inv-dur') || {}).value) || 1440;
+    const code = newInviteCode();
+    const exp = Date.now() + mins * 60000;
+    try {
+      await setDoc(doc(db, 'users', me.uid), { inviteLink: { code, exp, at: Date.now() } }, { merge: true });
+      if (!myProfile) myProfile = {};
+      myProfile.inviteLink = { code, exp, at: Date.now() };
+      closeModal();
+      setTimeout(openInviteLink, 200);
+      toast('الرابط اتولّد');
+    } catch (e) { toast('ماحصلش — حاول تاني'); }
+  });
+  const cp = document.getElementById('inv-copy');
+  if (cp) cp.addEventListener('click', async () => {
+    const ok = await copyText(link);
+    toast(ok ? 'اتنسخ' : 'مش قادر أنسخ');
+  });
+  const off = document.getElementById('inv-off');
+  if (off) off.addEventListener('click', async () => {
+    try {
+      await setDoc(doc(db, 'users', me.uid), { inviteLink: deleteField() }, { merge: true });
+      if (myProfile) delete myProfile.inviteLink;
+      closeModal(); toast('الرابط اتلغى');
+    } catch (e) { toast('ماحصلش'); }
+  });
+}
+window.__openInviteLink = openInviteLink;
+
+async function handleInviteLink() {
+  let raw = '';
+  try { raw = new URLSearchParams(location.search).get('join') || ''; } catch (e) {}
+  if (!raw || raw.indexOf('.') < 0) return;
+  const parts = raw.split('.');
+  const uid = parts[0], code = parts.slice(1).join('.');
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  if (!uid || !code || uid === me.uid) return;
+  try {
+    const s = await getDoc(doc(db, 'users', uid));
+    const inv = (s.exists() && s.data().inviteLink) || null;
+    if (!inv || String(inv.code) !== String(code) || !(Number(inv.exp) > Date.now())) {
+      return toast('رابط الدعوة انتهى أو مش صح');
+    }
+    const pol = await peerPolicy(uid);
+    if (pol === 'none') return toast('صاحب الرابط مش بيستقبل محادثات جديدة');
+    const chatId = [me.uid, uid].sort().join('_');
+    await setDoc(doc(db, 'chats', chatId), { members: [me.uid, uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+    const p = await loadProfile(uid);
+    openChat(chatId, uid, p.name || prettyPhone(p.phone));
+    toast('اتفتحت المحادثة من رابط الدعوة');
+  } catch (e) { console.warn('invite', String(e)); toast('الرابط مش شغال'); }
+}
+window.__handleInviteLink = handleInviteLink;
+function isCommunityManager(c, uid = me?.uid) {
+  return !!uid && c?.type === 'group' && (c.members || []).includes(uid) &&
+    (c.createdBy === uid || (Array.isArray(c.admins) && c.admins.includes(uid)));
+}
+function communityInviteUrl(code) {
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set('communityInvite', code);
+  return url.href;
+}
+function communityJoinRef(id, uid) { return doc(db, 'chats', id, 'joinRequests', uid); }
+function openCommunityInvites(c) {
+  const uid = me?.uid;
+  if (!isCommunityManager(c, uid)) return toast('دعوات الانضمام للمشرفين بس');
+  const savedRef = doc(db, 'users', uid, 'private', 'communityInvite_' + c.id);
+  openModal('رابط دعوة · ' + String(c.name || (c.channel ? 'قناة' : 'جروب')),
+    '<p class="muted small">أي حد معاه الرابط يقدر يطلب الانضمام بعد تسجيل الدخول. مش هيشوف المحتوى غير بعد موافقة مشرف.</p>' +
+    '<div id="own-invite-current" class="field"></div>' +
+    '<label class="field"><span>مدة الرابط</span><select id="own-invite-duration"><option value="1">يوم</option><option value="7">أسبوع</option></select></label>' +
+    '<button class="btn ghost" id="own-invite-create" type="button">اعمل رابط</button>' +
+    '<button class="btn ghost" id="own-invite-requests" type="button" style="margin-top:8px">طلبات الانضمام</button>', 'تمام', closeModal);
+  const host = $('#own-invite-current'), create = $('#own-invite-create');
+  const here = () => host.isConnected && !$('#modal').hidden && me?.uid === uid;
+  async function render(invite) {
+    if (!here()) return;
+    host.replaceChildren();
+    create.disabled = !!invite;
+    if (!invite) return;
+    const link = el('div', 'invite-link', communityInviteUrl(invite.code));
+    link.dir = 'ltr';
+    link.setAttribute('aria-label', 'رابط الدعوة');
+    const cp = el('button', 'btn ghost', 'انسخ الرابط'); cp.type = 'button';
+    cp.addEventListener('click', async () => {
+      if (await copyText(link.textContent)) toast('اتنسخ رابط الدعوة');
+      else toast('مش قادر أنسخ — اضغط على الرابط وانسخه بإيدك');
+    });
+    const stop = el('button', 'btn ghost', 'إلغاء الرابط'); stop.type = 'button';
+    stop.addEventListener('click', async () => {
+      if (!here() || stop.disabled || !confirm('تلغي الرابط؟ الطلبات المرتبطة بيه مش هينفع تتقبل بعد الإلغاء.')) return;
+      stop.disabled = true;
+      try {
+        await updateDoc(doc(db, 'communityInvites', invite.code), {revoked: true});
+        if (here()) { await render(null); toast('الرابط اتلغى'); }
+      } catch (e) { stop.disabled = false; if (here()) toast('ماقدرناش نلغي الرابط'); }
+    });
+    const exp = invite.expiresAt.toDate();
+    const expLine = el('span', 'muted small', 'الرابط ينتهي: ');
+    const expStamp = el('span', '', exp.toLocaleDateString('ar-EG-u-nu-latn', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
+      ' · ' + exp.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }));
+    expStamp.dir = 'ltr';
+    expLine.append(expStamp);
+    host.append(expLine, link, cp, stop);
+  }
+  create.disabled = true;
+  const load = async () => {
+    try {
+      const saved = await getDocFromServer(savedRef);
+      const code = saved.exists() ? saved.data().code : '';
+      const snap = /^[a-f0-9]{32}$/.test(code) ? await getDocFromServer(doc(db, 'communityInvites', code)) : null;
+      const invite = snap?.exists() ? snap.data() : null;
+      await render(invite && !invite.revoked && invite.expiresAt?.toMillis() > Date.now() ? {code, ...invite} : null);
+    } catch (e) { if (here()) host.replaceChildren(el('p', 'muted small', 'ماقدرناش نتحقق من الرابط الحالي. اقفل القائمة وحاول تاني.')); }
+  };
+  void load();
+  create.addEventListener('click', async () => {
+    if (!here() || create.disabled) return;
+    const days = Number($('#own-invite-duration').value) === 7 ? 7 : 1;
+    create.disabled = true;
+    try {
+      const source = await getDocFromServer(doc(db, 'chats', c.id));
+      const current = source.exists() ? source.data() : null;
+      if (!here()) return;
+      if (!isCommunityManager(current, uid)) throw Error('manager');
+      const code = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      const date = new Date(Date.now() + days * 86400000);
+      const data = {chatId:c.id, name:current.name || '', channel:!!current.channel, createdBy:uid, expiresAt:date, revoked:false};
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'communityInvites', code), data);
+      batch.set(savedRef, {code});
+      await batch.commit();
+      await render({code, ...data, expiresAt:{toDate:()=>date}});
+    } catch (e) { if (here()) { create.disabled = false; toast('ماقدرناش نعمل الرابط. حاول تاني.'); } }
+  });
+  $('#own-invite-requests').addEventListener('click', () => openCommunityJoinRequests(c));
+}
+async function openCommunityJoinRequests(c) {
+  const uid = me?.uid;
+  if (!isCommunityManager(c, uid)) return;
+  openModal('طلبات الانضمام', '<div id="own-request-list" aria-live="polite"><p class="muted small">بجيب الطلبات…</p></div>', 'رجوع للرابط', () => openCommunityInvites(c));
+  const host = $('#own-request-list');
+  const here = () => host.isConnected && !$('#modal').hidden && me?.uid === uid;
+  try {
+    const entries = await getDocs(query(collection(db, 'chats', c.id, 'joinRequests'), where('status','==','pending'), limit(50)));
+    if (!here()) return;
+    host.replaceChildren();
+    if (!entries.docs.length) host.append(el('p', 'muted small', 'مفيش طلبات انضمام معلقة.'));
+    for (const item of entries.docs) {
+      const row = el('div','profile-request-row'), title = el('b','','حساب ' + item.id.slice(0, 8));
+      loadProfile(item.id).then(p => { title.textContent = p.name || title.textContent; }).catch(() => {});
+      row.append(title);
+      const actions = el('div','profile-request-actions');
+      for (const [decision, buttonLabel] of [['accepted','قبول'],['rejected','رفض']]) {
+        const button = el('button','btn ghost small-btn',buttonLabel); button.type = 'button';
+        button.addEventListener('click', async () => {
+          if (!here() || button.disabled) return;
+          if (!confirm(buttonLabel + ' طلب ' + title.textContent + '؟')) return;
+          for (const b of actions.children) b.disabled = true;
+          try {
+            const batch = writeBatch(db);
+            if (decision === 'accepted') batch.update(doc(db,'chats',c.id), {members:arrayUnion(item.id)});
+            batch.update(communityJoinRef(c.id,item.id), {status:decision, decidedBy:uid, decidedAt:serverTimestamp()});
+            await batch.commit();
+            if (!here()) return;
+            row.remove();
+            if (!host.children.length) host.append(el('p','muted small','مفيش طلبات انضمام معلقة.'));
+            toast(decision === 'accepted' ? 'اتقبل الطلب والعضو اتضاف' : 'الطلب اترفض');
+          } catch (e) {
+            if (!here()) return;
+            for (const b of actions.children) b.disabled = false;
+            toast('القرار ما اتحفظش. ممكن الرابط يكون انتهى أو فيه مشرف سبقك.');
+          }
+        });
+        actions.append(button);
+      }
+      row.append(actions); host.append(row);
+    }
+  } catch (e) { if (here()) host.replaceChildren(el('p','muted small','ماقدرناش نجيب الطلبات. اقفل القائمة وحاول تاني.')); }
+}
+function handleAppEntryLink(uid) {
+  if (!uid || me?.uid !== uid) return;
+  if (new URLSearchParams(location.search).has('communityInvite')) void handleCommunityInvite();
+  else { void handleInviteLink(); void handleCommunityLink(); }
+}
+async function handleCommunityInvite() {
+  const url = new URL(location.href), code = url.searchParams.get('communityInvite');
+  if (!code) return;
+  const uid = me?.uid;
+  if (!uid) return;
+  const clearLink = () => { if (new URL(location.href).searchParams.get('communityInvite') === code) { url.searchParams.delete('communityInvite'); history.replaceState(null,'',url); } };
+  if (!/^[a-f0-9]{32}$/.test(code)) { clearLink(); return toast('رابط الدعوة مش صحيح'); }
+  try {
+    const snap = await getDocFromServer(doc(db, 'communityInvites', code));
+    if (me?.uid !== uid) return;
+    const invite = snap.exists() ? snap.data() : null;
+    if (!invite || invite.revoked || !(invite.expiresAt?.toMillis() > Date.now())) { clearLink(); return toast('رابط الدعوة مش شغال أو انتهى'); }
+    const requestRef = communityJoinRef(invite.chatId, uid);
+    const pending = await getDocFromServer(requestRef);
+    if (me?.uid !== uid) return;
+    const status = pending.exists() ? pending.data().status : '';
+    const joined = status === 'accepted' || allChats.some(x => x.id === invite.chatId && x.members?.includes(uid));
+    const escaped = esc(invite.name || (invite.channel ? 'قناة' : 'جروب'));
+    const message = joined ? 'إنت عضو بالفعل.' : status === 'pending' ? 'طلبك اتبعت ومستني قرار المشرف.' : status === 'rejected' ? 'المشرف رفض طلب الانضمام.' : 'المشرف هيراجع طلبك قبل ما المحتوى يظهر لك.';
+    const label = joined ? 'افتح' : status ? 'تمام' : 'اطلب الانضمام';
+    openModal('دعوة انضمام', '<p><strong>' + escaped + '</strong></p><p id="join-link-status" class="muted small" aria-live="polite">' + message + '</p>', label, async () => {
+      if (me?.uid !== uid) return;
+      if (joined) {
+        try {
+          const chatSnap = await getDocFromServer(doc(db,'chats',invite.chatId));
+          if (!chatSnap.exists() || me?.uid !== uid) return;
+          const chat = chatSnap.data(); closeModal();
+          if (chatIsVisible(chat)) await openChat(invite.chatId,null,chat.name || invite.name,{isGroup:true,members:chat.members,photo:chat.photo || '',channel:!!chat.channel,owner:chat.owner || null});
+        } catch (e) { toast('مش قادر أفتح المحادثة'); }
+        return;
+      }
+      if (status) return closeModal();
+      const ok = $('#modal-ok'), notice = $('#join-link-status');
+      if (ok.disabled) return;
+      ok.disabled = true;
+      try {
+        await setDoc(requestRef, {invite:code,status:'pending',createdAt:serverTimestamp()});
+        if (notice.isConnected && me?.uid === uid && !$('#modal').hidden) {
+          notice.textContent='طلب الانضمام اتبعت. لو المشرف وافق، المحادثة هتظهر في قايمتك.';
+          ok.textContent='تم إرسال الطلب';
+        }
+      } catch (e) { if (notice.isConnected) { ok.disabled = false; notice.textContent='الطلب ما اتبعتش. اتأكد إن الرابط شغال أو افتحه تاني لو سبق وبعت طلب.'; } }
+    });
+    clearLink();
+  } catch (e) {
+    if (e.code === 'permission-denied') { clearLink(); toast('رابط الدعوة مش شغال أو انتهى'); }
+    else toast('ماقدرناش نفتح الدعوة. اتصل بالإنترنت وحدّث الصفحة.');
+  }
+}
+
+function communityLinkFor(id) {
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set('community', id);
+  return url.href;
+}
+async function handleCommunityLink() {
+  const url = new URL(location.href), id = url.searchParams.get('community');
+  const uid = me?.uid;
+  if (!uid || !id || url.searchParams.has('join')) return;
+  url.searchParams.delete('community');
+  history.replaceState(null, '', url);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return toast('الرابط مش صحيح');
+  try {
+    const snap = await getDoc(doc(db, 'chats', id));
+    const c = snap.exists() ? snap.data() : null;
+    if (me?.uid !== uid) return;
+    if (!c || c.type !== 'group' || !(c.members || []).includes(uid) || c.unsubscribed?.[uid] || !chatIsVisible(c)) return toast('الرابط للأعضاء الحاليين بس');
+    await openChat(id, null, c.name || c.title || (c.channel ? 'قناة' : 'جروب'), {
+      isGroup: true, members: c.members, photo: c.photo || c.photoURL || '', channel: !!c.channel, owner: c.owner || null,
+    });
+  } catch (e) { toast('مش قادر أفتح الرابط. الرابط للأعضاء الحاليين بس'); }
+}
+
+
+async function mirrorPolicy(val) {
+  POLICY_CACHE.clear();
+  try { await setDoc(doc(db, 'users', me.uid), { msgPolicy: val || 'all' }, { merge: true }); } catch (e) {}
+}
+
+/* ---------------- أول رسالة غير مقروءة ----------------
+   الشات بيفتح على آخر رسالة؛ الزرار ده بيرجّعك لأول رسالة وصلتك وانت بعيد. */
+let firstUnreadN = 0;
+let firstUnreadAt = 0;        // آخر وقت قرأته في المحادثة دي (من المستند)
+let docUnread = 0;            // عدّاد المحادثة نفسه وقت الفتح
+let firstUnreadNode = null;   // أول رسالة من الطرف التاني بعد الوقت ده
+function unreadJumpTarget() { return firstUnreadNode; }
+function paintBlockBar() {
+  let bar = document.getElementById('block-bar');
+  if (!bar) {
+    bar = el('div', 'block-bar');
+    bar.id = 'block-bar';
+    const host = document.getElementById('screen-chat');
+    if (host) host.appendChild(bar);
+  }
+  if (!bar) return;
+  const peer = activeChat && activeChat.peerUid;
+  const mine = peer ? blockEntry(peer) : 0;
+  if (mine) {
+    bar.hidden = false;
+    bar.innerHTML = '';
+    bar.appendChild(el('span', null, (activeChat && activeChat.label ? activeChat.label : 'المستخدم') + ' — ' + blockLabel(peer) + '، رسايله مش بتظهرلك'));
+    const b = el('button', 'block-btn', 'فك الحظر');
+    b.type = 'button';
+    b.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      await clearBlock(peer);
+      toast('اتفك الحظر');
+      paintBlockBar(); lockComposerForBlock();
+      try { resetMessageCache(); rerenderMessages(); } catch (e) {}
+    });
+    bar.appendChild(b);
+    return;
+  }
+  bar.classList.remove('policy');
+  if (blockedMe) {
+    bar.hidden = false;
+    bar.textContent = 'مش قادر تبعت — الطرف التاني حاجبك';
+    return;
+  }
+  if (peerPolicyState === 'none') {
+    bar.hidden = false;
+    bar.classList.add('policy');
+    bar.textContent = ((activeChat && activeChat.label) || 'المستخدم') + ' مش بيستقبل محادثات جديدة';
+    return;
+  }
+  bar.hidden = true;
+}
+function lockComposerForBlock() {
+  const peer = activeChat && activeChat.peerUid;
+  const polLock = peerPolicyState === 'none';
+  const locked = !!(peer && (blockEntry(peer) || blockedMe || polLock));
+  const form = document.getElementById('composer');
+  if (form) form.classList.toggle('locked', locked);
+  /* مش مقفول بحظر: سيب القرار لقناة/وضع القراءة — الدالة دي كانت بتفتح الكومبوزر
+     من تاني بعد ما applyChannelMode تقفله. */
+  if (!locked) { try { applyChannelMode(); return; } catch (e) {} }
+  const inp = document.getElementById('msg-input');
+  if (inp) {
+    inp.disabled = locked;
+    inp.placeholder = locked ? (polLock ? 'مش متاح — مش بيستقبل محادثات جديدة' : 'مش متاح — المحادثة محظورة') : 'الرسالة';
+  }
+}
+window.__paintBlockBar = paintBlockBar;
+
+function paintUnreadJump() {
+  /* العدّ من الـDOM وقت الرسم: مستقل عن ترتيب وصول السنابشوت أو تحديث وقت القراءة */
+  try {
+    const list = Array.from(document.querySelectorAll('#messages .msg.them')).filter((n) => !n.classList.contains('deleted'));
+    const unread = firstUnreadAt ? list.filter((n) => Number(n.dataset.ts || 0) > firstUnreadAt) : [];
+    if (unread.length) { firstUnreadN = unread.length; firstUnreadNode = unread[0]; }
+    else if (docUnread) {
+      /* عدّاد المحادثة أدق لما التوقيتات تكون متقاربة */
+      const n = Math.min(docUnread, list.length);
+      firstUnreadN = n; firstUnreadNode = list[Math.max(0, list.length - n)] || null;
+    } else { firstUnreadN = 0; firstUnreadNode = null; }
+  } catch (e) { firstUnreadN = 0; firstUnreadNode = null; }
+  let b = document.getElementById('unread-jump');
+  if (!b) {
+    b = el('button', 'unread-jump', '');
+    b.id = 'unread-jump';
+    b.type = 'button';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const t = unreadJumpTarget();
+      if (!t) { toast('مفيش رسايل غير مقروءة'); return; }
+      try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { t.scrollIntoView(); }
+      t.classList.add('hit-now');
+      setTimeout(() => t.classList.remove('hit-now'), 1600);
+      b.hidden = true;
+    });
+    const host = document.getElementById('screen-chat');
+    if (host) host.appendChild(b);
+  }
+  if (!b) return;
+  b.textContent = firstUnreadN ? (firstUnreadN > 99 ? '99+' : String(firstUnreadN)) + ' غير مقروءة ↑' : '';
+  b.hidden = !firstUnreadN;
+}
+window.__paintUnreadJump = paintUnreadJump;
 
 $('#unpin-btn').addEventListener('click', async () => {
   if (!activeChat) return;
@@ -1657,17 +4669,33 @@ $('#chat-more-btn').addEventListener('click', async () => {
   const muted = !!(c.muted || {})[me.uid];
   const archived = !!(c.archived || {})[me.uid];
   const pinned = !!(c.pinned || {})[me.uid];
+  const channel = !!c.channel;
+  const subbed = !((c.unsubscribed || {})[me.uid]);
+  const ownerNow = c.owner === me.uid;
   openModal('خيارات المحادثة', `
     <button class="btn ghost" id="opt-pin-msg" type="button">ثبّت آخر رسالة فوق</button>
     <button class="btn ghost" id="opt-mute" type="button" style="margin-top:8px">${muted ? 'شيل الكتم' : 'اكتم المحادثة'}</button>
+    <button class="btn ghost" id="opt-hide-pres" type="button" style="margin-top:8px">${((c.presenceHidden || {})[me.uid]) ? 'إظهار آخر ظهوري هنا' : 'إخفاء آخر ظهوري في المحادثة'}</button>
     <button class="btn ghost" id="opt-archive" type="button" style="margin-top:8px">${archived ? 'رجّعها من الأرشيف' : 'أرشفة المحادثة'}</button>
     <button class="btn ghost" id="opt-pin-chat" type="button" style="margin-top:8px">${pinned ? 'شيلها من فوق القايمة' : 'خلّي المحادثة فوق القايمة'}</button>
     <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${vanishLabel((c.vanish || {}).seconds)}</button>
     <button class="btn ghost" id="opt-select" type="button" style="margin-top:8px">تحديد رسايل</button>
+    <button class="btn ghost" id="opt-sub" type="button" style="margin-top:8px" ${channel && !ownerNow ? '' : 'hidden'}>${subbed ? 'إلغاء الاشتراك' : 'اشترك في القناة'}</button>
+    <button class="btn ghost" id="opt-sched" type="button" style="margin-top:8px">جدولة رسالة</button>
+    <button class="btn ghost" id="opt-poll" type="button" style="margin-top:8px">استفتاء جديد</button>
+    <button class="btn ghost" id="opt-summary" type="button" style="margin-top:8px">ملخص المحادثة</button>
+    <button class="btn ghost" id="opt-quick" type="button" style="margin-top:8px">الردود السريعة (${quickReplies().length})</button>
+    <button class="btn ghost" id="opt-focus" type="button" style="margin-top:8px">${focusReadOn() ? 'إطفاء وضع القراءة المركّز' : 'وضع القراءة المركّز'}</button>
+    <button class="btn ghost" id="opt-wall" type="button" style="margin-top:8px">خلفية المحادثة</button>
+    ${(activeChat && activeChat.isGroup && !activeChat.isChannel && groupIsAdmin(activeChat.admins)) ? `<button class="btn ghost" id="opt-readonly" type="button" style="margin-top:8px">${activeChat.readOnly ? 'إلغاء وضع القراءة فقط' : 'وضع القراءة فقط'}</button>` : ''}
+    <button class="btn ghost" id="opt-board" type="button" style="margin-top:8px">لوحة الإعلانات</button>
+    <button class="btn ghost" id="opt-silent" type="button" style="margin-top:8px">${silentSend(id) ? 'الإرسال العادي (بإشعار)' : 'إرسال من غير إشعار'}</button>
     <button class="btn ghost" id="opt-calllog" type="button" style="margin-top:8px">سجل المكالمات</button>
     <button class="btn ghost" id="opt-chatlock" type="button" style="margin-top:8px">${chatPin(id) ? 'شيل القفل السري' : 'اقفل المحادثة برقم سري'}</button>
     <button class="btn ghost" id="opt-export" type="button" style="margin-top:8px">تصدير المحادثة</button>
     <button class="btn ghost" id="opt-tag" type="button" style="margin-top:8px">التصنيف: ${tagLabel(((c.tag || {})[me.uid]) || '')}</button>
+    <button class="btn ghost" id="opt-tone" type="button" style="margin-top:8px">نغمة المحادثة: ${TONE_LABELS[chatTone(id)] || TONE_LABELS.default}</button>
+    <button class="btn ghost" id="opt-block" type="button" style="margin-top:8px;color:#fca5a5">${(activeChat && blockEntry(activeChat.peerUid)) ? 'فك الحظر' : 'حظر المستخدم'}</button>
   `, 'تمام', async () => { closeModal(); });
   $('#opt-pin-msg').addEventListener('click', async () => {
     closeModal();
@@ -1677,11 +4705,34 @@ $('#chat-more-btn').addEventListener('click', async () => {
     await setDoc(doc(db, 'chats', id), { pinnedMessage: { id: last.id, text: last.data().text || 'رسالة', by: me.uid } }, { merge: true });
     toast('اتثبتت فوق');
   });
-  $('#opt-mute').addEventListener('click', async () => {
+  $('#opt-mute').addEventListener('click', () => {
     closeModal();
-    await setDoc(doc(db, 'chats', id), { muted: { [me.uid]: !muted } }, { merge: true });
-    toast(muted ? 'اتفك الكتم' : 'اتكتمت');
-    renderChats();
+    if (muted) {
+      setDoc(doc(db, 'chats', id), { muted: { [me.uid]: false }, mutedUntil: { [me.uid]: 0 } }, { merge: true })
+        .then(() => { toast('اتفك الكتم'); renderChats(); });
+      return;
+    }
+    setTimeout(() => openModal('اكتم المحادثة',
+      '<p class="muted small">اختار المدة. الكتم بيمنع الإشعارات بس — الرسايل بتوصل عادي.</p>' +
+      '<button class="btn ghost mute-pick" data-ms="3600000" type="button" style="margin-top:8px">ساعة</button>' +
+      '<button class="btn ghost mute-pick" data-ms="28800000" type="button" style="margin-top:8px">٨ ساعات</button>' +
+      '<button class="btn ghost mute-pick" data-ms="604800000" type="button" style="margin-top:8px">أسبوع</button>' +
+      '<button class="btn ghost mute-pick" data-ms="0" type="button" style="margin-top:8px">لحد ما أفكها</button>',
+      'إلغاء', () => closeModal()), 60);
+    setTimeout(() => {
+      document.querySelectorAll('.mute-pick').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const ms = Number(b.dataset.ms) || 0;
+          closeModal();
+          await setDoc(doc(db, 'chats', id), {
+            muted: { [me.uid]: true },
+            mutedUntil: { [me.uid]: ms ? Date.now() + ms : 0 },
+          }, { merge: true });
+          toast(ms ? 'اتكتمت لحد ' + new Date(Date.now() + ms).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : 'اتكتمت');
+          renderChats();
+        });
+      });
+    }, 120);
   });
   $('#opt-archive').addEventListener('click', async () => {
     closeModal();
@@ -1694,6 +4745,35 @@ $('#chat-more-btn').addEventListener('click', async () => {
     closeModal();
     await setDoc(doc(db, 'chats', id), { pinned: { [me.uid]: !pinned } }, { merge: true });
     toast(pinned ? 'شيلنا التثبيت' : 'اتثبتت فوق القائمة');
+    renderChats();
+  });
+  $('#opt-quick').addEventListener('click', () => { closeModal(); openQuickReplies(); });
+  $('#opt-wall').addEventListener('click', () => { closeModal(); openWallpaperPicker(id); });
+  const orb = document.getElementById('opt-readonly');
+  if (orb) orb.addEventListener('click', async () => {
+    const next = !(activeChat && activeChat.readOnly);
+    closeModal();
+    try {
+      await updateDoc(doc(db, 'chats', activeChat.id), { readOnly: next });
+      if (activeChat) activeChat.readOnly = next;
+      applyChannelMode();
+      toast(next ? 'المجموعة بقت للقراءة بس — الأدمنز بس يكتبوا' : 'الكتابة رجعت لكل الأعضاء');
+    } catch (e) { toast('ماحصلش — حاول تاني'); }
+  });
+  const ob = document.getElementById('opt-board');
+  if (ob) ob.addEventListener('click', () => { closeModal(); openBoard((activeChat && activeChat.id) || id); });
+  $('#opt-focus').addEventListener('click', () => {
+    closeModal();
+    const on = !focusReadOn();
+    try { localStorage.setItem('focusRead', on ? '1' : '0'); } catch (e) {}
+    applyFocusRead();
+    toast(on ? 'وضع القراءة المركّز اتفعّل' : 'اتقفل');
+  });
+  $('#opt-hide-pres').addEventListener('click', async () => {
+    closeModal();
+    const now = !((c.presenceHidden || {})[me.uid]);
+    await setDoc(doc(db, 'chats', id), { presenceHidden: { [me.uid]: now } }, { merge: true });
+    toast(now ? 'آخر ظهورك مخفي في المحادثة دي' : 'آخر ظهورك رجع يبان');
     renderChats();
   });
   $('#opt-vanish').addEventListener('click', async () => {
@@ -1715,6 +4795,25 @@ $('#chat-more-btn').addEventListener('click', async () => {
       toast(sec ? 'الرسايل الجديدة هتتمسح لوحدها' : 'الرسايل مش هتتمسح');
     });
     const sel = $('#vanish-sel'); if (sel) sel.value = String(cur);
+  });
+  $('#opt-tone').addEventListener('click', () => {
+    closeModal();
+    openModal('نغمة المحادثة', `
+      <p class="muted small">اختار نغمة تسمعها لما تيجي رسالة في المحادثة دي. دوس على النغمة تسمعها.</p>
+      ${Object.keys(TONE_LABELS).map((k) => `<button class="btn ghost tone-pick" data-t="${k}" type="button" style="margin-top:8px">${TONE_LABELS[k]}${chatTone(id) === k ? ' ✓' : ''}</button>`).join('')}
+    `, 'إغلاق', () => closeModal());
+    setTimeout(() => {
+      document.querySelectorAll('.tone-pick').forEach((b) => {
+        b.addEventListener('click', () => {
+          const v = b.getAttribute('data-t');
+          setChatTone(id, v);
+          setDoc(doc(db, 'chats', id), { tones: { [me.uid]: v } }, { merge: true }).catch(() => {});
+          playChatTone(id);
+          closeModal();
+          toast('نغمة المحادثة: ' + TONE_LABELS[v]);
+        });
+      });
+    }, 60);
   });
   $('#opt-tag').addEventListener('click', () => {
     closeModal();
@@ -1763,6 +4862,82 @@ $('#chat-more-btn').addEventListener('click', async () => {
     closeModal();
     setSelectMode(true);
   });
+  $('#opt-sub').addEventListener('click', async () => {
+    closeModal();
+    const cc = (allChats || []).find((x) => x.id === id) || {};
+    const subbedNow = !((cc.unsubscribed || {})[me.uid]);
+    try {
+      await setDoc(doc(db, 'chats', id), { unsubscribed: { [me.uid]: subbedNow } }, { merge: true });
+      toast(subbedNow ? 'شيلت الاشتراك' : 'اشتركت');
+      renderChats();
+      window.__paintChannelsTab?.();
+      applyChannelMode();
+      const ps = document.getElementById('peer-state');
+      if (ps && activeChat && activeChat.isChannel) ps.textContent = 'قناة · ' + channelSubs((allChats || []).find((x) => x.id === id) || {}) + ' مشترك';
+    } catch (e) { toast('ماحصلش'); }
+  });
+  $('#opt-summary').addEventListener('click', () => { closeModal(); openChatSummary(); });
+  $('#opt-silent').addEventListener('click', () => {
+    const on = !silentSend(id);
+    setSilentSend(id, on);
+    closeModal();
+    toast(on ? 'من هنا ورايح الرسايل بتوصل من غير إشعار' : 'رجعت الإشعارات عادي');
+  });
+  $('#opt-sched').addEventListener('click', () => { closeModal(); openScheduler(); });
+  $('#opt-block').addEventListener('click', () => {
+    const peer = activeChat && activeChat.peerUid;
+    if (!peer) return toast('الحظر للمحادثات الفردية بس');
+    closeModal();
+    if (blockEntry(peer)) {
+      clearBlock(peer).then(() => { toast('اتفك الحظر'); paintBlockBar(); lockComposerForBlock(); try { resetMessageCache(); rerenderMessages(); } catch (e) {} });
+      return;
+    }
+    const opts = [['ساعة', 3600000], ['٨ ساعات', 8 * 3600000], ['يوم', 86400000], ['أسبوع', 7 * 86400000], ['نهائي', 0]];
+    openModal('حظر ' + (activeChat.label || 'المستخدم'),
+      '<p class="muted small" style="margin-top:0">رسايله مش هتظهرلك ومش هيقدر يبعتلك. تقدر تفك الحظر في أي وقت.</p>' +
+      opts.map((o, i) => '<button class="btn ghost" type="button" data-ms="' + o[1] + '" style="margin-top:8px;width:100%">' + o[0] + '</button>').join(''),
+      'إلغاء', () => closeModal());
+    document.querySelectorAll('#modal-body [data-ms]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const ms = Number(b.getAttribute('data-ms'));
+        try {
+          await setBlock(peer, ms);
+          closeModal();
+          toast(ms ? ('اتحظر ' + b.textContent) : 'اتحظر نهائي');
+          paintBlockBar(); lockComposerForBlock();
+          /* الكاش بيرجّع نفس العناصر، فلازم يتفضى عشان رسايل المحظور تختفي فعلًا */
+          try { resetMessageCache(); rerenderMessages(); } catch (e) {}
+          try { renderChats(); } catch (e) {}
+        } catch (e) { toast('الحظر ماحصلش'); }
+      });
+    });
+  });
+  $('#opt-poll').addEventListener('click', () => {
+    closeModal();
+    openModal('استفتاء جديد',
+      '<label class="field"><span>السؤال</span><input id="poll-q" type="text" maxlength="140" placeholder="اكتب السؤال"></label>' +
+      '<label class="field"><span>اختيار ١</span><input id="poll-o1" type="text" maxlength="80"></label>' +
+      '<label class="field"><span>اختيار ٢</span><input id="poll-o2" type="text" maxlength="80"></label>' +
+      '<label class="field"><span>اختيار ٣ (اختياري)</span><input id="poll-o3" type="text" maxlength="80"></label>' +
+      '<label class="field"><span>اختيار ٤ (اختياري)</span><input id="poll-o4" type="text" maxlength="80"></label>',
+      'ابعت الاستفتاء', async () => {
+        const q = ((document.getElementById('poll-q') || {}).value || '').trim();
+        const opts = ['poll-o1', 'poll-o2', 'poll-o3', 'poll-o4']
+          .map((id) => ((document.getElementById(id) || {}).value || '').trim())
+          .filter(Boolean)
+          .map((t) => ({ t, votes: [] }));
+        if (!q) return toast('اكتب السؤال');
+        if (opts.length < 2) return toast('محتاج اختيارين على الأقل');
+        closeModal();
+        try {
+          await addDoc(collection(db, 'chats', id, 'messages'), {
+            from: me.uid, type: 'poll', text: q, poll: { q, opts }, ts: serverTimestamp(),
+          });
+          await touchChat(id, activeChat && activeChat.peerUid, { lastMessage: '📊 ' + q.slice(0, 60), unread: {} });
+          toast('الاستفتاء اتبعت');
+        } catch (e) { toast('الاستفتاء مابعتش'); }
+      });
+  });
   $('#opt-calllog').addEventListener('click', () => {
     closeModal();
     const peer = activeChat ? activeChat.peerUid : null;
@@ -1781,7 +4956,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
 if ($('#home-calllog')) $('#home-calllog').addEventListener('click', () => {
   closeSheets();
   const all = (myProfile && Array.isArray(myProfile.callLog)) ? myProfile.callLog.slice() : [];
-  const rows = all.slice().sort((a, b) => b.at - a.at).slice(0, 40);
+  const rows = all.filter((x) => x.peer).sort((a, b) => b.at - a.at).slice(0, 40);
   openModal('سجل المكالمات', rows.length ? rows.map((x) => {
     const d = new Date(x.at);
     const when = d.toLocaleDateString('en-GB') + ' — ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -1812,7 +4987,7 @@ async function sendLocation(lat, lon) {
   if (vanishSec) payload.expiresAt = Date.now() + vanishSec * 1000;
   rememberContact(peerUid);
   const locRef = await addDoc(collection(db, 'chats', id, 'messages'), payload);
-  await touchChat(id, peerUid, { lastMessage: '📍 موقع', unread: { [peerUid]: increment(1) } });
+  await touchChat(id, peerUid, { lastMessage: '📍 موقع', hasMedia: true, unread: { [peerUid]: increment(1) } });
   notifyMessage(id, locRef.id);
   toast('اتبعت الموقع');
 }
@@ -1866,10 +5041,22 @@ $('#mic-btn').addEventListener('click', async () => {
 /* One push per message, sent by the sender's own client. The request names no recipient and
    carries no text: the server checks the ID token, reads the message and its chat, and tells
    the other members itself. */
+/* «عدم الإزعاج»: a window of the day when nothing buzzes. Messages still arrive; only the push is held. */
+function inDndWindow(now) {
+  const d = (myProfile && myProfile.dnd) || null;
+  if (!d || !d.on || !d.from || !d.to) return false;
+  const mins = (t) => { const p = String(t).split(':'); return (Number(p[0]) || 0) * 60 + (Number(p[1]) || 0); };
+  const cur = (now || new Date());
+  const at = cur.getHours() * 60 + cur.getMinutes();
+  const a = mins(d.from), b = mins(d.to);
+  return a === b ? false : (a < b ? (at >= a && at < b) : (at >= a || at < b));
+}
+
 async function notifyMessage(chatId, msgId) {
   try {
     const u = auth.currentUser;
     if (!u || !chatId || !msgId) return;
+    if (inDndWindow()) return;   // quiet hours: the message is in the chat, the phone stays silent
     const idToken = await u.getIdToken();
     fetch(PUSH_WORKER_URL, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1908,7 +5095,7 @@ async function sendVoice(blob) {
       await deleteDoc(doc(db, 'voiceNotes', msgRef.id)).catch(() => {});
       throw e;
     }
-    await touchChat(id, peerUid, { lastMessage: '🎤 رسالة صوتية', unread: { [peerUid]: increment(1) } });
+    await touchChat(id, peerUid, { lastMessage: '🎤 رسالة صوتية', hasMedia: true, unread: { [peerUid]: increment(1) } });
     notifyMessage(id, msgRef.id);
     replyTo = null; $('#reply-bar').hidden = true;
     toast('اتبعتت');
@@ -2132,14 +5319,7 @@ async function openDriveMedia(d, btn) {
     const blob = await r.blob();
     const url = URL.createObjectURL(blob);
     const isVideo = (d.mime || blob.type || '').startsWith('video');
-    const wrap = el('div', 'media-view');
-    wrap.innerHTML = '<button class="media-close" type="button" aria-label="إغلاق">×</button>';
-    const node = document.createElement(isVideo ? 'video' : 'img');
-    node.src = url;
-    if (isVideo) { node.controls = true; node.autoplay = true; node.playsInline = true; }
-    wrap.appendChild(node);
-    wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.classList.contains('media-close')) { wrap.remove(); URL.revokeObjectURL(url); } });
-    document.body.appendChild(wrap);
+    openMediaViewer(url, isVideo ? 'video' : 'image', d.name || '');
   } catch (e) {
     console.error('drive media', e);
     toast('مش قادر أفتح الملف ده. لو مش بتاعك، اطلب من اللي بعته يشاركه معاك.');
@@ -2168,10 +5348,950 @@ async function shrinkImage(f) {
   c.width = Math.max(1, Math.round(img.width * scale));
   c.height = Math.max(1, Math.round(img.height * scale));
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  /* the file keeps its own format when it can: a PNG stays a PNG instead of being renamed JPEG */
+  const source = String(f.type || '').toLowerCase();
+  if (source === 'image/png') {
+    const png = c.toDataURL('image/png');
+    if (png.length <= INLINE_MAX) return { data: png, mime: 'image/png' };
+  }
   let q = 0.82, out = c.toDataURL('image/jpeg', q);
   while (out.length > INLINE_MAX && q > 0.3) { q -= 0.12; out = c.toDataURL('image/jpeg', q); }
   return { data: out, mime: 'image/jpeg' };
 }
+/* video speed: the same four rates on every clip, right under the player */
+function attachVideoSpeed(v) {
+  if (!v || v.dataset.speedWired) return;
+  v.dataset.speedWired = '1';
+  const row = el('div', 'vspd');
+  const rates = [0.5, 1, 1.5, 2];
+  let saved = 1;
+  try { saved = Number(localStorage.getItem('vspd:last') || '1') || 1; } catch (e) {}
+  if (rates.indexOf(saved) < 0) saved = 1;
+  try { v.playbackRate = saved; } catch (e) {}
+  rates.forEach((r) => {
+    const b = el('button', 'vspd-btn' + (r === saved ? ' on' : ''), (r === 1 ? '1×' : r + '×'));
+    b.type = 'button';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      v.playbackRate = r;
+      try { localStorage.setItem('vspd:last', String(r)); } catch (e) {}
+      [...row.children].forEach((x) => x.classList.remove('on'));
+      b.classList.add('on');
+      toast('سرعة الفيديو ' + (r === 1 ? 'عادي' : r + '×'));
+    });
+    row.appendChild(b);
+  });
+  // the card is a flex row; put the player and its speed row in their own column so nothing overlaps
+  const col = el('div', 'vid-col');
+  v.parentNode.insertBefore(col, v);
+  col.appendChild(v);
+  col.appendChild(row);
+  setTimeout(() => { try { row.scrollIntoView({ block: 'center' }); } catch (e) {} }, 80);
+}
+// A group album: one message, a grid of photos and clips.
+function albumBubble(m) {
+  const grid = el('div', 'album-grid');
+  (m.album || []).slice(0, 9).forEach((it) => {
+    const isVid = String(it.mime || '').startsWith('video');
+    const tile = el('button', 'album-tile', '');
+    tile.type = 'button';
+    if (isVid) tile.appendChild(el('span', 'album-play', '▶'));
+    tile.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      try {
+        const snap = await getDoc(doc(db, 'fileNotes', it.fileId));
+        const data = snap.exists() ? String(snap.data().data || '') : '';
+        if (!data) return toast('الميديا مش موجودة');
+        openMediaViewer(data, isVid ? 'video' : 'image', it.name || (isVid ? 'فيديو' : 'صورة'));
+      } catch (e) { toast('مش قادر أفتحها'); }
+    });
+    grid.appendChild(tile);
+    if (!isVid) {
+      getDoc(doc(db, 'fileNotes', it.fileId)).then((snap) => {
+        const data = snap.exists() ? String(snap.data().data || '') : '';
+        if (!data) return;
+        const img = el('img', ''); img.src = data; img.alt = it.name || '';
+        tile.insertBefore(img, tile.firstChild);
+      }).catch(() => {});
+    }
+  });
+  return grid;
+}
+
+async function sendAlbum(files) {
+  if (!files || !files.length || !activeChat) return;
+  const { id, peerUid } = activeChat;
+  const list = Array.from(files).slice(0, 6);
+  const msgRef = doc(collection(db, 'chats', id, 'messages'));
+  const items = [];
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const f = list[i];
+      const isImg = String(f.type || '').startsWith('image/');
+      let data = '', mime = f.type || 'application/octet-stream';
+      if (isImg) { const small = await shrinkImage(f); data = small.data; mime = small.mime; }
+      else { data = await readAsDataUrl(f); }
+      if (data.length > INLINE_MAX) { toast('«' + f.name + '» كبير على الألبوم — اتخطى'); continue; }
+      const fid = msgRef.id + '_' + i;
+      await setDoc(doc(db, 'fileNotes', fid), {
+        data, name: f.name, mime, size: Number(f.size || 0), from: me.uid, chatId: id, members: chatMembers(peerUid), ts: serverTimestamp(),
+      });
+      items.push({ fileId: fid, name: f.name, mime, size: Number(f.size || 0) });
+    }
+    if (!items.length) return toast('مفيش حاجة اتبعتت');
+    await setDoc(msgRef, { from: me.uid, type: 'album', text: '', album: items, ts: serverTimestamp() });
+    await touchChat(id, peerUid, { lastMessage: '🖼 ألبوم (' + items.length + ')', hasMedia: true, unread: { [peerUid]: increment(1) } });
+    notifyMessage(id, msgRef.id);
+    toast('الألبوم اتبعت (' + items.length + ')');
+  } catch (e) {
+    console.error('album', e);
+    toast('الألبوم مابعتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
+  }
+}
+
+/* ---------------- ستيكر: صورة من الملفات أو الكاميرا، وكتابة عليها ---------------- */
+let stkFile = null;
+/* ---------------- مشاركة التطبيق مع الناس ---------------- */
+async function shareApp() {
+  const url = 'https://dracula-chat.web.app';
+  const text = 'تعالى نكلم بعض على D CHAT — دردشة ومكالمات صوت وفيديو:\n' + url;
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: 'D CHAT', text: 'تعالى نكلم بعض على D CHAT', url });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;   // قفل شيت المشاركة بنفسه
+  }
+  const ok = await copyText(text);
+  if (ok) { toast('اتنسخ لينك التطبيق — ابعته لأي حد'); return; }
+  openModal('شارك التطبيق', '<p class="muted small">انسخ اللينك ده وابعته:</p><div class="prof-row wide"><b dir="ltr">' + url + '</b></div>', 'إغلاق', () => closeModal());
+}
+window.__shareApp = shareApp;
+
+/* ---------------- شاشة كاملة للصور والفيديو: تنزيل، تدوير، تعديل، سحب بين الصور، زوم ---------------- */
+function openMediaViewer(src, kind, name, opts) {
+  const gallery = (opts && Array.isArray(opts.list) && opts.list.length) ? opts.list.filter((x) => x && x.src) : null;
+  let at = gallery ? Math.max(0, Math.min(gallery.length - 1, Number(opts.index) || 0)) : 0;
+  const old = document.getElementById('media-viewer');
+  if (old) old.remove();
+  const ov = document.createElement('div');
+  ov.id = 'media-viewer';
+  ov.className = 'mv';
+  const isVideoAt = (i) => !!(gallery && gallery[i] && gallery[i].kind === 'video');
+  const srcAt = (i) => gallery ? (gallery[i].src || '') : src;
+  const nameAt = (i) => gallery ? (gallery[i].name || '') : (name || (kind === 'video' ? 'فيديو' : 'صورة'));
+  const videoNow = () => (gallery ? isVideoAt(at) : kind === 'video');
+  ov.innerHTML = '<div class="mv-top"><button class="mv-x" type="button" aria-label="إغلاق">✕</button>' +
+    '<span class="mv-name"></span><span class="mv-count" dir="ltr"></span></div>' +
+    '<div class="mv-body"></div>' +
+    '<div class="mv-bar">' +
+      '<button class="mv-b" data-a="rot" type="button">تدوير</button>' +
+      '<button class="mv-b" data-a="edit" type="button">تعديل</button>' +
+      '<button class="mv-b" data-a="dl" type="button">تنزيل</button>' +
+    '</div>' +
+    '<div class="mv-edit" hidden><label>سطوع <input id="mv-bright" type="range" min="50" max="150" value="100"></label>' +
+      '<label>تباين <input id="mv-contrast" type="range" min="50" max="150" value="100"></label>' +
+      '<button class="mv-b" data-a="save" type="button">احفظ نسخة معدّلة</button></div>';
+  document.body.appendChild(ov);
+  let angle = 0, zoom = 1, panX = 0, panY = 0;
+  const body = ov.querySelector('.mv-body');
+  const nameEl = ov.querySelector('.mv-name');
+  const countEl = ov.querySelector('.mv-count');
+  const paint = () => {
+    const vid = videoNow();
+    const cur = body.querySelector('.mv-img,.mv-vid');
+    const wanted = vid ? 'mv-vid' : 'mv-img';
+    if (!cur || !cur.classList.contains(wanted)) {
+      body.replaceChildren();
+      const node = document.createElement(vid ? 'video' : 'img');
+      node.className = wanted;
+      if (vid) { node.controls = true; node.playsInline = true; node.muted = true; }
+      else { node.alt = ''; node.draggable = false; }   // native image drag would eat the swipe
+      body.appendChild(node);
+    }
+    const node = body.querySelector('.mv-img,.mv-vid');
+    if (node && node.getAttribute('src') !== srcAt(at)) node.setAttribute('src', srcAt(at));
+    nameEl.textContent = nameAt(at);
+    countEl.textContent = gallery && gallery.length > 1 ? ((at + 1) + ' / ' + gallery.length) : '';
+    ov.querySelectorAll('[data-a=rot],[data-a=edit]').forEach((b) => { b.hidden = vid; });
+    const editBox = ov.querySelector('.mv-edit');
+    if (editBox && vid) editBox.hidden = true;
+    applyFilter();
+  };
+  const applyFilter = () => {
+    const img = body.querySelector('.mv-img');
+    if (!img) return;
+    const b = document.getElementById('mv-bright'), c = document.getElementById('mv-contrast');
+    img.style.filter = 'brightness(' + (b ? b.value / 100 : 1) + ') contrast(' + (c ? c.value / 100 : 1) + ')';
+    img.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ') rotate(' + angle + 'deg)';
+  };
+  const go = (delta) => {
+    if (!gallery || gallery.length < 2) return;
+    const next = at + delta;
+    if (next < 0 || next >= gallery.length) { body.style.transform = ''; return; }
+    at = next; zoom = 1; panX = 0; panY = 0; angle = 0;
+    body.style.transform = 'translateX(' + (delta > 0 ? -24 : 24) + 'px)';
+    paint();
+    requestAnimationFrame(() => { body.style.transform = ''; });
+  };
+  paint();
+  ov.querySelector('.mv-x').addEventListener('click', () => ov.remove());
+  ov.addEventListener('click', (ev) => { if (ev.target === ov) ov.remove(); });
+  ov.querySelectorAll('.mv-b').forEach((b) => b.addEventListener('click', async () => {
+    const a = b.getAttribute('data-a');
+    if (a === 'rot') { angle = (angle + 90) % 360; applyFilter(); return; }
+    if (a === 'edit') { const box = ov.querySelector('.mv-edit'); box.hidden = !box.hidden; return; }
+    if (a === 'dl') {
+      const link = document.createElement('a');
+      link.href = srcAt(at); link.download = nameAt(at) || (videoNow() ? 'video.mp4' : 'image.png');
+      document.body.appendChild(link); link.click(); link.remove();
+      toast('اتنزّل على جهازك');
+      return;
+    }
+    if (a === 'save') {
+      const img = body.querySelector('.mv-img');
+      if (!img) return;
+      const cv = document.createElement('canvas');
+      const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+      const rot = angle % 180 !== 0;
+      cv.width = rot ? h : w; cv.height = rot ? w : h;
+      const ctx = cv.getContext('2d');
+      const b2 = document.getElementById('mv-bright'), c2 = document.getElementById('mv-contrast');
+      ctx.filter = 'brightness(' + (b2 ? b2.value / 100 : 1) + ') contrast(' + (c2 ? c2.value / 100 : 1) + ')';
+      ctx.translate(cv.width / 2, cv.height / 2);
+      ctx.rotate(angle * Math.PI / 180);
+      ctx.drawImage(img, -w / 2, -h / 2);
+      const out = cv.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = out; link.download = (nameAt(at) || 'image') + '-edited.png';
+      document.body.appendChild(link); link.click(); link.remove();
+      toast('النسخة المعدّلة اتنزلت');
+    }
+  }));
+  const b1 = document.getElementById('mv-bright'), b2 = document.getElementById('mv-contrast');
+  if (b1) b1.addEventListener('input', applyFilter);
+  if (b2) b2.addEventListener('input', applyFilter);
+
+  /* سحب بين الصور، سحب لتحت للإغلاق، دبل تاب للزوم، وقرصة بإصبعين */
+  let sx = 0, sy = 0, dragging = false, pinchStart = 0, pinchZoom = 1, lastTap = 0, swipeEndAt = 0, lastX = 0, lastY = 0;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  body.addEventListener('touchstart', (ev) => {
+    if (ev.touches.length === 2) { pinchStart = dist(ev.touches); pinchZoom = zoom; return; }
+    if (ev.touches.length !== 1) return;
+    sx = ev.touches[0].clientX; sy = ev.touches[0].clientY;
+    lastX = sx; lastY = sy; dragging = true;
+  }, { passive: true });
+  body.addEventListener('touchmove', (ev) => {
+    if (ev.touches.length === 2 && pinchStart) {
+      ev.preventDefault();
+      zoom = Math.max(1, Math.min(4, pinchZoom * (dist(ev.touches) / pinchStart)));
+      applyFilter(); return;
+    }
+    if (!dragging) return;
+    /* zoomed in: the finger moves the picture, not to the next one */
+    if (zoom > 1) {
+      ev.preventDefault();
+      panX += ev.touches[0].clientX - lastX;
+      panY += ev.touches[0].clientY - lastY;
+      lastX = ev.touches[0].clientX; lastY = ev.touches[0].clientY;
+      applyFilter(); return;
+    }
+    const dx = ev.touches[0].clientX - sx, dy = ev.touches[0].clientY - sy;
+    if (Math.abs(dx) > Math.abs(dy)) body.style.transform = 'translateX(' + dx + 'px)';
+    else if (dy > 0) body.style.transform = 'translateY(' + dy + 'px)';
+  }, { passive: false });
+  body.addEventListener('touchend', (ev) => {
+    if (pinchStart && ev.touches.length < 2) { pinchStart = 0; return; }
+    if (!dragging) return;
+    dragging = false;
+    const t = ev.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    body.style.transform = '';
+    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) swipeEndAt = Date.now();
+    if (zoom > 1) return;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { go(dx < 0 ? 1 : -1); return; }
+    if (dy > 120) { ov.remove(); return; }
+  });
+  body.addEventListener('click', (ev) => {
+    if (Date.now() - swipeEndAt < 250) return;   // the tap that ended a swipe is not a tap
+    if (ev.target.closest('.mv-vid')) return;
+    const now = Date.now();
+    if (now - lastTap < 300) {
+      const img = body.querySelector('.mv-img');
+      if (img) {
+        const r = body.getBoundingClientRect();
+        if (zoom > 1) { zoom = 1; panX = 0; panY = 0; }
+        else {
+          zoom = 2.5;
+          const fx = ((ev.clientX - r.left) / r.width) * 100, fy = ((ev.clientY - r.top) / r.height) * 100;
+          img.style.transformOrigin = fx + '% ' + fy + '%';
+        }
+        applyFilter();
+      }
+      lastTap = 0; return;
+    }
+    lastTap = now;
+  });
+  /* mouse on a computer: drag sideways to change the photo, drag to pan when zoomed */
+  body.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+    if (ev.target.closest('.mv-vid')) return;
+    sx = ev.clientX; sy = ev.clientY; lastX = sx; lastY = sy; dragging = true;
+    try { body.setPointerCapture(ev.pointerId); } catch (e) {}
+  });
+  body.addEventListener('pointermove', (ev) => {
+    if (ev.pointerType !== 'mouse' || !dragging) return;
+    if (zoom > 1) {
+      panX += ev.clientX - lastX; panY += ev.clientY - lastY;
+      lastX = ev.clientX; lastY = ev.clientY;
+      applyFilter(); return;
+    }
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    if (Math.abs(dx) > Math.abs(dy)) body.style.transform = 'translateX(' + dx + 'px)';
+  });
+  body.addEventListener('pointerup', (ev) => {
+    if (ev.pointerType !== 'mouse' || !dragging) return;
+    dragging = false;
+    const dx = ev.clientX - sx, dy = ev.clientY - sy;
+    body.style.transform = '';
+    if (zoom > 1) return;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { swipeEndAt = Date.now(); go(dx < 0 ? 1 : -1); return; }
+    if (dy > 120) ov.remove();
+  });
+  ov.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') ov.remove();
+    else if (ev.key === 'ArrowLeft') go(-1);
+    else if (ev.key === 'ArrowRight') go(1);
+  });
+  ov.tabIndex = 0;
+  try { ov.focus({ preventScroll: true }); } catch (e) {}
+}
+window.__openMediaViewer = openMediaViewer;
+
+/* كل صور المحادثة بالترتيب عشان السحب بينها */
+function chatGalleryFrom(node) {
+  const list = [];
+  document.querySelectorAll('#messages img').forEach((img) => {
+    if (!img.src) return;
+    if (img.classList.contains('stk-img') || img.closest('.contact-card') || img.closest('.cc-ava') || img.closest('.stk-wrap')) return;
+    list.push({ src: img.src, name: img.alt || 'صورة', kind: 'image', node: img });
+  });
+  return list;
+}
+
+/* أي صورة أو فيديو في المحادثة بتفتح الشاشة الكاملة */
+document.addEventListener('click', (ev) => {
+  const vid = ev.target.closest('#messages video');
+  if (vid && vid.src) { ev.preventDefault(); openMediaViewer(vid.src, 'video', 'فيديو'); return; }
+  const img = ev.target.closest('#messages img');
+  if (!img) return;
+  if (img.classList.contains('stk-img') || img.closest('.contact-card') || img.closest('.cc-ava')) return;
+  if (!img.src) return;
+  ev.preventDefault();
+  const list = chatGalleryFrom(img);
+  const index = Math.max(0, list.findIndex((x) => x.node === img));
+  openMediaViewer(img.src, 'image', img.alt || 'صورة', { list, index });
+});
+
+/* صورة البروفايل وصورة الجروب/القناة في الهيدر بتفتح الشاشة الكاملة كمان */
+document.addEventListener('click', (ev) => {
+  const av = ev.target.closest('#prof-av img');
+  if (av && av.src && document.body.dataset.screen === '#screen-profile') {
+    ev.preventDefault(); openMediaViewer(av.src, 'image', 'صورة البروفايل'); return;
+  }
+  const head = ev.target.closest('#peer-avatar');
+  if (head && head.getAttribute('src') && activeChat && !activeChat.isGroup) {
+    ev.preventDefault(); openMediaViewer(head.getAttribute('src'), 'image', 'صورة البروفايل');
+  }
+});
+
+/* ---------------- مكتبة الاستيكرات المحفوظة (على الجهاز) ---------------- */
+const STK_LIB_KEY = 'stkLib';       // المسار الاحتياطي القديم (لو المتصفح رفض IndexedDB)
+const STK_LIB_MAX = 600;            // سقف مكتبة الجهاز
+const STK_LIB_CHUNK = 60;           // كام استيكر يترسم في المرة
+let stkMem = null;                  // النسخة اللي الرسم بيقرا منها فورًا
+let stkShown = STK_LIB_CHUNK;
+let stkMode = 'db';                 // db أو ls — بيتحدد أول ما المكتبة تتحمّل
+let stkDBP = null;
+let stkSendHook = null;
+
+function stkLSRead() { try { const v = JSON.parse(localStorage.getItem(STK_LIB_KEY) || '[]'); return Array.isArray(v) ? v.filter((x) => x && x.d) : []; } catch (e) { return []; } }
+function stkLSSave(list) { try { localStorage.setItem(STK_LIB_KEY, JSON.stringify(list.slice(0, 24))); } catch (e) {} }
+
+/* قاعدة الجهاز: بتشيل مئات الاستيكرات، ومساحة الـlocalStorage (حوالي 5 ميجا) مش سقفها */
+function stkOpenDB() {
+  if (stkDBP) return stkDBP;
+  stkDBP = new Promise((res, rej) => {
+    let rq;
+    try { rq = indexedDB.open('dchat-media', 1); } catch (e) { return rej(e); }
+    rq.onupgradeneeded = () => { const db = rq.result; if (!db.objectStoreNames.contains('stickers')) db.createObjectStore('stickers', { keyPath: 'id' }); };
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error || new Error('idb'));
+    rq.onblocked = () => rej(new Error('idb-blocked'));
+  });
+  stkDBP.catch(() => { stkDBP = null; });
+  return stkDBP;
+}
+function stkDBAll() {
+  return stkOpenDB().then((db) => new Promise((res, rej) => {
+    const out = [];
+    const tx = db.transaction('stickers', 'readonly');
+    const rq = tx.objectStore('stickers').openCursor();
+    rq.onsuccess = () => { const c = rq.result; if (c) { out.push(c.value); c.continue(); } else res(out); };
+    rq.onerror = () => rej(rq.error);
+  }));
+}
+function stkDBPut(rec) {
+  return stkOpenDB().then((db) => new Promise((res, rej) => {
+    const tx = db.transaction('stickers', 'readwrite');
+    tx.objectStore('stickers').put(rec);
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  }));
+}
+function stkDBDel(id) {
+  return stkOpenDB().then((db) => new Promise((res, rej) => {
+    const tx = db.transaction('stickers', 'readwrite');
+    tx.objectStore('stickers').delete(id);
+    tx.oncomplete = () => res(true);
+    tx.onerror = () => rej(tx.error);
+  }));
+}
+
+async function stkLibInit() {
+  try {
+    const list = (await stkDBAll()).sort((a, b) => (b.at || 0) - (a.at || 0));
+    if (list.length) { stkMem = list; stkMode = 'db'; }
+    else {
+      /* مرة واحدة: ننقل مكتبة localStorage القديمة لقاعدة الجهاز */
+      const old = stkLSRead().slice(0, STK_LIB_MAX);
+      stkMem = old; stkMode = 'db';
+      for (const x of old) { try { await stkDBPut(x); } catch (e) { stkMode = 'ls'; break; } }
+      if (stkMode === 'ls') stkMem = old;
+    }
+  } catch (e) {
+    stkMem = stkLSRead();          // المتصفح مش مدعوم: نفس السلوك القديم بالظبط
+    stkMode = 'ls';
+  }
+  try { if (document.getElementById('stk-lib-box')) stkLibRepaint(); } catch (e) {}
+}
+
+function stkLib() { return stkMem || stkLSRead(); }
+function stkLibCap() { return stkMode === 'ls' ? 24 : STK_LIB_MAX; }
+function stkLibTrim() {
+  const l = stkLib();
+  if (l.length <= stkLibCap()) return;
+  const drop = l.splice(stkLibCap());
+  drop.forEach((x) => { if (stkMode !== 'ls') stkDBDel(x.id).catch(() => {}); });
+  if (stkMode === 'ls') stkLSSave(l);
+}
+function stkLibAdd(data) {
+  if (!data) return false;
+  if (!stkMem) stkMem = stkLSRead();
+  if (stkMem.some((x) => x.d === data)) return false;
+  const rec = { id: 's' + Date.now() + Math.random().toString(36).slice(2, 6), d: data, at: Date.now() };
+  stkMem.unshift(rec);
+  stkLibTrim();
+  if (stkMode === 'ls') stkLSSave(stkMem);
+  else stkDBPut(rec).catch(() => { stkMode = 'ls'; stkLSSave(stkLib()); });
+  return true;
+}
+function stkLibDel(id) {
+  if (!stkMem) stkMem = stkLSRead();
+  stkMem = stkMem.filter((x) => x.id !== id);
+  if (stkMode === 'ls') stkLSSave(stkMem);
+  else stkDBDel(id).catch(() => {});
+}
+function stkLibGrid() {
+  const l = stkLib();
+  if (!l.length) return '<p class="muted small" style="margin:6px 0 12px">لسه مفيش استيكرات محفوظة. أي ستيكر تعمله أو تحطه نجمة هيظهر هنا ويفضل بعد الريلواد.</p>';
+  const view = l.slice(0, stkShown);
+  const head = '<p class="muted small" style="margin:6px 0 8px">' + l.length + ' استيكر محفوظ على جهازك' +
+    (stkMode === 'ls' ? ' — مساحة احتياطية، الحد ٢٤' : '') + '</p>';
+  const more = l.length > view.length
+    ? '<button class="btn ghost" id="stk-more" type="button" style="margin:8px auto">عرض المزيد (' + (l.length - view.length) + ')</button>'
+    : '';
+  return head + '<div class="stk-lib">' + view.map((x) => '<div class="stk-lib-item"><img src="' + x.d + '" alt="ستيكر" loading="lazy" data-id="' + x.id + '"><button class="stk-lib-del" type="button" data-del="' + x.id + '" aria-label="امسح">✕</button></div>').join('') + '</div>' + more;
+}
+function stkLibWire(onSend) {
+  if (onSend) stkSendHook = onSend;
+  const send = stkSendHook;
+  document.querySelectorAll('.stk-lib-item img').forEach((img) => {
+    img.addEventListener('click', () => { if (send) send(img.getAttribute('src')); });
+  });
+  document.querySelectorAll('.stk-lib-del').forEach((b) => {
+    b.addEventListener('click', (ev) => { ev.stopPropagation(); stkLibDel(b.getAttribute('data-del')); stkLibRepaint(); });
+  });
+  const more = document.getElementById('stk-more');
+  if (more) more.addEventListener('click', () => { stkShown += STK_LIB_CHUNK; stkLibRepaint(); });
+}
+function stkLibRepaint() {
+  const box = document.getElementById('stk-lib-box');
+  if (!box) return;
+  box.innerHTML = stkLibGrid();
+  stkLibWire();
+}
+window.__stkLib = () => ({ count: stkLib().length, mode: stkMode, cap: stkLibCap(), shown: stkShown });
+stkLibInit();
+
+function stickerPicker() {
+  stkFile = null;
+  stkShown = STK_LIB_CHUNK;
+  openModal('الاستيكرات', `
+    <p class="muted small" style="margin-top:0">دوس على أي ستيكر محفوظ يتبعت، أو اعمل ستيكر جديد من صورة.</p>
+    <div id="stk-lib-box">${stkLibGrid()}</div>
+    <div class="story-pick">
+      <button class="btn ghost" id="stk-files" type="button">من الملفات</button>
+      <button class="btn ghost" id="stk-cam" type="button">الكاميرا</button>
+    </div>
+    <input id="stk-input" type="file" accept="image/*" hidden>
+    <input id="stk-cam-input" type="file" accept="image/*" capture="environment" hidden>
+  `, 'إغلاق', () => closeModal());
+  stkLibWire((src) => { closeModal(); sendStickerData(src); });
+  const files = document.getElementById('stk-files');
+  const cam = document.getElementById('stk-cam');
+  const inp = document.getElementById('stk-input');
+  const cinp = document.getElementById('stk-cam-input');
+  if (files) files.addEventListener('click', () => inp.click());
+  if (cam) cam.addEventListener('click', () => cinp.click());
+  const take = (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    stkFile = f;
+    stickerEditor(f);
+  };
+  if (inp) inp.addEventListener('change', take);
+  if (cinp) cinp.addEventListener('change', take);
+}
+
+function stickerEditor(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    openModal('ستيكر جديد', `
+      <canvas id="stk-canvas" width="512" height="512" class="stk-canvas"></canvas>
+      <label class="field"><span>اكتب على الصورة</span><input id="stk-text" placeholder="نص على الستيكر"></label>
+      <div class="stk-opts">
+        <select id="stk-pos"><option value="top">فوق</option><option value="middle" selected>وسط</option><option value="bottom">تحت</option></select>
+        <input id="stk-size" type="range" min="22" max="80" value="44" aria-label="حجم الخط">
+        <input id="stk-color" type="color" value="#ffffff" aria-label="لون النص">
+      </div>
+    `, 'ابعت ستيكر', async () => {
+      const cv = document.getElementById('stk-canvas');
+      if (!cv) return;
+      const data = cv.toDataURL('image/png');
+      if (data.length > 700000) return toast('الستيكر كبير — جرّب صورة أصغر');
+      await sendStickerData(data);
+      closeModal();
+    });
+    const draw = () => {
+      const cv = document.getElementById('stk-canvas');
+      if (!cv) return;
+      const g = cv.getContext('2d');
+      g.clearRect(0, 0, 512, 512);
+      // the picture fills the square, cropped like a sticker
+      const r = Math.max(512 / img.width, 512 / img.height);
+      const w = img.width * r, h = img.height * r;
+      g.drawImage(img, (512 - w) / 2, (512 - h) / 2, w, h);
+      const txt = (document.getElementById('stk-text').value || '').trim();
+      if (!txt) return;
+      const size = Number(document.getElementById('stk-size').value || 44);
+      const pos = document.getElementById('stk-pos').value;
+      const col = document.getElementById('stk-color').value || '#ffffff';
+      g.font = 'bold ' + size + 'px system-ui, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      const y = pos === 'top' ? 70 : pos === 'bottom' ? 430 : 256;
+      const lines = txt.split('\n');
+      lines.forEach((ln, i) => {
+        const yy = y + (i - (lines.length - 1) / 2) * (size + 6);
+        g.lineWidth = Math.max(4, size / 7);
+        g.strokeStyle = 'rgba(0,0,0,.75)';
+        g.strokeText(ln, 256, yy);
+        g.fillStyle = col;
+        g.fillText(ln, 256, yy);
+      });
+    };
+    ['stk-text', 'stk-pos', 'stk-size', 'stk-color'].forEach((id) => {
+      const elx = document.getElementById(id);
+      if (elx) { elx.addEventListener('input', draw); elx.addEventListener('change', draw); }
+    });
+    draw();
+  };
+  img.onerror = () => toast('الصورة مش مقروءة');
+  img.src = url;
+}
+
+async function sendStickerData(data) {
+  if (!activeChat) return;
+  const { id, peerUid } = activeChat;
+  const msgRef = doc(collection(db, 'chats', id, 'messages'));
+  try {
+    await setDoc(doc(db, 'fileNotes', msgRef.id), {
+      data, name: 'sticker.png', mime: 'image/png', size: data.length, from: me.uid, chatId: id, members: chatMembers(peerUid), ts: serverTimestamp(),
+    });
+    await setDoc(msgRef, { from: me.uid, type: 'sticker', text: '', sticker: { fileId: msgRef.id }, ts: serverTimestamp() });
+    /* الستيكر اللي بيعمله بيتحفظ على جهازه، فمكتبته تفضل بعد الريلواد */
+    stkLibAdd(data);
+    await touchChat(id, peerUid, { lastMessage: '🎨 ستيكر', hasMedia: true, unread: { [peerUid]: increment(1) } });
+    notifyMessage(id, msgRef.id);
+    toast('الستيكر اتبعت');
+  } catch (e) {
+    toast('الستيكر مابعتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
+  }
+}
+
+function stickerBubble(m) {
+  const card = el('div', 'stk-wrap');
+  const img = el('img', 'stk-img');
+  img.alt = 'ستيكر';
+  card.appendChild(img);
+  const fid = (m.sticker || {}).fileId;
+  if (fid) {
+    getDoc(doc(db, 'fileNotes', fid)).then((snap) => {
+      const data = snap.exists() ? String(snap.data().data || '') : '';
+      if (data) img.src = data;
+    }).catch(() => {});
+  }
+  return card;
+}
+
+/* ---------------- لوحة الإعلانات والمثبتات ---------------- */
+async function openBoard(chatId) {
+  /* اللوحة بتتقرا من السيرفر مش من الكاش: getDoc بترجّع نسخة محلية ممكن تكون فاضية */
+  let docData = chatMeta || {};
+  try {
+    const snap = await getDocFromServer(doc(db, 'chats', chatId));
+    if (snap.exists()) docData = snap.data() || {};
+  } catch (e) {
+    try {
+      const snap2 = await getDoc(doc(db, 'chats', chatId));
+      if (snap2.exists()) docData = snap2.data() || {};
+    } catch (e2) {}
+  }
+  /* الإعلانات بقت رسايل من نوع board: مستند لوحده لكل إعلان. الحقل board على مستند
+     المحادثة كان بيتفضّى بشكل متقطع (مش عارفين مين بيمسحه)، والرسالة مالهاش نفس المشكلة. */
+  let boardMsgs = [];
+  try {
+    const bs = await getDocs(query(collection(db, 'chats', chatId, 'messages'), where('type', '==', 'board')));
+    bs.forEach((d) => {
+      const m = d.data() || {};
+      if (m.deleted) return;
+      boardMsgs.push({ id: d.id, ref: d.ref, title: m.title || '', text: m.text || '', by: m.from || '', at: (m.ts && m.ts.toMillis ? m.ts.toMillis() : 0) });
+    });
+  } catch (e) {}
+  const items = (docData.board || {});
+  const list = Object.keys(items).map((k) => ({ id: k, ...items[k] }))
+    .concat(boardMsgs)
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+  const pinned = docData.pinnedMessage;
+  const rows = list.length
+    ? list.map((it) => '<div class="board-item"><div class="board-title">' + esc(it.title || '') + '</div><div class="board-text">' + esc(it.text || '') + '</div><div class="board-meta">' + esc(it.byName || '') + ' · ' + esc(fmtTime(it.at)) + (it.by === me.uid ? ' <button class="board-del" type="button" data-id="' + esc(it.id) + '">حذف</button>' : '') + '</div></div>').join('')
+    : '<p class="muted small">مفيش إعلانات لسه.</p>';
+  const pinBlock = pinned && pinned.text
+    ? '<div class="board-item pinned"><div class="board-title">📌 مثبّت</div><div class="board-text">' + esc(pinned.text) + '</div></div>'
+    : '<p class="muted small">مفيش رسالة مثبتة.</p>';
+  openModal('لوحة الإعلانات والمثبتات', `
+    <label class="field"><span>عنوان الإعلان</span><input id="board-title" placeholder="مثال: ميعاد الخروجة"></label>
+    <label class="field"><span>نص الإعلان</span><input id="board-text" placeholder="التفاصيل"></label>
+    <div class="board-list">${rows}</div>
+    <div class="board-sep">المثبتات</div>
+    <div class="board-list">${pinBlock}</div>
+  `, 'انشر الإعلان', async () => {
+    const t = (document.getElementById('board-title').value || '').trim();
+    const x = (document.getElementById('board-text').value || '').trim();
+    if (!t && !x) return toast('اكتب عنوان أو نص');
+    try {
+      const key = 'b' + Date.now();
+      await addDoc(collection(db, 'chats', chatId, 'messages'), {
+        from: me.uid, type: 'board', title: t, text: x, ts: serverTimestamp(),
+        byName: (myProfile && myProfile.name) || '',
+      });
+      toast('الإعلان اتنشر');
+      closeModal();
+      setTimeout(() => openBoard(chatId), 300);
+    } catch (e) { toast('النشر ماحصلش'); }
+  });
+  document.querySelectorAll('.board-del').forEach((b) => b.addEventListener('click', async () => {
+    try {
+      const mid = b.dataset.id;
+      const isMsg = boardMsgs.some((x) => x.id === mid);
+      if (isMsg) await updateDoc(doc(db, 'chats', chatId, 'messages', mid), { deleted: true, text: '' });
+      else await updateDoc(doc(db, 'chats', chatId), new FieldPath('board', mid), null);
+      toast('اتحذف');
+      closeModal();
+      setTimeout(() => openBoard(chatId), 300);
+    } catch (e) { toast('الحذف ماحصلش'); }
+  }));
+}
+
+/* ---------------- اختصارات الكيبورد ---------------- */
+document.addEventListener('keydown', (ev) => {
+  const typing = (() => {
+    const el2 = document.activeElement;
+    return el2 && (el2.tagName === 'INPUT' || el2.tagName === 'TEXTAREA' || el2.isContentEditable);
+  })();
+  const meta = ev.ctrlKey || ev.metaKey;
+  // Esc: اقفل أي حاجة مفتوحة
+  if (ev.key === 'Escape') {
+    let closed = false;
+    const modal = document.getElementById('modal');
+    if (modal && !modal.hidden) { closeModal(); closed = true; }
+    const sheet = document.getElementById('attach-sheet');
+    if (sheet && !sheet.hidden) { closeSheets(); closed = true; }
+    const sv = document.getElementById('story-view');
+    if (sv && !sv.hidden) { closeStoryView(); closed = true; }
+    if (closed) { ev.preventDefault(); return; }
+  }
+  // Ctrl/Cmd+K: البحث
+  if (meta && (ev.key === 'k' || ev.key === 'K')) {
+    let si = document.getElementById('chat-search-input');
+    if (activeChat) {
+      const bar = document.getElementById('chat-search-bar');
+      if (bar && bar.hidden) { const btn = document.getElementById('chat-search-btn'); if (btn) btn.click(); }
+      si = document.getElementById('chat-search-input');
+    }
+    si = si || document.getElementById('search-input');
+    if (si) {
+      si.focus();
+      if (si.select) si.select();
+      si.classList.add('kb-focus');
+      setTimeout(() => si.classList.remove('kb-focus'), 1600);
+      ev.preventDefault();
+      toast('اكتب للبحث');
+    }
+    return;
+  }
+  // Ctrl/Cmd+Enter: ابعت
+  if (meta && ev.key === 'Enter') {
+    const b = document.getElementById('send-btn');
+    if (b && !b.hidden) { b.click(); ev.preventDefault(); }
+    return;
+  }
+  // Alt+↑ / Alt+↓: تنقّل بين المحادثات
+  if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !typing) {
+    const list = (allChats || []).filter((c) => !c.archived);
+    if (!list.length) return;
+    const cur = activeChat ? list.findIndex((c) => c.id === activeChat.id) : -1;
+    const next = ev.key === 'ArrowDown'
+      ? Math.min(list.length - 1, cur + 1)
+      : Math.max(0, cur <= 0 ? 0 : cur - 1);
+    const c = list[next];
+    if (c) {
+      ev.preventDefault();
+      try { openChatById(c.id); toast('فتحت: ' + (c.name || c.label || 'محادثة')); } catch (e) {}
+    }
+  }
+});
+
+/* ---------------- مشاركة الموقع المباشرة ---------------- */
+let liveLocTimer = null;
+let liveLocPeerUnsub = null;
+async function startLiveLocation(minutes) {
+  if (!activeChat) return;
+  const { id } = activeChat;
+  const push = async (pos) => {
+    const rec = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: Math.round(pos.coords.accuracy || 0),
+                  at: Date.now(), until: Date.now() + minutes * 60000, chatId: id, name: (myProfile && myProfile.name) || '' };
+    await setDoc(doc(db, 'users', me.uid), { liveLoc: rec }, { merge: true });
+    /* لازم نسجّل آخر تحديث عندنا كمان، وإلا الشريط يفضل يقول «قبل 0 ثانية» للأبد */
+    if (myProfile) myProfile.liveLoc = rec;
+  };
+  if (!navigator.geolocation) return toast('الجهاز مش بيدعم تحديد الموقع');
+  toast('بنحدد موقعك…');
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    try {
+      await push(pos);
+      toast('بتشارك موقعك مباشر لمدة ' + minutes + ' دقيقة');
+      renderLiveLocBar();
+      if (liveLocTimer) clearInterval(liveLocTimer);
+      liveLocTimer = setInterval(() => {
+        navigator.geolocation.getCurrentPosition(async (p2) => {
+          try { await push(p2); renderLiveLocBar(); } catch (e) {}
+        }, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+      }, 20000);
+      setTimeout(stopLiveLocation, minutes * 60000);
+    } catch (e) { toast('مش قادر أشارك الموقع'); }
+  }, () => { toast('محتاج إذن الموقع — افتحه من إعدادات المتصفح'); }, { enableHighAccuracy: true, timeout: 15000 });
+}
+
+async function stopLiveLocation() {
+  if (liveLocTimer) { clearInterval(liveLocTimer); liveLocTimer = null; }
+  /* الإيقاف بيمسح الإحداثيات من الوثيقة. زمان كان بيحطها صفر ويسيب lat/lon،
+     فأي حد يقدر يقرا الوثيقة كان لسه شايف آخر موقع. */
+  try { await setDoc(doc(db, 'users', me.uid), { liveLoc: deleteField() }, { merge: true }); } catch (e) {}
+  if (myProfile) { try { delete myProfile.liveLoc; } catch (e) {} }
+  renderLiveLocBar();
+  toast('وقفت مشاركة الموقع');
+}
+/* أي مشاركة عدّت مدتها بتتمسح أول ما التطبيق يفتح — التايمر مابيشتغلش والتطبيق مقفول */
+async function sweepExpiredLiveLoc() {
+  if (!me) return;
+  const snap = await getDoc(doc(db, 'users', me.uid)).catch(() => null);
+  const ll = snap && snap.exists() ? (snap.data().liveLoc || null) : null;
+  if (!ll) return;
+  if (!ll.until || Number(ll.until) <= Date.now()) {
+    try { await setDoc(doc(db, 'users', me.uid), { liveLoc: deleteField() }, { merge: true }); } catch (e) {}
+    if (myProfile) { try { delete myProfile.liveLoc; } catch (e) {} }
+    renderLiveLocBar();
+  }
+}
+window.__sweepExpiredLiveLoc = sweepExpiredLiveLoc;
+
+/* الإحداثيات جاية من الشبكة، مش من عندنا: لازم تتأكد إنها أرقام في المدى الصح
+   وتترمّز قبل ما تدخل لينك، وإلا أي نص غريب يتحوّل لباراميتر في اللينك. */
+function safeLatLon(lat, lon) {
+  const la = Number(lat), lo = Number(lon);
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) return null;
+  if (Math.abs(la) > 90 || Math.abs(lo) > 180) return null;
+  return { lat: la, lon: lo };
+}
+function mapsLink(lat, lon) {
+  const p = safeLatLon(lat, lon);
+  if (!p) return '';
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.lat.toFixed(6) + ',' + p.lon.toFixed(6));
+}
+function liveLocLink(lat, lon) { return mapsLink(lat, lon); }
+window.__mapsLink = mapsLink; window.__safeLatLon = safeLatLon;
+
+function renderLiveLocBar() {
+  let bar = document.getElementById('liveloc-bar');
+  const chat = activeChat || {};
+  const mine = (myProfile && myProfile.liveLoc) || null;
+  const peerLive = (window.__peerLiveLoc && window.__peerLiveLoc.chatId === chat.id) ? window.__peerLiveLoc : null;
+  const now = Date.now();
+  const mineOn = mine && mine.until > now && mine.chatId === chat.id;
+  const peerOn = peerLive && peerLive.until > now;
+  if (!mineOn && !peerOn) { if (bar) bar.hidden = true; return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'liveloc-bar';
+    bar.className = 'liveloc-bar';
+    document.body.appendChild(bar);
+  }
+  const data = mineOn ? mine : peerLive;
+  const ago = Math.max(0, Math.round((now - (data.at || now)) / 1000));
+  /* متأخر أكتر من دقيقة أو التطبيق في الخلفية = مفيش تحديث فعلي، فمابنسميهوش «مباشر» */
+  const stale = ago > 60;
+  const background = !!document.hidden;
+  const base = mineOn ? 'موقعك' : ((peerLive.name || 'الطرف التاني') + ' موقعه');
+  const who = (stale || background) ? ('آخر موقع معروف — ' + base) : (mineOn ? 'انت بتشارك موقعك مباشر' : ((peerLive.name || 'الطرف التاني') + ' بيشارك موقعه مباشر'));
+  const agoTxt = ago < 60 ? ('آخر تحديث قبل ' + ago + ' ثانية') : ('آخر تحديث قبل ' + Math.round(ago / 60) + ' دقيقة');
+  bar.innerHTML = '<span>📍 ' + esc(who) + (background ? ' · التطبيق في الخلفية' : '') + ' · ' + agoTxt + '</span>' +
+    '<button class="ll-open" type="button">افتح الخريطة</button>' +
+    (mineOn ? '<button class="ll-stop" type="button">إيقاف</button>' : '');
+  bar.hidden = false;
+  const o = bar.querySelector('.ll-open');
+  if (o) o.addEventListener('click', () => window.open(liveLocLink(data.lat, data.lon), '_blank'));
+  const st = bar.querySelector('.ll-stop');
+  if (st) st.addEventListener('click', () => stopLiveLocation());
+}
+
+/* الشريط بيتحدث كل ٥ ثواني عشان «آخر تحديث قبل N» يتحسب صح ويتحول لـ«آخر موقع معروف» */
+setInterval(() => {
+  try { if (document.getElementById('liveloc-bar')) renderLiveLocBar(); } catch (e) {}
+}, 5000);
+
+function watchPeerLiveLoc(uid) {
+  if (liveLocPeerUnsub) { liveLocPeerUnsub(); liveLocPeerUnsub = null; }
+  if (!uid) return;
+  liveLocPeerUnsub = onSnapshot(doc(db, 'users', uid), (s) => {
+    const d = s.exists() ? (s.data().liveLoc || null) : null;
+    window.__peerLiveLoc = d;
+    renderLiveLocBar();
+  }, () => {});
+}
+
+/* ---------------- منظم الخروجات: خروجة كرسالة، والرد عليها بـ«جاي / مش جاي» ---------------- */
+async function storyFromMessage(m) {
+  const text = String(m.text || '').trim();
+  let media = '', mime = '', kind = 'text';
+  try {
+    const fid = m.type === 'sticker' ? ((m.sticker || {}).fileId)
+      : m.type === 'album' ? (((m.album || [])[0] || {}).fileId)
+        : (m.file || {}).fileId;
+    if (fid) {
+      const snap = await getDoc(doc(db, 'fileNotes', fid));
+      if (snap.exists()) {
+        media = String(snap.data().data || '');
+        mime = String(snap.data().mime || '');
+        kind = mime.indexOf('video') === 0 ? 'video' : 'photo';
+      }
+    }
+  } catch (e) {}
+  addStory({ title: text.slice(0, 40), text: text.length > 40 ? text : '', media, mime, kind });
+}
+
+function outingComposer() {
+  const today = new Date();
+  const iso = (d) => d.toISOString().slice(0, 10);
+  openModal('منظم خروجات', `
+    <label class="field"><span>اسم الخروجة</span><input id="out-title" placeholder="مثال: عشاء الجمعة"></label>
+    <label class="field"><span>التاريخ</span><input id="out-date" type="date" value="${iso(today)}"></label>
+    <label class="field"><span>الوقت</span><input id="out-time" type="time" value="20:00"></label>
+    <label class="field"><span>المكان</span><input id="out-place" placeholder="اسم المكان أو اللينك"></label>
+    <label class="field"><span>ملاحظات</span><input id="out-notes" placeholder="أي تفاصيل"></label>
+  `, 'ابعت الخروجة', async () => {
+    const title = (document.getElementById('out-title').value || '').trim();
+    if (!title) return toast('اكتب اسم الخروجة');
+    const date = document.getElementById('out-date').value || '';
+    const time = document.getElementById('out-time').value || '';
+    const place = (document.getElementById('out-place').value || '').trim();
+    const notes = (document.getElementById('out-notes').value || '').trim();
+    closeModal();
+    await sendOuting({ title, date, time, place, notes });
+  });
+}
+
+async function sendOuting(o) {
+  if (!activeChat) return;
+  const { id, peerUid } = activeChat;
+  const msgRef = doc(collection(db, 'chats', id, 'messages'));
+  try {
+    await setDoc(msgRef, { from: me.uid, type: 'outing', text: '', outing: o, ts: serverTimestamp() });
+    await touchChat(id, peerUid, { lastMessage: '📅 خروجة: ' + o.title, unread: { [peerUid]: increment(1) } });
+    notifyMessage(id, msgRef.id);
+    toast('الخروجة اتبعتت');
+  } catch (e) {
+    toast('الخروجة مابعتتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
+  }
+}
+
+function outingBubble(m) {
+  const o = m.outing || {};
+  const card = el('div', 'outing-card');
+  card.appendChild(el('div', 'outing-title', '📅 ' + (o.title || 'خروجة')));
+  const when = [o.date, o.time].filter(Boolean).join(' — ');
+  if (when) card.appendChild(el('div', 'outing-when', when));
+  if (o.place) card.appendChild(el('div', 'outing-place', '📍 ' + o.place));
+  if (o.notes) card.appendChild(el('div', 'outing-notes', o.notes));
+  const yes = ((m.reactions || {})['👍'] || []).length;
+  const no = ((m.reactions || {})['👎'] || []).length;
+  const row = el('div', 'outing-row');
+  const by = el('button', 'outing-btn', 'أنا جاي' + (yes ? ' (' + yes + ')' : ''));
+  by.type = 'button';
+  const bn = el('button', 'outing-btn', 'مش جاي' + (no ? ' (' + no + ')' : ''));
+  bn.type = 'button';
+  const msgRef = doc(db, 'chats', activeChat.id, 'messages', m.id);
+  by.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const mine = ((m.reactions || {})['👍'] || []).indexOf(me.uid) >= 0;
+    try { await updateDoc(msgRef, new FieldPath('reactions', '👍'), mine ? arrayRemove(me.uid) : arrayUnion(me.uid)); toast(mine ? 'اتشال' : 'اتسجل إنك جاي'); }
+    catch (e) { toast('ماحصلش'); }
+  });
+  bn.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const mine = ((m.reactions || {})['👎'] || []).indexOf(me.uid) >= 0;
+    try { await updateDoc(msgRef, new FieldPath('reactions', '👎'), mine ? arrayRemove(me.uid) : arrayUnion(me.uid)); toast(mine ? 'اتشال' : 'اتسجل إنك مش جاي'); }
+    catch (e) { toast('ماحصلش'); }
+  });
+  row.appendChild(by); row.appendChild(bn);
+  card.appendChild(row);
+  return card;
+}
+
 function inlineFileBubble(m) {
   const f = m.file || {};
   const name = f.name || m.text || 'ملف';
@@ -2196,14 +6316,15 @@ function inlineFileBubble(m) {
         if (mime.startsWith('image')) {
           const img = el('img', 'inline-img'); img.src = d; img.alt = name;
           card.replaceChild(img, thumb);
-          col.remove(); card.removeChild(btn);
+          col.remove();   // the button lives inside col, so it goes with it
         } else if (mime.startsWith('video')) {
           // a clip recorded in the app plays here, not in another tab
           const v = el('video', 'inline-video');
-          v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.src = d;
+          v.controls = true; v.playsInline = true; v.preload = dataSaver ? 'none' : 'metadata'; v.src = d;
           v.style.maxWidth = '100%'; v.style.borderRadius = '12px';
           card.replaceChild(v, thumb);
-          col.remove(); card.removeChild(btn);
+          col.remove();
+          attachVideoSpeed(v);
         } else {
           const a = el('a', 'drive-btn', 'افتح الملف');
           a.href = d; a.download = name; a.target = '_blank'; a.rel = 'noopener';
@@ -2233,9 +6354,10 @@ function inlineFileBubble(m) {
   col.appendChild(el('div', 'drive-meta', (fmtSize(f.size) ? fmtSize(f.size) + ' · ' : '') + (mime || 'ملف')));
   if (mime.startsWith('video') && f.data) {
     const v = el('video', 'inline-video');
-    v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.src = f.data;
+    v.controls = true; v.playsInline = true; v.preload = dataSaver ? 'none' : 'metadata'; v.src = f.data;
     v.style.maxWidth = '100%'; v.style.borderRadius = '12px';
     card.replaceChild(v, thumb);
+    attachVideoSpeed(v);
     card.appendChild(col);
     return card;
   }
@@ -2266,13 +6388,28 @@ function driveBubble(m) {
 }
 
 $('#attach-btn').addEventListener('click', () => $('#file-input').click());
-$('#file-input').addEventListener('change', async (ev) => {
+if (document.getElementById('send-contact-row')) document.getElementById('send-contact-row').addEventListener('click', () => { closeSheets(); openContactPicker(); });
+const albumInput = document.getElementById('album-input');
+if (albumInput) albumInput.addEventListener('change', (ev) => {
+  const fs = Array.from(ev.target.files || []);
+  ev.target.value = '';
+  closeSheets();
+  sendAlbum(fs);
+});
+$('#file-input').addEventListener('change', (ev) => {
   const f = ev.target.files && ev.target.files[0];
   ev.target.value = '';
-  await sendFileBlob(f);
+  previewThenSend(f);
 });
 
-async function sendFileBlob(f) {
+/* the name follows the bytes: a PNG stays .png, a re-encoded photo becomes .jpg */
+function imageName(name, mime) {
+  const base = String(name || 'صورة').replace(/\.[A-Za-z0-9]+$/, '');
+  const ext = mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.jpg';
+  return base + ext;
+}
+
+async function sendFileBlob(f, caption) {
   if (!f || !activeChat) return;
   const { id, peerUid } = activeChat;
   const isImg = String(f.type || '').startsWith('image/');
@@ -2285,26 +6422,71 @@ async function sendFileBlob(f) {
     }
     rememberContact(peerUid);
     const msgRef = doc(collection(db, 'chats', id, 'messages'));
-    // payload first, for the same reason as a voice note
-    await setDoc(doc(db, 'fileNotes', msgRef.id), {
-      data, name: f.name, mime, size: Number(f.size || 0), from: me.uid, chatId: id, members: chatMembers(peerUid), ts: serverTimestamp(),
-    });
+    /* an image keeps its bytes in the message itself, so the other side sees a picture straight away
+       instead of a file card it has to open. Everything else still gets its own payload document. */
+    const name = isImg ? imageName(f.name, mime) : f.name;
+    if (!isImg) {
+      // payload first, for the same reason as a voice note
+      await setDoc(doc(db, 'fileNotes', msgRef.id), {
+        data, name, mime, size: Number(f.size || 0), from: me.uid, chatId: id, members: chatMembers(peerUid), ts: serverTimestamp(),
+      });
+    }
     try {
       await setDoc(msgRef, {
-        from: me.uid, type: 'file', text: f.name,
-        file: { name: f.name, mime, size: Number(f.size || 0), fileId: msgRef.id },
+        from: me.uid, type: 'file', text: (caption && String(caption).trim()) || (isImg ? '' : name),
+        file: isImg
+          ? { name, mime, size: Number(f.size || 0), data }
+          : { name, mime, size: Number(f.size || 0), fileId: msgRef.id },
         ts: serverTimestamp(),
       });
     } catch (e) {
-      await deleteDoc(doc(db, 'fileNotes', msgRef.id)).catch(() => {});
+      if (!isImg) await deleteDoc(doc(db, 'fileNotes', msgRef.id)).catch(() => {});
       throw e;
     }
-    await touchChat(id, peerUid, { lastMessage: '📎 ' + f.name, unread: { [peerUid]: increment(1) } });
+    await touchChat(id, peerUid, { lastMessage: (isImg ? '🖼 ' : '📎 ') + ((caption && String(caption).trim()) || name), hasMedia: true, unread: { [peerUid]: increment(1) } });
     notifyMessage(id, msgRef.id);
     toast('اتبعت');
   } catch (e) {
     console.error('inline file', e);
     toast('الملف مابعتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
+  }
+}
+
+/* Nothing leaves the device until the user has seen it: a preview with a caption, then send. */
+function previewThenSend(f) {
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  const isImg = String(f.type || '').startsWith('image/');
+  const isVid = String(f.type || '').startsWith('video/');
+  const media = isImg
+    ? '<img src="' + url + '" alt="" style="max-width:100%;max-height:42vh;border-radius:12px;display:block;margin:0 auto 10px">'
+    : isVid
+      ? '<video src="' + url + '" controls playsinline style="max-width:100%;max-height:42vh;border-radius:12px;display:block;margin:0 auto 10px"></video>'
+      : '<p class="muted small">' + esc(f.name) + ' — ' + esc(fmtSize(f.size) || '') + '</p>';
+  const tooBig = Number(f.size || 0) > 500000;
+  const sizeLine = '<p class="muted small file-size-line">الحجم: ' + esc(fmtSize(f.size) || '؟') +
+    (isImg ? ' — هيتصغّر تلقائيًا قبل الإرسال' : '') +
+    (tooBig ? ' — أكبر من حد الشات (٥٠٠ كيلو) فمش هينفع يتبعت' : '') + '</p>';
+  openModal('ابعت الملف؟',
+    media + sizeLine +
+    '<label class="field"><span>كابشن (اختياري)</span><input id="preview-caption" type="text" maxlength="300" placeholder="اكتب حاجة مع الملف"></label>',
+    'إرسال', async () => {
+      const cap = (document.getElementById('preview-caption') || {}).value || '';
+      closeModal();
+      URL.revokeObjectURL(url);
+      await sendFileBlob(f, cap);
+    });
+  if (tooBig) {
+    const ok = document.getElementById('modal-ok');
+    if (ok) {
+      ok.disabled = true;
+      ok.setAttribute('aria-disabled', 'true');
+      ok.textContent = 'الملف كبير';
+      ok.style.opacity = '.5';
+      ok.style.pointerEvents = 'none';
+    }
+    const hint = document.querySelector('.file-size-line');
+    if (hint) hint.innerHTML += '<br><b>لازم تصغّر الملف أو تختار ملف تاني قبل الإرسال.</b>';
   }
 }
 
@@ -2316,7 +6498,7 @@ if ($('#cam-photo-row')) $('#cam-photo-row').addEventListener('click', () => { c
 if ($('#cam-photo')) $('#cam-photo').addEventListener('change', async (ev) => {
   const f = ev.target.files && ev.target.files[0];
   ev.target.value = '';
-  if (f) await sendFileBlob(f);
+  if (f) previewThenSend(f);
 });
 
 async function recordCameraVideo() {
@@ -2365,7 +6547,7 @@ async function recordCameraVideo() {
       if (blob.size < 2000) return toast('الفيديو قصير أوي');
       if (blob.size > CAM_VIDEO_MAX_BYTES) return toast('الفيديو طويل — خليه أقصر من ١٠ ثواني');
       const file = new File([blob], 'فيديو-' + Date.now() + '.webm', { type: 'video/webm' });
-      await sendFileBlob(file);
+      previewThenSend(file);
     }, { once: true });
     try { rec.stop(); } catch (e) { teardown(); }
   }
@@ -2374,16 +6556,62 @@ async function recordCameraVideo() {
 }
 if ($('#cam-video-row')) $('#cam-video-row').addEventListener('click', () => { closeSheets(); openInAppCamera('video'); });
 
+/* Presence is a heartbeat, not a flag: the app says it is here every 20 seconds while it is
+   visible, and anything older than 70 seconds counts as offline. A crashed tab, a lost network or
+   a locked screen therefore goes offline by itself instead of staying «متصل» forever. */
+const PRESENCE_BEAT_MS = 60000;
+const PRESENCE_FRESH_MS = 130000;
 let presenceTimer = null;
+let chatPresenceHidden = {};   // مين خبّى آخر ظهوره في المحادثة الحالية
+
+function lastSeenMs(p) {
+  const v = p && p.lastSeen;
+  if (!v) return 0;
+  if (typeof v === 'number') return v;
+  if (v.toMillis) return v.toMillis();
+  if (v.seconds) return v.seconds * 1000;
+  return 0;
+}
+function isOnlineNow(p) {
+  if (!p || !p.online) return false;
+  const at = lastSeenMs(p);
+  return !!at && (Date.now() - at) < PRESENCE_FRESH_MS;
+}
+function fmtLastSeen(p) {
+  const at = lastSeenMs(p);
+  if (!at) return 'آخر ظهور غير معروف';
+  const d = new Date(at);
+  const now = new Date();
+  const time = d.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+  const sameDay = d.toDateString() === now.toDateString();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (sameDay) return 'آخر ظهور الساعة ' + time;
+  if (d.toDateString() === y.toDateString()) return 'آخر ظهور أمس ' + time;
+  return 'آخر ظهور ' + d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' }) + ' ' + time;
+}
+function presenceLabel(p) { return isOnlineNow(p) ? 'متصل دلوقتي' : fmtLastSeen(p); }
+window.__presenceLabel = presenceLabel;
+
 function setPresence(on) {
-  clearTimeout(presenceTimer);
+  clearInterval(presenceTimer);
   const write = (v) => saveProfile(me.uid, { online: v, lastSeen: serverTimestamp() }).catch(() => {});
-  if (on) { write(true); presenceTimer = setInterval(() => write(true), 45000); }
+  if (on) { write(true); presenceTimer = setInterval(() => write(true), PRESENCE_BEAT_MS); }
   else { write(false); }
 }
 document.addEventListener('visibilitychange', () => {
   if (!me) return;
-  saveProfile(me.uid, { online: !document.hidden, lastSeen: serverTimestamp() }).catch(() => {});
+  if (!document.hidden) { try { if (lockDue()) showLock(); } catch (e) {} }
+  if (document.hidden) { clearInterval(presenceTimer); saveProfile(me.uid, { online: false, lastSeen: serverTimestamp() }).catch(() => {}); }
+  else { setPresence(true); }
+});
+window.addEventListener('pagehide', () => {
+  if (!me) return;
+  clearInterval(presenceTimer);
+  saveProfile(me.uid, { online: false, lastSeen: serverTimestamp() }).catch(() => {});
+});
+window.addEventListener('beforeunload', () => {
+  if (!me) return;
+  saveProfile(me.uid, { online: false, lastSeen: serverTimestamp() }).catch(() => {});
 });
 
 /* ------------------------------------------------------------------ calls */
@@ -2646,7 +6874,7 @@ function setCallAvatar(peer) {
 // push Worker can find it. Re-sent on every launch, so a rotated token replaces the old one.
 window.__pushDiag = async (note) => {
   const u = auth.currentUser;
-  if (!u) return;
+  if (!u || me?.uid !== u.uid || deviceSession?.leaving) return;
   const bridge = !!(window.NativeBridge || window.NativePush);
   let got = '';
   try { got = window.NativePush && window.NativePush.getToken ? (window.NativePush.getToken() || '') : ''; } catch (e) { got = 'ERR ' + e; }
@@ -2668,7 +6896,7 @@ window.__setPushToken = async (tok, force) => {
   if (tok) window.__fcmToken = tok;
   const u = auth.currentUser;
   const t = tok || window.__fcmToken || (window.NativePush && window.NativePush.getToken ? window.NativePush.getToken() : '');
-  if (!u || !t) return;
+  if (!u || !t || me?.uid !== u.uid || deviceSession?.leaving) return;
   if (!force && window.__pushTokenSaved === t) return;
   try {
     await setDoc(doc(db, 'users', u.uid, 'private', 'me'), { pushToken: t, pushTokenAt: Date.now() }, { merge: true });
@@ -3045,6 +7273,52 @@ $('#flip-btn').addEventListener('click', async () => {
   }
 });
 
+/* ---------- مشاركة الشاشة: بتبدّل مسار الفيديو بنفس الاتصال، من غير ما المكالمة تقع ---------- */
+let screenTrack = null, camTrackBeforeShare = null;
+async function startScreenShare() {
+  if (!pc) return toast('مفيش مكالمة شغالة');
+  if (screenTrack) return stopScreenShare();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    return toast('المتصفح ده مابيدعمش مشاركة الشاشة');
+  }
+  try {
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const t = s.getVideoTracks()[0];
+    if (!t) return;
+    screenTrack = t;
+    const sender = pc.getSenders().find((x) => x.track && x.track.kind === 'video')
+      || (pc.getSenders().find((x) => x.track && x.track.kind === 'audio') ? null : null);
+    const camNow = localStream ? localStream.getVideoTracks()[0] : null;
+    camTrackBeforeShare = camNow || null;
+    if (sender) await sender.replaceTrack(t);
+    else if (pc) pc.addTrack(t, s);
+    if (localStream && camNow) { camNow.enabled = false; }
+    const lv = $('#local-video');
+    if (lv) lv.srcObject = s;
+    $('#share-screen-btn').classList.add('off');
+    toast('بتشارك شاشتك — دوس تاني عشان توقف');
+    t.addEventListener('ended', () => { stopScreenShare(); });
+  } catch (e) {
+    toast('مشاركة الشاشة اتلغت');
+  }
+}
+async function stopScreenShare() {
+  if (!screenTrack) return;
+  try { screenTrack.stop(); } catch (e) {}
+  screenTrack = null;
+  try {
+    const sender = pc ? pc.getSenders().find((x) => x.track && x.track.kind === 'video') : null;
+    if (sender && camTrackBeforeShare) await sender.replaceTrack(camTrackBeforeShare);
+    if (camTrackBeforeShare) camTrackBeforeShare.enabled = !camOff;
+  } catch (e) {}
+  const lv = $('#local-video');
+  if (lv && localStream) lv.srcObject = localStream;
+  const b = $('#share-screen-btn');
+  if (b) b.classList.remove('off');
+  toast('مشاركة الشاشة وقفت');
+}
+if ($('#share-screen-btn')) $('#share-screen-btn').addEventListener('click', () => { startScreenShare(); });
+
 /* Android shell hooks */
 window.dchatOnResume = () => { if (me) saveProfile(me.uid, { online: true, lastSeen: serverTimestamp() }).catch(() => {}); };
 window.dchatOnPause = () => { if (me) saveProfile(me.uid, { online: false, lastSeen: serverTimestamp() }).catch(() => {}); };
@@ -3094,7 +7368,61 @@ if ($('#install-btn')) $('#install-btn').addEventListener('click', doInstall);
 if ($('#install-help-close')) $('#install-help-close').addEventListener('click', () => { $('#install-help').hidden = true; });
 refreshInstallButton();
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+/* ---------- تحديث التطبيق: بانر «في نسخة جديدة» بدل ما المستخدم يفضل على نسخة قديمة ---------- */
+function showUpdateBanner(remoteV) {
+  let bar = document.getElementById('update-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'update-bar';
+    bar.className = 'update-bar';
+    bar.innerHTML = '<span class="ub-txt">في نسخة جديدة من التطبيق</span>' +
+      '<button id="update-now" class="ub-btn" type="button">تحديث</button>' +
+      '<button id="update-later" class="ub-x" type="button" aria-label="بعدين">✕</button>';
+    document.body.appendChild(bar);
+    const go = document.getElementById('update-now');
+    if (go) go.addEventListener('click', async () => {
+      go.textContent = 'بنحدّث…';
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) await reg.update();
+      } catch (e) {}
+      location.reload();
+    });
+    const later = document.getElementById('update-later');
+    if (later) later.addEventListener('click', () => { bar.hidden = true; });
+  }
+  bar.hidden = false;
+  window.__updateReady = remoteV || true;
+}
+window.__showUpdateBanner = showUpdateBanner;
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+  try {
+    const _hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (_hadController) showUpdateBanner('sw'); });
+  } catch (e) {}
+  const myV = (() => {
+    const sc = [...document.querySelectorAll('script[src*="app.js"]')].pop();
+    const m = sc && sc.src.match(/app\.js\?v=(\d+)/);
+    return m ? Number(m[1]) : 0;
+  })();
+  const checkUpdate = async () => {
+    try {
+      const r = await fetch('/index.html?ts=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) return;
+      const html = await r.text();
+      const m = html.match(/app\.js\?v=(\d+)/);
+      if (!m) return;
+      const live = Number(m[1]);
+      if (myV && live > myV) showUpdateBanner(live);
+    } catch (e) {}
+  };
+  window.__checkUpdate = checkUpdate;
+  setTimeout(checkUpdate, 12000);
+  setInterval(checkUpdate, 120000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+}
 
 
 /* --------------------------------------------------- batch 3: quick replies + vanishing messages */
@@ -3152,7 +7480,7 @@ function exportChat() {
     const who = m.from === me.uid ? 'أنا' : peer;
     let body = '';
     if (m.deleted) body = '— رسالة محذوفة —';
-    else if (m.type === 'location') body = '📍 موقع: https://maps.google.com/?q=' + m.lat + ',' + m.lon;
+    else if (m.type === 'location') body = '📍 موقع: ' + (mapsLink(m.lat, m.lon) || 'الموقع مش متاح');
     else if (m.type === 'audio') body = '🎤 رسالة صوتية';
     else if (m.type === 'drive') body = '📎 ' + (m.fileName || 'ملف');
     else body = String(m.text || '');
@@ -3245,6 +7573,8 @@ function toggleSheet(id) {
   const willOpen = el.hidden;
   closeSheets();
   el.hidden = !willOpen;
+  /* لو أي قايمة عليها display:none مكتوب في التاج، شيله وقت الفتح وإلا مش هتظهر */
+  try { el.style.display = willOpen ? '' : 'none'; } catch (e) {}
 }
 document.addEventListener('click', (ev) => {
   const t = ev.target;
@@ -3256,13 +7586,13 @@ if ($('#home-more-btn')) $('#home-more-btn').addEventListener('click', (ev) => {
   const mk = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'ctx-row'; b.innerHTML = '<span>' + label + '</span>'; b.onclick = () => { tgClosePanels(); fn(); }; return b; };
   rows.push(mk('محادثة جديدة', () => { const b = document.getElementById('new-chat-btn'); if (b) b.click(); }));
   rows.push(mk('جروب جديد', () => { const b = document.getElementById('new-group-row'); if (b) b.click(); }));
+  rows.push(mk('قناة جديدة', () => { closeSheets(); openNewChannel(); }));
   rows.push(mk('الرسائل المحفوظة', () => { const b = document.getElementById('saved-btn'); if (b) b.click(); }));
   rows.push(mk('الأرشيف', () => { const b = document.getElementById('archive-btn'); if (b) b.click(); }));
   rows.push(mk('سجل المكالمات', () => { const b = document.getElementById('home-calllog'); if (b) b.click(); }));
   tgDropdown(rows, ev.currentTarget);
 });
 if ($('#chat-menu-btn')) $('#chat-menu-btn').addEventListener('click', (ev) => { ev.stopPropagation(); toggleSheet('chat-menu'); });
-if ($('#pin-btn')) $('#pin-btn').addEventListener('click', (ev) => { ev.stopPropagation(); toggleSheet('attach-menu'); });
 document.querySelectorAll('.sheet-row[data-for]').forEach((row) => {
   row.addEventListener('click', () => {
     const target = document.getElementById(row.dataset.for);
@@ -3311,7 +7641,42 @@ async function peaksFor(src) {
   }
 }
 
-function voiceBubble(m) {
+/* ---------- مين سمع الفويس: بيتسجل على وثيقة المحادثة لأن الرسالة نفسها للساند بس ---------- */
+const voiceHeardDone = new Set();
+async function markVoiceHeard(m, midIn) {
+  if (!activeChat || !m) return;
+  const mid = String(midIn || m.id || '');
+  if (!mid) return;
+  if (m.from === me.uid) return;
+  const key = mid + ':' + me.uid;
+  if (voiceHeardDone.has(key)) return;
+  const already = chatMeta && chatMeta.voiceHeard && chatMeta.voiceHeard[mid] && chatMeta.voiceHeard[mid][me.uid];
+  if (already) { voiceHeardDone.add(key); return; }
+  voiceHeardDone.add(key);
+  const ref = doc(db, 'chats', activeChat.id);
+  try { await updateDoc(ref, new FieldPath('voiceHeard', mid, me.uid), Date.now()); }
+  catch (e) {
+    // the field may not exist yet — create the map, then the leaf
+    try { await setDoc(ref, { voiceHeard: { [mid]: { [me.uid]: Date.now() } } }, { merge: true }); }
+    catch (e2) { voiceHeardDone.delete(key); }
+  }
+}
+window.__markVoiceHeard = markVoiceHeard;
+
+function voiceHeardLine(m, midIn) {
+  if (!m || m.from !== me.uid) return null;
+  const meta = chatMeta || {};
+  const _mid = String(midIn || m.id || '');
+  if (!_mid) return null;
+  const heardMap = (meta.voiceHeard && meta.voiceHeard[_mid]) || {};
+  const others = (meta.members || []).filter((u) => u && u !== me.uid);
+  if (!others.length) return null;
+  const n = others.filter((u) => heardMap[u]).length;
+  const d = el('div', 'vn-heard', n ? ('سمعها ' + n + ' من ' + others.length) : 'لسه محدش سمعها');
+  return d;
+}
+
+function voiceBubble(m, midIn) {
   const wrap = el('div', 'voice-note');
   const btn = el('button', 'vn-play', '');
   btn.type = 'button';
@@ -3325,6 +7690,8 @@ function voiceBubble(m) {
   speed.setAttribute('aria-label', 'سرعة التشغيل');
   mid.appendChild(wave);
   wrap.appendChild(btn); wrap.appendChild(mid); wrap.appendChild(dur); wrap.appendChild(speed);
+  const _heard = voiceHeardLine(m, midIn);
+  if (_heard) wrap.appendChild(_heard);
   let rate = 1;
   speed.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -3351,6 +7718,8 @@ function voiceBubble(m) {
       paint(Math.min(1, audio.currentTime / d));
       dur.textContent = fmtSecs(Math.round(audio.currentTime)) + ' / ' + fmtSecs(Math.round(d));
     });
+    audio.addEventListener('playing', () => { try { markVoiceHeard(m, midIn); } catch (e) {} });
+    audio.addEventListener('timeupdate', () => { if (audio.currentTime > 0) { try { markVoiceHeard(m, midIn); } catch (e) {} } });
     audio.addEventListener('ended', () => { btn.textContent = '▶'; btn.classList.remove('playing'); paint(1); dur.textContent = fmtSecs(Number(m.secs) || 0); });
     audio.addEventListener('pause', () => { btn.textContent = '▶'; btn.classList.remove('playing'); });
   };
@@ -3654,6 +8023,7 @@ if ($('#perms-done')) {
   $('#perms-done').addEventListener('click', () => {
     try { localStorage.setItem('permsDone', '1'); } catch (e) {}
     show(me ? '#screen-home' : '#screen-auth');
+    if (me) handleAppEntryLink(me.uid);
   });
 }
 document.querySelectorAll('.perm-retry').forEach((b) => {
@@ -3753,8 +8123,9 @@ function groupCandidates() {
 
 function openNewGroup() {
   const people = groupCandidates();
-  if (!people.length) return toast('محتاج حد في المحادثات الأول');
-  const rows = people.map((u) => '<label class="pick-row"><input type="checkbox" value="' + esc(u) + '"><span data-uid="' + esc(u) + '">عضو</span></label>').join('');
+  const rows = people.length
+    ? people.map((u) => '<label class="pick-row"><input type="checkbox" value="' + esc(u) + '"><span data-uid="' + esc(u) + '">عضو</span></label>').join('')
+    : '<p class="muted small">تقدر تعمل القناة لوحدك دلوقتي، وتضيف مشتركين بعدين من المحادثات.</p>';
   openModal('جروب جديد', '<label class="field"><span>اسم الجروب</span><input id="group-name" placeholder="اسم الجروب" maxlength="60"></label><div class="pick-list">' + rows + '</div>', 'اعمل الجروب', async () => {
     const name = (($('#group-name') || {}).value || '').trim();
     const ids = Array.from(document.querySelectorAll('.pick-row input:checked')).map((i) => i.value);
@@ -3767,6 +8138,45 @@ function openNewGroup() {
     const n = document.querySelector('.pick-row span[data-uid="' + u + '"]');
     if (n) n.textContent = pr.name || prettyPhone(pr.phone) || 'عضو';
   }).catch(() => {}));
+}
+
+function openNewChannel() {
+  const people = groupCandidates();
+  const rows = people.length
+    ? people.map((u) => '<label class="pick-row"><input type="checkbox" value="' + esc(u) + '"><span data-uid="' + esc(u) + '">عضو</span></label>').join('')
+    : '<p class="muted small">تقدر تعمل القناة لوحدك دلوقتي، وتضيف مشتركين بعدين من المحادثات.</p>';
+  openModal('قناة جديدة',
+    '<label class="field"><span>اسم القناة</span><input id="channel-name" placeholder="اسم القناة" maxlength="60"></label>' +
+    '<p class="muted small">في القناة انت اللي بتنشر بس، والباقي بيقرا. تقدر تضيف مشتركين من اللي كلمتهم.</p>' +
+    '<div class="pick-list">' + rows + '</div>',
+    'اعمل القناة', async () => {
+      const name = ((document.getElementById('channel-name') || {}).value || '').trim();
+      const ids = Array.from(document.querySelectorAll('.pick-row input:checked')).map((i) => i.value);
+      if (!name) return toast('اكتب اسم للقناة');
+      closeModal();
+      await createChannel(name, ids);
+    });
+  people.forEach((u) => loadProfile(u).then((pr) => {
+    const n = document.querySelector('.pick-row span[data-uid="' + u + '"]');
+    if (n) n.textContent = pr.name || prettyPhone(pr.phone) || 'عضو';
+  }).catch(() => {}));
+}
+
+async function createChannel(name, ids) {
+  try {
+    const ref = doc(collection(db, 'chats'));
+    const members = groupMembers(ids);
+    await setDoc(ref, {
+      type: 'group', channel: true, owner: me.uid, name, members, admins: [me.uid],
+      createdBy: me.uid, createdAt: serverTimestamp(), lastAt: serverTimestamp(),
+      lastMessage: 'قناة جديدة', photo: '',
+    });
+    toast('القناة اتعملت');
+    openChat(ref.id, null, name, { isGroup: true, members, channel: true, owner: me.uid });
+  } catch (e) {
+    console.error('create channel', e);
+    toast('القناة ماعملتش (' + ((e && (e.code || e.message)) || 'خطأ') + ')');
+  }
 }
 
 async function createGroup(name, ids) {
@@ -3785,32 +8195,120 @@ async function createGroup(name, ids) {
   }
 }
 
-async function openGroupInfo() {
+async function openChatInfo() {
   if (!activeChat || !activeChat.isGroup) return;
-  const members = groupMembers(activeChat.members || []);
-  const rows = members.map((u) => '<div class="pick-row"><span data-gm="' + esc(u) + '">' + (u === me.uid ? 'أنا' : 'عضو') + '</span></div>').join('');
-  openModal('بيانات الجروب', '<label class="field"><span>اسم الجروب</span><input id="group-rename" value="' + esc(activeChat.label || '') + '" maxlength="60"></label><div class="group-pill">' + members.length + ' أعضاء</div><div class="pick-list">' + rows + '</div>', 'حفظ', async () => {
-    const nm = (($('#group-rename') || {}).value || '').trim();
-    if (!nm || nm === activeChat.label) return;
-    try {
-      await updateDoc(doc(db, 'chats', activeChat.id), { name: nm });
-      activeChat.label = nm;
-      $('#peer-name').textContent = nm;
-      toast('الاسم اتغير');
-    } catch (e) { toast('الاسم ماغيرش'); }
+  const chatId = activeChat.id;
+  let c = { id: chatId, name: activeChat.label || '', members: activeChat.members || [], channel: !!activeChat.isChannel, owner: activeChat.owner || null };
+  try {
+    const snap = await getDoc(doc(db, 'chats', chatId));
+    if (snap.exists()) c = Object.assign(c, snap.data());
+  } catch (e) {}
+  const isChannel = !!c.channel;
+  const manager = isCommunityManager(c);
+  const admins = Array.isArray(c.admins) ? c.admins.filter(Boolean) : (c.owner ? [c.owner] : []);
+  const members = groupMembers(c.members || []);
+  const kind = isChannel ? 'القناة' : 'الجروب';
+  openModal(isChannel ? 'بيانات القناة' : 'بيانات الجروب',
+    (manager ? '<label class="field"><span>اسم ' + kind + '</span><input id="chat-info-name" value="' + esc(c.name || '') + '" maxlength="60"></label>' : '') +
+    '<div class="group-pill">' + members.length + (isChannel ? ' مشترك' : ' عضو') + '</div>' +
+    '<div id="chat-info-list" class="pick-list"><p class="muted small">بجيب الأعضاء…</p></div>' +
+    (manager ? '<button class="btn ghost" id="chat-info-add" type="button" style="margin-top:10px">إضافة عضو</button>' : '') +
+    (manager ? '<button class="btn ghost" id="chat-info-invite" type="button" style="margin-top:8px">دعوة انضمام</button>' : '') +
+    (c.owner !== me.uid ? '<button class="btn ghost" id="chat-info-leave" type="button" style="margin-top:8px">خروج من ' + kind + '</button>' : ''),
+    'تمام', async () => {
+      if (!manager) return closeModal();
+      const nm = (($('#chat-info-name') || {}).value || '').trim();
+      if (!nm || nm === (c.name || '')) return closeModal();
+      try {
+        await updateDoc(doc(db, 'chats', chatId), { name: nm });
+        if (activeChat && activeChat.id === chatId) { activeChat.label = nm; $('#peer-name').textContent = nm; }
+        toast('الاسم اتغير');
+      } catch (e) { toast('الاسم ماغيرش — تغيير الاسم للمشرفين بس'); }
+      closeModal();
+    });
+  $('#modal').dataset.surface = 'chat-info';
+  const host = $('#chat-info-list');
+  if (!host) return;
+  host.replaceChildren();
+  for (const uid of members) {
+    const row = el('div', 'pick-row');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:nowrap';
+    const nameSpan = el('span', '', uid === me.uid ? 'أنا' : 'عضو');
+    nameSpan.style.cssText = 'flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    loadProfile(uid).then((pr) => { nameSpan.textContent = (pr && (pr.name || prettyPhone(pr.phone))) || (uid === me.uid ? 'أنا' : 'عضو'); }).catch(() => {});
+    row.append(nameSpan);
+    if (admins.indexOf(uid) >= 0) { const tag = el('span', 'ch-tag', 'مشرف'); tag.style.cssText = 'flex:0 0 auto'; row.append(tag); }
+    if (manager && uid !== me.uid) {
+      const isAdmin = admins.indexOf(uid) >= 0;
+      const owner = (c.createdBy || c.owner || '') === me.uid;   /* الترقية والتنزيل للصاحب بس */
+      const promote = el('button', 'btn ghost small-btn', isAdmin ? 'تنزيل' : 'ترقية');
+      promote.type = 'button';
+      promote.addEventListener('click', async () => {
+        if (promote.disabled) return;
+        promote.disabled = true;
+        try {
+          await updateDoc(doc(db, 'chats', chatId), { admins: isAdmin ? arrayRemove(uid) : arrayUnion(uid) });
+          toast(isAdmin ? 'اتنزل من المشرفين' : 'بقى مشرف');
+          void openChatInfo();
+        } catch (e) { promote.disabled = false; toast('التغيير ماحصلش — المشرفين بس'); }
+      });
+      const remove = el('button', 'btn ghost small-btn', 'إزالة');
+      remove.type = 'button';
+      remove.addEventListener('click', async () => {
+        if (remove.disabled) return;
+        if (!confirm('تشيل ' + nameSpan.textContent + ' من ' + kind + '؟')) return;
+        remove.disabled = true;
+        try {
+          await updateDoc(doc(db, 'chats', chatId), { members: arrayRemove(uid), admins: arrayRemove(uid) });
+          toast('العضو اتشال');
+          void openChatInfo();
+        } catch (e) { remove.disabled = false; toast('الإزالة ماحصلتش — المشرفين بس'); }
+      });
+      const acts = el('div');
+      acts.style.cssText = 'display:flex;gap:6px;flex:0 0 auto';
+      promote.style.whiteSpace = 'nowrap';
+      remove.style.whiteSpace = 'nowrap';
+      if (owner) acts.append(promote);
+      acts.append(remove);
+      row.append(acts);
+    }
+    host.append(row);
+  }
+  $('#chat-info-add')?.addEventListener('click', () => {
+    const people = groupCandidates().filter((u) => members.indexOf(u) < 0);
+    if (!people.length) return toast('مفيش ناس تانية من محادثاتك تضيفها');
+    openModal('إضافة عضو',
+      '<div class="pick-list">' + people.map((u) => '<label class="pick-row"><input type="checkbox" value="' + esc(u) + '"><span data-add="' + esc(u) + '">عضو</span></label>').join('') + '</div>',
+      'إضافة', async () => {
+        const ids = Array.from(document.querySelectorAll('#modal-body .pick-row input:checked')).map((i) => i.value);
+        if (!ids.length) return toast('اختار حد');
+        try {
+          await updateDoc(doc(db, 'chats', chatId), { members: arrayUnion(...ids) });
+          toast('اتضافوا');
+          void openChatInfo();
+        } catch (e) { toast('الإضافة ماحصلتش — الإضافة للمشرفين بس'); }
+      });
+    $('#modal').dataset.surface = 'chat-info';
+    people.forEach((u) => loadProfile(u).then((pr) => {
+      const n = document.querySelector('#modal-body span[data-add="' + u + '"]');
+      if (n) n.textContent = (pr && (pr.name || prettyPhone(pr.phone))) || 'عضو';
+    }).catch(() => {}));
   });
-  members.forEach((u) => {
-    if (u === me.uid) return;
-    loadProfile(u).then((pr) => {
-      const n = document.querySelector('.pick-row span[data-gm="' + u + '"]');
-      if (n) n.textContent = pr.name || prettyPhone(pr.phone) || 'عضو';
-    }).catch(() => {});
+  $('#chat-info-invite')?.addEventListener('click', () => openCommunityInvites(c));
+  $('#chat-info-leave')?.addEventListener('click', async () => {
+    if (!confirm('تخرج من ' + kind + '؟')) return;
+    try {
+      await updateDoc(doc(db, 'chats', chatId), { members: arrayRemove(me.uid), admins: arrayRemove(me.uid) });
+      closeModal();
+      if (window.__shellTab) window.__shellTab(isChannel ? 'channels' : 'groups'); else show('#screen-home');
+      toast('خرجت من ' + kind);
+    } catch (e) { toast('الخروج ماحصلش — حاول تاني'); }
   });
 }
 
 if ($('#new-group-row')) $('#new-group-row').addEventListener('click', () => { closeSheets(); openNewGroup(); });
-if ($('#peer-name')) $('#peer-name').addEventListener('click', () => { if (activeChat && activeChat.isGroup) openGroupInfo(); });
-if ($('#peer-avatar')) $('#peer-avatar').addEventListener('click', () => { if (activeChat && activeChat.isGroup) openGroupInfo(); });
+if ($('#peer-name')) $('#peer-name').addEventListener('click', () => { if (activeChat && activeChat.isGroup) openChatInfo(); });
+if ($('#peer-avatar')) $('#peer-avatar').addEventListener('click', () => { if (activeChat && activeChat.isGroup) openChatInfo(); });
 
 /* ---------------- skins: Telegram is the default look, WhatsApp is the second ----------------
    The choice lives in localStorage now and is written to the account with the theme screen.
@@ -3818,22 +8316,52 @@ if ($('#peer-avatar')) $('#peer-avatar').addEventListener('click', () => { if (a
 const uiPrefs = (() => { try { return JSON.parse(localStorage.getItem('uiPrefs') || '{}') || {}; } catch (e) { return {}; } })();
 function applySkin() {
   const root = document.documentElement;
-  const skin = uiPrefs.skin || 'telegram';
+  const skin = uiPrefs.skin || 'dchat';
   let theme = uiPrefs.theme || 'dark';
   if (theme === 'system') theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
   root.dataset.skin = skin;
   root.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#ffffff' : theme === 'amoled' ? '#000000' : (skin === 'whatsapp' ? '#0b141a' : '#0e1621'));
+  /* لو اللون المخصص اتشال، المتغيّر لازم يتشال معاه وإلا يفضل مسيطر لحد reload */
   if (uiPrefs.accent) root.style.setProperty('--brand', uiPrefs.accent);
+  else root.style.removeProperty('--brand');
   if (uiPrefs.fontSize) root.style.fontSize = uiPrefs.fontSize + 'px';
+  else root.style.removeProperty('font-size');
 }
+let uiPrefsHydrated = false;
+/* المفاتيح المسموحة وقيمة كل واحد: أي مفتاح أو قيمة بره القايمة دي بيترفض
+   (كان بيحفظ أي حاجة، حتى من ملف نسخة احتياطية مستورد) */
+const UI_PREF_RULES = {
+  skin: (v) => (v === 'dchat' || v === 'telegram' || v === 'whatsapp' ? v : null),
+  theme: (v) => (['dark', 'light', 'amoled', 'system'].indexOf(v) >= 0 ? v : null),
+  /* '' معناها «شيل اللون المخصص» — من غير كده مفيش طريقة ترجّع الافتراضي */
+  accent: (v) => { const s2 = String(v == null ? '' : v); if (s2 === '' || s2 === 'default') return ''; return (/^#[0-9a-fA-F]{3,8}$/.test(s2) ? s2 : null); },
+  fontSize: (v) => { const n = Number(v); return (Number.isFinite(n) && n >= 12 && n <= 26) ? Math.round(n) : null; },
+};
 function setUiPref(key, value) {
-  uiPrefs[key] = value;
+  const rule = UI_PREF_RULES[key];
+  if (!rule) { try { console.warn('uiPref rejected (key)', key); } catch (e) {} return false; }
+  const clean = rule(value);
+  if (clean === null) { try { console.warn('uiPref rejected (value)', key, value); } catch (e) {} return false; }
+  uiPrefs[key] = clean;
   try { localStorage.setItem('uiPrefs', JSON.stringify(uiPrefs)); } catch (e) {}
   applySkin();
-  try { setDoc(doc(db, 'users', me.uid), { uiPrefs }, { merge: true }).catch(() => {}); } catch (e) {}
+  try {
+    setDoc(doc(db, 'users', me.uid), { uiPrefs }, { merge: true })
+      .catch((e) => toast('الشكل اتحفظ على الجهاز بس — مش قادر أوصله للحساب'));
+  } catch (e) { toast('الشكل اتحفظ على الجهاز بس — مش قادر أوصله للحساب'); }
+  return true;
 }
 window.__setUiPref = setUiPref;
 applySkin();
+/* «مظهر النظام» لازم يتبع تغيّر مظهر الجهاز وهو شغال، مش يتقرا مرة واحدة عند الفتح */
+try {
+  const _mq = window.matchMedia('(prefers-color-scheme: light)');
+  const _onScheme = () => { if ((uiPrefs.theme || 'dark') === 'system') applySkin(); };
+  if (_mq.addEventListener) _mq.addEventListener('change', _onScheme);
+  else if (_mq.addListener) _mq.addListener(_onScheme);
+} catch (e) {}
 
 /* ---------------- the real camera: a live preview, a shutter, a flip ----------------
    The file input stays as a last resort only: on Android a capture input goes through the
@@ -3845,8 +8373,8 @@ function camOverlay() {
   ov = el('div', 'cam-overlay');
   ov.id = 'cam-overlay';
   ov.innerHTML = '<video id="cam-preview" autoplay playsinline muted></video>' +
-    '<div class="cam-top"><button type="button" id="cam-close" class="cam-btn">✕</button><span id="cam-timer"></span><button type="button" id="cam-flip" class="cam-btn">⟲</button></div>' +
-    '<div class="cam-bottom"><button type="button" id="cam-shutter" class="cam-shutter"></button></div>';
+    '<div class="cam-top"><button type="button" id="cam-close" class="cam-btn" aria-label="إغلاق الكاميرا">✕</button><span id="cam-timer" aria-live="polite"></span><button type="button" id="cam-flip" class="cam-btn" aria-label="تبديل الكاميرا">⟲</button></div>' +
+    '<div class="cam-bottom"><button type="button" id="cam-shutter" class="cam-shutter" aria-label="التقاط صورة"></button></div>';
   document.body.appendChild(ov);
   $('#cam-close').addEventListener('click', () => closeInAppCamera());
   $('#cam-flip').addEventListener('click', () => { if (camState) { camState.facing = camState.facing === 'user' ? 'environment' : 'user'; openInAppCamera(camState.kind, true); } });
@@ -3896,7 +8424,7 @@ async function openInAppCamera(kind, keepFacing) {
       closeInAppCamera();
       if (!blob.size || blob.size < 2000) return toast('الفيديو قصير أوي');
       if (blob.size > CAM_VIDEO_MAX_BYTES) return toast('الفيديو طويل — خليه أقصر من ١٠ ثواني');
-      await sendFileBlob(new File([blob], 'فيديو-' + Date.now() + '.webm', { type: 'video/webm' }));
+      previewThenSend(new File([blob], 'فيديو-' + Date.now() + '.webm', { type: 'video/webm' }));
     };
     rec.start(250);
     camState.startedAt = Date.now();
@@ -3924,7 +8452,7 @@ async function takeShot() {
   const facing = camState.facing;
   closeInAppCamera();
   if (!blob) return toast('الصورة ماطلعتش');
-  await sendFileBlob(new File([blob], 'صورة-' + Date.now() + '.jpg', { type: 'image/jpeg' }));
+  previewThenSend(new File([blob], 'صورة-' + Date.now() + '.jpg', { type: 'image/jpeg' }));
 }
 window.__openCamera = openInAppCamera;
 
@@ -4014,12 +8542,13 @@ function tgRow(icon, label, value, cls) {
   return b;
 }
 function tgPanel(rows) {
-  const p = document.getElementById('ctx-panel');
+  let p = document.getElementById('ctx-panel');
+  if (!p) { p = document.createElement('div'); p.id = 'ctx-panel'; p.className = 'ctx-panel'; p.hidden = true; document.body.appendChild(p); }
   /* the panel is position:fixed; keep it on <body> so it shows on any screen
      (on #screen-profile its old parent was display:none and it never appeared) */
   if (p.parentElement !== document.body) document.body.appendChild(p);
   p.classList.remove('dropdown');
-  p.style.top = ''; p.style.bottom = ''; p.style.right = '';
+  p.style.top = ''; p.style.bottom = ''; p.style.right = ''; p.style.left = '';
   p.innerHTML = '';
   rows.forEach((r) => {
     if (r === '-') { const s = document.createElement('div'); s.className = 'ctx-sep'; p.appendChild(s); return; }
@@ -4082,7 +8611,7 @@ function tgCycleWallpaper() {
   const m = document.getElementById('messages');
   const tint = TG_WALLS[tgWallIx];
   m.style.backgroundImage = tgWallIx === 0 ? '' : 'url(/wallpaper.svg' + tint + ')';
-  if (tgWallIx === 2) { m.style.backgroundImage = 'none'; m.style.backgroundColor = '#0e1621'; }
+  if (tgWallIx === 2) { m.style.backgroundImage = 'none'; m.style.backgroundColor = 'var(--tg-window)'; }
   else if (tgWallIx === 0) { m.style.backgroundImage = ''; m.style.backgroundColor = ''; }
   toast(tgWallIx === 0 ? 'خلفية الرسومات' : tgWallIx === 1 ? 'خلفية أهدى' : 'خلفية سادة');
 }
@@ -4097,20 +8626,68 @@ if (peerPill) peerPill.addEventListener('click', () => tgOpenProfile());
 
 async function tgOpenProfile() {
   if (!activeChat) return;
-  const peerUid = activeChat.peerUid;
-  const p = (peerUid && !activeChat.isGroup) ? await loadProfile(peerUid).catch(() => null) : null;
+  const chat = activeChat;
+  if (chat.isGroup) { void openChatInfo(); return; }   /* قناة/جروب: بياناتها، مش بروفايل شخص */
+  const peerUid = chat.peerUid;
+  if (peerUid && peerUid === me.uid && !chat.isGroup) { window.__shellTab?.('profile'); return; }
+  const p = (peerUid && !chat.isGroup) ? await loadProfile(peerUid).catch(() => null) : null;
+  if (activeChat !== chat || document.body.dataset.screen !== '#screen-chat') return;
+  $('#screen-profile').dataset.profileMode = 'peer';
   const name = (p && p.name) || activeChat.label || '—';
   const av = document.getElementById('prof-av');
   if (p && p.photoURL) av.innerHTML = '<img src="' + esc(p.photoURL) + '" alt="">';
   else av.textContent = (name.trim()[0] || '?').toUpperCase();
   document.getElementById('prof-name').textContent = name;
-  document.getElementById('prof-state').textContent = p ? (p.online ? 'متصل دلوقتي' : (p.phone ? prettyPhone(p.phone) : '')) : (activeChat.isGroup ? 'جروب' : '');
+  document.getElementById('prof-state').dir = 'rtl';
+  document.getElementById('prof-state').textContent = p ? presenceLabel(p) : (activeChat.isGroup ? 'جروب' : '');
   const card = document.getElementById('prof-card');
   const rows = [];
-  if (p && p.phone) rows.push('<div class="prof-row"><b dir="ltr">' + esc(prettyPhone(p.phone)) + '</b><span>جوال</span></div>');
+  const chatIdNow = activeChat.id;
+  /* البطاقة الموسعة: نبذة، اسم المستخدم، الرقم، الانضمام، جروبات مشتركة، إحصاء المحادثة */
+  if (p && p.bio) rows.push('<div class="prof-row"><b>' + esc(String(p.bio).slice(0, 160)) + '</b><span>نبذة</span></div>');
+  if (p && p.username) rows.push('<div class="prof-row"><b dir="ltr">@' + esc(p.username) + '</b><span>اسم المستخدم</span></div>');
+  if (p && p.phone) rows.push('<div class="prof-row"><b data-profile-phone dir="ltr">' + esc(prettyPhone(p.phone)) + '</b><span>جوال</span></div>');
+  if (p && p.lastSeen) rows.push('<div class="prof-row"><b>' + esc(fmtLastSeen(p)) + '</b><span>آخر ظهور</span></div>');
+  if (p && p.createdAt) {
+    const t = (p.createdAt.toMillis && p.createdAt.toMillis()) || (typeof p.createdAt === 'number' ? p.createdAt : 0);
+    if (t) rows.push('<div class="prof-row"><b>' + esc(new Date(t).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' })) + '</b><span>عضو من</span></div>');
+  }
   rows.push('<div class="prof-row"><b dir="ltr">' + esc((peerUid || '').slice(0, 12)) + '</b><span>المعرّف</span></div>');
+  const sharedGroups = peerUid ? (allChats || []).filter((c) => c.type === 'group' && !c.channel && chatIsVisible(c) && (c.members || []).includes(peerUid) && (c.members || []).includes(me.uid)) : [];
   card.innerHTML = rows.join('');
-  show('#screen-profile');
+  /* الإحصاء والتابات تخص المحادثة دي مش حسابي */
+  window.__profPeerChat = chatIdNow;
+  const sharedRow = document.createElement('button');
+  sharedRow.type = 'button';
+  sharedRow.className = 'prof-row prof-row-btn';
+  sharedRow.innerHTML = '<b>' + sharedGroups.length + '</b><span>الجروبات المشتركة</span>';
+  sharedRow.addEventListener('click', () => {
+    openModal('الجروبات المشتركة', '<div id="profile-shared-groups" class="pick-list"></div>', 'تمام', closeModal);
+    const sharedList = $('#profile-shared-groups');
+    if (!sharedGroups.length) sharedList.append(el('p','muted small','مفيش جروبات بينكم'));
+    for (const group of sharedGroups) {
+      const name = group.name || group.title || 'جروب';
+      const button = el('button','btn ghost',name); button.type='button';
+      button.addEventListener('click', () => { closeModal(); void openChat(group.id,null,name,{isGroup:true,members:group.members,photo:group.photo || ''}); });
+      sharedList.append(button);
+    }
+  });
+  card.appendChild(sharedRow);
+  const mediaRow = document.createElement('button');
+  mediaRow.type = 'button';
+  mediaRow.className = 'prof-row prof-row-btn';
+  mediaRow.innerHTML = '<b>افتح</b><span>الوسائط المشتركة</span>';
+  mediaRow.addEventListener('click', () => {
+    show('#screen-chat');
+    setTimeout(() => { const b = document.getElementById('media-btn'); if (b) b.click(); }, 250);
+  });
+  card.appendChild(mediaRow);
+  const screen = $('#screen-profile');
+  // Peer profiles must keep the currently open chat for back/call/mute.
+  show('#screen-profile', { keepChat: true });
+  screen.querySelector('.prof-wrap').scrollTop = 0;
+  window.__paintProfileMode?.();
+  window.__paintProfileStats?.();
 }
 const profBack = document.getElementById('prof-back');
 if (profBack) profBack.addEventListener('click', () => show(activeChat ? '#screen-chat' : '#screen-home'));
@@ -4133,8 +8710,8 @@ const profMenu = document.getElementById('prof-menu');
 if (profMenu) profMenu.addEventListener('click', (ev) => {
   ev.stopPropagation();
   const rows = [];
-  const cp = tgRow('copy', 'نسخ رقم الموبايل'); cp.onclick = () => { tgClosePanels(); const t = document.querySelector('#prof-card b'); if (t) navigator.clipboard.writeText(t.textContent).then(() => toast('اتنسخ'), () => toast('النسخ ماحصلش')); }; rows.push(cp);
-  const bl = tgRow('bell', 'كتم المحادثة'); bl.onclick = () => { tgClosePanels(); if (profMute) profMute.click(); }; rows.push(bl);
+  const cp = tgRow('copy', 'نسخ رقم الموبايل'); cp.onclick = async () => { tgClosePanels(); const t = document.querySelector('#prof-card [data-profile-phone]'); if (!t || !t.textContent.trim() || t.textContent === '—') return toast('مفيش رقم ظاهر'); const ok = await copyText(t.textContent); toast(ok ? 'اتنسخ' : 'النسخ ماحصلش'); }; rows.push(cp);
+  const bl = tgRow('bell', 'كتم المحادثة'); bl.onclick = () => { tgClosePanels(); if (profMute) profMute.click(); }; if (activeChat) rows.push(bl);
   tgDropdown(rows, profMenu);
 });
 
@@ -4159,16 +8736,103 @@ messageActions = function (ref, m) {
   });
   rows.push(strip);
   const rep = tgRow('reply', 'رد'); rep.onclick = () => { tgClosePanels(); setReply({ ...m, id: ref.id }, ''); }; rows.push(rep);
-  const cp = tgRow('copy', 'نسخ'); cp.onclick = () => { tgClosePanels(); const t = m.text || ''; if (!t) return toast('مفيش نص يتنسخ'); navigator.clipboard.writeText(t).then(() => toast('اتنسخ'), () => toast('النسخ ماحصلش')); }; rows.push(cp);
-  const sel = tgRow('select', 'تحديد ونسخ'); sel.onclick = () => { tgClosePanels(); if (typeof tgEnterSelect === 'function') tgEnterSelect(ref.id); }; rows.push(sel);
-  const fw = tgRow('forward', 'تحويل'); fw.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-forward'); if (b) b.click(); }, 60); }; rows.push(fw);
+  const cp = tgRow('copy', 'نسخ'); cp.onclick = async () => { tgClosePanels(); const t = m.text || ''; if (!t) return toast('مفيش نص يتنسخ'); const ok = await copyText(t); toast(ok ? 'اتنسخ' : 'النسخ ماحصلش'); }; rows.push(cp);
+  const sel = tgRow('select', 'تحديد ونسخ'); sel.onclick = () => { tgClosePanels(); tgEnterSelect(ref.id); }; rows.push(sel);
+  const hasMedia = !!(m.file || m.audioId || m.image || m.video || (m.type && m.type !== 'text'));
+  const fw = tgRow('forward', hasMedia ? 'تحويل النص فقط' : 'تحويل'); fw.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-forward'); if (b) b.click(); }, 60); }; rows.push(fw);
   const pin = tgRow('pin', 'تثبيت'); pin.onclick = async () => { tgClosePanels(); try { await setDoc(doc(db, 'chats', activeChat.id), { pinnedMessage: { id: ref.id, text: (m.text || 'رسالة').slice(0, 80), by: me.uid } }, { merge: true }); toast('اتثبتت فوق'); } catch (e) { toast('التثبيت ماحصلش'); } }; rows.push(pin);
-  const del = tgRow('trash', mine ? 'حذف' : 'حذف عندي', '', 'danger'); del.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById(mine ? 'act-del' : 'act-hide'); if (b) b.click(); }, 60); }; rows.push(del);
+  if (m.type === 'sticker' && m.sticker && m.sticker.fileId) {
+    const fav = tgRow('save', 'نجمة — احفظ في استيكراتي');
+    fav.onclick = async () => {
+      tgClosePanels();
+      try {
+        const snap = await getDoc(doc(db, 'fileNotes', m.sticker.fileId));
+        const d = snap.exists() ? String(snap.data().data || '') : '';
+        if (!d) return toast('مش لاقي صورة الستيكر');
+        toast(stkLibAdd(d) ? 'اتحفظ في استيكراتي' : 'محفوظ عندك بالفعل');
+      } catch (e) { toast('الحفظ ماحصلش'); }
+    };
+    rows.push(fav);
+  }
+  const rem = tgRow('bell', 'فكّرني بالرسالة'); rem.onclick = () => { tgClosePanels(); openReminder(m); }; rows.push(rem);
+  if (mine) {
+    const sched = ((chatMeta || {}).scheduledDeletes || {})[ref.id];
+    if (sched && sched.at) {
+      /* الوقت لوحده كان بيضيّع اليوم: جدولة بعد أسبوع كانت بتبان «03:49 ص» زي جدولة بعد دقيقة */
+      const whenDate = new Date(sched.at);
+      const whenTime = whenDate.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+      const sameDay = whenDate.toDateString() === new Date().toDateString();
+      const when = sameDay ? whenTime : whenDate.toLocaleDateString('ar-EG-u-nu-latn', { day: '2-digit', month: '2-digit' }) + ' · ' + whenTime;
+      const cr = tgRow('trash', 'إلغاء الحذف · ' + when);
+      cr.onclick = async () => {
+        tgClosePanels();
+        try { await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('scheduledDeletes', ref.id), null); toast('اتلغت الجدولة'); }
+        catch (e) { toast('ماحصلش'); }
+      };
+      rows.push(cr);
+    } else {
+      const sr = tgRow('trash', 'جدولة حذف للطرفين');
+      sr.onclick = () => {
+        tgClosePanels();
+        const opts = [[60000, 'بعد دقيقة'], [3600000, 'بعد ساعة'], [21600000, 'بعد ٦ ساعات'], [86400000, 'بعد يوم'], [604800000, 'بعد أسبوع']];
+        openModal('حذف مجدول للطرفين',
+          '<p class="muted small">الرسالة هتتحذف عندك وعند الطرف التاني في الوقت اللي تختاره.</p>' +
+          '<div class="hl-grid" style="grid-template-columns:1fr">' + opts.map((o) => '<button type="button" class="hl-sw" data-ms="' + o[0] + '" style="background:#1b2430;color:#e7eef7">' + o[1] + '</button>').join('') + '</div>',
+          'إغلاق', () => closeModal());
+        document.querySelectorAll('.hl-sw[data-ms]').forEach((b) => b.addEventListener('click', async () => {
+          const at = Date.now() + Number(b.dataset.ms);
+          closeModal();
+          try {
+            await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('scheduledDeletes', ref.id), { at, by: me.uid });
+            toast('اتجدول الحذف');
+          } catch (e) { toast('الجدولة ماحصلتش'); }
+        }));
+      };
+      rows.push(sr);
+    }
+  }
+  if (mine) { const ed = tgRow('select', 'تعديل الرسالة'); ed.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-edit'); if (b) b.click(); }, 60); }; rows.push(ed); }
+  const del = tgRow('trash', mine ? 'حذف للطرفين' : 'حذف عندي', '', 'danger'); del.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById(mine ? 'act-del' : 'act-hide'); if (b) b.click(); }, 60); }; rows.push(del);
+  const hlr = tgRow('select', 'تظليل الرسالة بلون');
+  hlr.onclick = () => {
+    tgClosePanels();
+    const colors = [['', 'بدون'], ['#f5d76e', 'أصفر'], ['#7ee081', 'أخضر'], ['#7fb8f5', 'أزرق'], ['#f19bb6', 'وردي']];
+    openModal('تظليل الرسالة',
+      '<p class="muted small">التظليل بيبان عندك انت بس.</p>' +
+      '<div class="hl-grid">' + colors.map((c) => '<button type="button" class="hl-sw" data-c="' + c[0] + '" style="background:' + (c[0] || 'transparent') + '">' + c[1] + '</button>').join('') + '</div>',
+      'إغلاق', () => closeModal());
+    document.querySelectorAll('.hl-sw').forEach((b) => b.addEventListener('click', async () => {
+      const col = b.dataset.c;
+      closeModal();
+      try {
+        if (!activeChat) return;
+        await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('highlights', ref.id, me.uid), col);
+        toast(col ? 'اتظللت' : 'اتشال التظليل');
+      } catch (e) { toast('ماحصلش'); }
+    }));
+  };
+  rows.push(hlr);
+  const stm = tgRow('info', 'اعملها ستوري');
+  stm.onclick = () => { tgClosePanels(); storyFromMessage(m); };
+  rows.push(stm);
+  const hist = ((((chatMeta || {}).editLog || {})[ref.id]) || []);
+  if (hist.length) {
+    const hr = tgRow('info', 'سجل التعديلات (' + hist.length + ')');
+    hr.onclick = () => {
+      tgClosePanels();
+      const fmt = (t) => { try { return new Date(t).toLocaleString('ar-EG-u-nu-latn'); } catch (e) { return '—'; } };
+      const items = hist.map((h, i) => '<div class="prof-row"><b>نسخة ' + (i + 1) + '</b><span>' + esc(h.text || '') + '<br><small class="muted">' + esc(fmt(h.at)) + '</small></span></div>').join('');
+      openModal('سجل تعديلات الرسالة',
+        '<div class="prof-card">' + items + '<div class="prof-row"><b>الحالية</b><span>' + esc(m.text || '') + '</span></div></div>',
+        'تمام', () => closeModal());
+    };
+    rows.push(hr);
+  }
   rows.push('-');
-  const sv = tgRow('save', 'حفظ في الرسائل المحفوظة'); sv.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-star'); if (b) b.click(); }, 60); }; rows.push(sv);
+  const sv = tgRow('save', (typeof starredIds !== 'undefined' && starredIds.has(ref.id)) ? 'إزالة من الرسائل المحفوظة' : 'حفظ في الرسائل المحفوظة'); sv.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-star'); if (b) b.click(); }, 60); }; rows.push(sv);
   const inf = tgRow('info', 'تفاصيل الرسالة'); inf.onclick = () => {
     tgClosePanels();
-    const when = m.ts && m.ts.toDate ? m.ts.toDate().toLocaleString('ar-EG') : '—';
+    const when = m.ts && m.ts.toDate ? m.ts.toDate().toLocaleString('ar-EG-u-nu-latn') : '—';
     openModal('تفاصيل الرسالة', '<div class="prof-card"><div class="prof-row"><b>' + esc(fmtTime(m.ts)) + '</b><span>الوقت</span></div><div class="prof-row"><b>' + esc(when) + '</b><span>التاريخ</span></div><div class="prof-row"><b>' + esc(mine ? 'أنا' : senderName(m.from)) + '</b><span>المرسل</span></div><div class="prof-row"><b>' + esc(m.type || 'text') + '</b><span>النوع</span></div></div>', 'تمام', async () => closeModal());
   }; rows.push(inf);
   tgPanel(rows);
@@ -4197,7 +8861,7 @@ async function tgDeviceGallery(grid) {
       t.dataset.id = String(it.id);
       t.dataset.video = it.video ? '1' : '0';
       t.innerHTML = '<span class="pick"></span>' + (it.video ? '<span class="dur">▶</span>' : '');
-      t.onclick = () => t.classList.toggle('on');
+      t.onclick = () => tgSendGalleryItem(t, it);
       grid.appendChild(t);
       return { t, it };
     });
@@ -4238,15 +8902,64 @@ async function tgDeviceGallery(grid) {
   return true;
 }
 
+/* A tile in the phone's gallery: read the file through the bridge and send it as a message. */
+async function tgSendGalleryItem(tile, it) {
+  if (!activeChat) { toast('اختار محادثة الأول'); return; }
+  if (tile.dataset.busy === '1') return;
+  tile.dataset.busy = '1';
+  tile.classList.add('on');
+  try {
+    let data = '';
+    try { data = (window.NativeGallery && NativeGallery.data) ? String(NativeGallery.data(Number(it.id), !!it.video) || '') : ''; } catch (e) { data = ''; }
+    if (!data || data.indexOf(',') < 0) { toast('مش قادر أقرا الملف ده من المعرض'); return; }
+    const comma = data.indexOf(',');
+    const mime = (data.slice(5, comma).split(';')[0]) || (it.video ? 'video/mp4' : 'image/jpeg');
+    const bin = atob(data.slice(comma + 1));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace('quicktime', 'mov');
+    const name = it.name || ((it.video ? 'فيديو-' : 'صورة-') + Date.now() + '.' + ext);
+    tgCloseAttach();
+    previewThenSend(new File([bytes], name, { type: mime }));
+  } catch (e) {
+    console.error('gallery send', e);
+    toast('مش قادر أبعت الملف ده');
+  } finally {
+    tile.dataset.busy = '';
+    tile.classList.remove('on');
+  }
+}
+
+/* A tile from the conversations grid (the web has no device gallery): show it full size. */
+function tgViewShot(v, isVid) {
+  const open = (src) => {
+    if (!src) { toast('مش قادر أفتح الملف ده'); return; }
+    openMediaViewer(src, isVid ? 'video' : 'image', '');
+  };
+  if (v && v.url) return open(v.url);
+  const f = v && v.file;
+  if (f && f.fileId) {
+    getDoc(doc(db, 'fileNotes', f.fileId))
+      .then((s) => open(s.exists() ? String(s.data().data || '') : ''))
+      .catch(() => toast('مش قادر أفتح الملف ده'));
+    return;
+  }
+  toast('مش قادر أفتح الملف ده');
+}
+
 async function tgOpenAttach() {
   const grid = document.getElementById('attach-grid');
+  /* the sheet is shown first: every option is a pill that needs no device bridge,
+     and a bridge that is slow or missing must never hold the whole sheet back. */
+  tgSheet.hidden = false;
+  requestAnimationFrame(() => tgSheet.classList.add('open'));
   grid.innerHTML = '';
   const cam = document.createElement('button');
   cam.type = 'button'; cam.className = 'attach-tile cam';
   cam.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30"><path fill="currentColor" d="M9 3l-1.5 2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.5L15 3H9zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg>';
   cam.onclick = () => { tgCloseAttach(); openInAppCamera('photo'); };
   grid.appendChild(cam);
-  if (await tgDeviceGallery(grid)) { tgSheet.hidden = false; requestAnimationFrame(() => tgSheet.classList.add('open')); return; }
+  if (await tgDeviceGallery(grid)) return;
   const seen = new Set();
   const shots = [];
   const push = (v) => {
@@ -4279,7 +8992,7 @@ async function tgOpenAttach() {
     const t = document.createElement('button');
     t.type = 'button'; t.className = 'attach-tile';
     t.innerHTML = '<span class="pick"></span>' + (isVid ? '<span class="dur">▶</span>' : '');
-    t.onclick = () => t.classList.toggle('on');
+    t.onclick = () => tgViewShot(v, isVid);
     grid.appendChild(t);
     const f = v.file;
     if (v.url) {
@@ -4335,17 +9048,61 @@ function tgCloseAttach() {
 }
 const pinBtn = tgClone('pin-btn');
 if (pinBtn) pinBtn.addEventListener('click', (ev) => { ev.stopPropagation(); if (tgSheet.hidden) tgOpenAttach(); else tgCloseAttach(); });
+/* The clip button is rebuilt with the header, which drops listeners bound to the element.
+   One delegated listener keeps it working, and it opens the same single sheet as the button. */
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (!t || !t.closest || !t.closest('#pin-btn')) return;
+  ev.stopPropagation();
+  if (tgSheet.hidden) tgOpenAttach(); else tgCloseAttach();
+}, true);
 document.querySelectorAll('#attach-bar .attach-pill').forEach((b) => {
   b.addEventListener('click', () => {
     document.querySelectorAll('#attach-bar .attach-pill').forEach((x) => x.classList.remove('on'));
     b.classList.add('on');
     const act = b.dataset.act;
-    if (act === 'gallery') return;
+    if (act === 'gallery') {
+      const g = document.getElementById('attach-grid');
+      if (g) g.scrollTop = 0;
+      return;
+    }
     tgCloseAttach();
+    if (act === 'album') { const ai = document.getElementById('album-input'); if (ai) ai.click(); }
+    if (act === 'sticker') { closeSheets(); stickerPicker(); }
+    if (act === 'outing') { closeSheets(); outingComposer(); }
     if (act === 'file') document.getElementById('attach-btn').click();
     if (act === 'loc') document.getElementById('loc-btn').click();
-    if (act === 'audio') document.getElementById('mic-hold-btn').click();
+    if (act === 'liveloc') {
+      closeSheets();
+      openModal('مشاركة الموقع المباشرة', '<p class="muted small" style="margin-top:0">موقعك هيتحدث تلقائيًا والطرف التاني هيشوفه على الخريطة لحد ما الوقت يخلص أو توقفها.</p>',
+        'إغلاق', () => closeModal());
+      const box = document.getElementById('modal-body');
+      if (box) {
+        const row = document.createElement('div');
+        row.className = 'hl-grid';
+        row.style.gridTemplateColumns = '1fr';
+        [[15, '١٥ دقيقة'], [60, 'ساعة']].forEach(([m, label]) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'hl-sw'; b.textContent = label;
+          b.style.background = '#1b2430'; b.style.color = '#e7eef7';
+          b.onclick = () => { closeModal(); startLiveLocation(m); };
+          row.appendChild(b);
+        });
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button'; stopBtn.className = 'hl-sw'; stopBtn.textContent = 'إيقاف المشاركة';
+        stopBtn.style.background = '#3a1c1c'; stopBtn.style.color = '#ffb4b4'; stopBtn.style.marginTop = '8px';
+        stopBtn.onclick = () => { closeModal(); stopLiveLocation(); };
+        box.appendChild(row); box.appendChild(stopBtn);
+      }
+    }
+    if (act === 'audio') {
+      // the recorder arms on a pointer press; a synthetic click would never start it.
+      // Tap once here to start, tap again to stop and send — the same hands-free flow the mic uses.
+      if (holdRec) finishHoldRecording(); else beginHoldRecording();
+    }
     if (act === 'camera') openInAppCamera('photo');
+    if (act === 'camera-video') openInAppCamera('video');
+    if (act === 'contact') openContactPicker();
   });
 });
 document.getElementById('attach-grid').addEventListener('dblclick', () => {});
@@ -4442,6 +9199,24 @@ const TG_EMOJI = {
     x.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 7l10 10M17 7L7 17" stroke-linecap="round"/></svg>';
     x.onclick = () => { const p = document.getElementById('emoji-panel'); p.classList.remove('open'); setTimeout(() => { p.hidden = true; }, 200); };
     tabs.appendChild(x);
+    // GIFs and stickers have no source yet: say so instead of pretending to switch
+    [...tabs.querySelectorAll('button')].forEach((tb) => {
+      const t = (tb.textContent || '').trim();
+      if (t === 'الملصقات') {
+        tb.onclick = (ev) => {
+          ev.preventDefault();
+          const p = document.getElementById('emoji-panel');
+          if (p) { p.classList.remove('open'); p.hidden = true; }
+          stickerPicker();
+        };
+        return;
+      }
+      if (t !== 'صور متحركة') return;
+      tb.classList.add('soon');
+      tb.setAttribute('aria-disabled', 'true');
+      tb.title = 'لسه مش موجود';
+      tb.onclick = (ev) => { ev.preventDefault(); toast(t + ' لسه مش موجود — هيتضاف بعدين'); };
+    });
   }
 })();
 const emojiBtn = tgClone('emoji-btn');
@@ -4465,7 +9240,7 @@ function tgRenderSaved() {
     return;
   }
   list.innerHTML = items.slice().reverse().map((s) => {
-    const when = s.ts ? new Date(s.ts).toLocaleString('ar-EG', { day: '2-digit', month: 'long' }) + ' الساعة ' + new Date(s.ts).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '';
+    const when = s.ts ? new Date(s.ts).toLocaleString('ar-EG-u-nu-latn', { day: '2-digit', month: 'long' }) + ' الساعة ' + new Date(s.ts).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '';
     return '<div class="saved-bubble">' + esc(s.text) + '<div class="sf"><span class="spacer"></span><span>' + esc(when) + '</span></div></div>';
   }).join('');
 }
@@ -4519,10 +9294,13 @@ function tgDropEmptyBubbles() {
     if (n.dataset.tgChecked) return;
     const imgs = n.querySelectorAll('img,video,audio');
     let broken = false;
-    n.querySelectorAll('img').forEach((i) => { if (i.complete && i.naturalWidth === 0) broken = true; });
+    n.querySelectorAll('img').forEach((i) => { if (i.complete && i.naturalWidth === 0 && !i.closest('.stk-wrap,.album-grid')) broken = true; });
     const text = Array.from(n.childNodes).filter((c) => c.nodeType === 3).map((c) => c.textContent).join('').trim();
     const hasMedia = Array.from(imgs).some((i) => !(i.tagName === 'IMG' && i.complete && i.naturalWidth === 0));
-    if (!text && !hasMedia) { n.hidden = true; n.dataset.tgChecked = '1'; return; }
+    // a bubble can be full of content and still have no direct text node: a poll, a file card,
+    // a voice note, a quote. Those are never empty.
+    const rich = n.querySelector('.poll-q,.drive-card,.voice-note,.quoted,.link-card,.tr-text,.file-caption,.msg-body,.msg-txt,.contact-card,.album-grid,.stk-wrap,.outing-card');
+    if (!text && !hasMedia && !rich) { n.hidden = true; n.dataset.tgChecked = '1'; return; }
     if (broken && !text) { n.innerHTML = '<span style="opacity:.6">📷 صورة مش محمّلة</span>'; }
     n.dataset.tgChecked = '1';
   });
@@ -4535,26 +9313,42 @@ setInterval(tgDropEmptyBubbles, 1500);
   const tabs = [...document.querySelectorAll('#tabbar .tab')];
   if (!tabs.length) return;
 
+  function channelInTab(c) {
+    return !!me && c.type === 'group' && c.channel === true && !c.unsubscribed?.[me.uid] && chatIsVisible(c);
+  }
+  function groupInTab(c) {
+    return !!me && c.type === 'group' && c.channel !== true && chatIsVisible(c);
+  }
   function setTab(name) {
-    tabs.forEach((t) => t.classList.toggle('on', t.dataset.tab === name));
+    if (!me) return;
+    /* اسم تبويب غلط كان بيسيب التبويبات كلها مقفولة والشاشة زي ما هي — نرجع للافتراضي */
+    const known = tabs.map((t) => t.dataset.tab);
+    if (name !== 'contacts' && !known.includes(name)) name = 'chats';
+    tabs.forEach((t) => t.classList.toggle('on', t.dataset.tab === (name === 'contacts' ? 'chats' : name)));
     if (name === 'chats') show('#screen-home');
-    else if (name === 'groups') { tgRenderGroups(); show('#screen-groups'); }
+    else if (name === 'channels') { tgRenderChannels(); show('#screen-channels'); }
+    else if (name === 'groups') { tgRenderGroupsTab(); show('#screen-groups'); }
     else if (name === 'contacts') { tgRenderContacts(); show('#screen-contacts'); }
     else if (name === 'settings') { tgRenderSettings(); show('#screen-settings'); }
-    else if (name === 'profile') show('#screen-profile');
+    else if (name === 'profile') openMyProfile();
   }
   tabs.forEach((t) => t.addEventListener('click', () => setTab(t.dataset.tab)));
   window.__shellTab = setTab;
 
   /* unread badge on the chat tab, and the avatar on the profile tab */
   function paintBadges() {
-    const total = (allChats || []).reduce((n, c) => n + (((c.unread || {})[me.uid]) || 0), 0);
+    if (!me) return;
+    const total = (allChats || []).filter(chatIsVisible).reduce((n, c) => n + (((c.unread || {})[me.uid]) || 0), 0);
     const b = document.getElementById('tab-unread');
     if (b) { b.hidden = !total; b.textContent = total > 99 ? '99+' : String(total); }
-    const gtotal = (allChats || []).filter((c) => c.type === 'group' || (c.members || []).length > 2)
+    const gtotal = (allChats || []).filter(channelInTab)
       .reduce((n, c) => n + (((c.unread || {})[me.uid]) || 0), 0);
-    const gb2 = document.getElementById('tab-groups-unread');
+    const gb2 = document.getElementById('tab-channels-unread');
     if (gb2) { gb2.hidden = !gtotal; gb2.textContent = gtotal > 99 ? '99+' : String(gtotal); }
+    const grtotal = (allChats || []).filter(groupInTab)
+      .reduce((n, c) => n + (((c.unread || {})[me.uid]) || 0), 0);
+    const gb3 = document.getElementById('tab-groups-unread');
+    if (gb3) { gb3.hidden = !grtotal; gb3.textContent = grtotal > 99 ? '99+' : String(grtotal); }
     const av = document.getElementById('tab-av');
     if (av && myProfile) av.textContent = initial(myProfile.name || myProfile.phone || 'م');
     if (av && myProfile && myProfile.photoURL) { av.style.backgroundImage = 'url(' + myProfile.photoURL + ')'; av.style.backgroundSize = 'cover'; av.textContent = ''; }
@@ -4567,18 +9361,35 @@ setInterval(tgDropEmptyBubbles, 1500);
   function paintFolders() {
     const row = document.getElementById('folder-row');
     if (!row) return;
+    const _vis = (allChats || []).filter((c) => {
+      if (!me) return false;
+      const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
+      const isGroup = c.type === 'group';
+      const peerUid = isGroup ? null : (solo ? me.uid : (c.members || []).find((u) => u !== me.uid));
+      if (!peerUid && !isGroup) return false;
+      const _autoDays = (myProfile && myProfile.autoArchive && Number(myProfile.autoArchive.days)) || 0;
+      const _lastMs = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
+      const _stale = _autoDays > 0 && _lastMs > 0 && (Date.now() - _lastMs) > _autoDays * 86400000;
+      const _unread = (c.unread || {})[me.uid] || 0;
+      const _manualAt = Number((c.archivedManual || {})[me.uid] || 0);
+      const _inArchive = !!(c.archived || {})[me.uid] || (_stale && _unread === 0 && !(c.pinned || {})[me.uid] && _manualAt <= _lastMs);
+      return !_inArchive;
+    });
     const tags = new Set();
-    (allChats || []).forEach((c) => { const t = (c.tag || {})[me.uid]; if (t) tags.add(t); });
-    const unread = (allChats || []).filter((c) => (((c.unread || {})[me.uid]) || 0) > 0).length;
-    const pills = [{ k: 'all', label: 'الكل', n: (allChats || []).length }];
+    _vis.forEach((c) => { const t = (c.tag || {})[me.uid]; if (t) tags.add(t); });
+    const unread = rowStats.unread;
+    const pills = [{ k: 'all', label: 'الكل', n: rowStats.all }];
     if (unread) pills.push({ k: 'unread', label: 'غير مقروء', n: unread });
-    [...tags].forEach((t) => pills.push({ k: 'tag:' + t, label: t, n: (allChats || []).filter((c) => (c.tag || {})[me.uid] === t).length }));
+    const mediaN = rowStats.media;
+    if (mediaN) pills.push({ k: 'media', label: 'ميديا', n: mediaN });
+    [...tags].forEach((t) => pills.push({ k: 'tag:' + t, label: t, n: rowStats.tags[t] || 0 }));
     row.innerHTML = pills.map((p) =>
-      '<button class="folder-pill' + ((chatTagFilter === 'all' && p.k === 'all' && !shellUnreadOnly) ? ' on' : '') + '" data-k="' + esc(p.k) + '" type="button">' +
+      '<button class="folder-pill' + (((p.k === 'media' && shellMediaOnly) || (p.k === 'unread' && shellUnreadOnly) || (p.k === 'all' && !shellUnreadOnly && !shellMediaOnly && chatTagFilter === 'all')) ? ' on' : '') + '" data-k="' + esc(p.k) + '" type="button">' +
       esc(p.label) + '<span class="cnt">' + p.n + '</span></button>').join('');
     row.querySelectorAll('.folder-pill').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.k;
       shellUnreadOnly = k === 'unread';
+      shellMediaOnly = k === 'media';
       chatTagFilter = k.indexOf('tag:') === 0 ? k.slice(4) : 'all';
       paintFolders();
       renderChats();
@@ -4587,27 +9398,35 @@ setInterval(tgDropEmptyBubbles, 1500);
   window.__paintFolders = paintFolders;
 
   /* the groups block that sits between the stories and the chats */
-  function paintGroupsBlock() {
-    const box = document.getElementById('home-groups');
+  function openHomeGroup(c) {
+    return openChat(c.id, null, c.name || c.title || 'جروب', {isGroup:true,members:c.members||[],photo:c.photo||c.photoURL||''});
+  }
+  function paintGroupsBlock(groups = homeGroups()) {
+    const box = $('#home-groups');
     if (!box) return;
-    const groups = (allChats || []).filter((c) => c.type === 'group' || (c.members || []).length > 2);
-    if (!groups.length) { box.innerHTML = ''; return; }
-    const cards = groups.slice(0, 12).map((c) => {
-      const name = c.name || 'جروب';
-      const unread = ((c.unread || {})[me.uid] || 0);
+    if (!groups.length) { box.replaceChildren(); return; }
+    const cards = groups.slice(0,12).map(c => {
+      const name = c.name || c.title || 'جروب';
+      const unread = Number(c.unread?.[me.uid]) || 0;
       return '<button class="hg-card" data-id="' + esc(c.id) + '" type="button">' +
-        (unread ? '<span class="hg-badge">' + unread + '</span>' : '') +
+        (unread ? '<span class="hg-badge">' + (unread > 99 ? '99+' : unread) + '</span>' : '') +
         '<span class="hg-av">' + esc(initial(name)) + '</span>' +
         '<span class="hg-name">' + esc(name) + '</span></button>';
     }).join('');
     box.innerHTML = '<div class="hg-head"><b>الجروبات</b><button id="hg-all" type="button">الكل (' + groups.length + ')</button></div>' +
       '<div class="hg-row">' + cards + '</div>';
-    box.querySelectorAll('.hg-card').forEach((b) => b.addEventListener('click', () => {
-      const c = groups.find((g) => g.id === b.dataset.id);
-      if (c && typeof openChat === 'function') openChat(c.id, null, c.name || 'جروب', null);
+    box.querySelectorAll('.hg-card').forEach(b => b.addEventListener('click', () => {
+      const c = groups.find(g => g.id === b.dataset.id);
+      if (c) void openHomeGroup(c);
     }));
-    const all = document.getElementById('hg-all');
-    if (all) all.addEventListener('click', () => setTab('groups'));
+    $('#hg-all').addEventListener('click', () => {
+      openModal('الجروبات', '<div id="home-all-groups" class="pick-list"></div>', 'تمام', closeModal);
+      const list = $('#home-all-groups');
+      for (const c of groups) {
+        const b=el('button','btn ghost',c.name || c.title || 'جروب'); b.type='button';
+        b.addEventListener('click', () => { closeModal(); void openHomeGroup(c); }); list.append(b);
+      }
+    });
   }
   window.__paintGroupsBlock = paintGroupsBlock;
 
@@ -4648,9 +9467,9 @@ setInterval(tgDropEmptyBubbles, 1500);
     try { localStorage.setItem('bdayHidden', new Date().toISOString().slice(0, 10)); } catch (e) {}
   });
 
-  /* the floating new-chat button */
+  /* Contacts moved from the bottom bar to the floating button. */
   const fab = document.getElementById('fab-new');
-  if (fab) fab.addEventListener('click', () => { const b = document.getElementById('new-chat-btn'); if (b) b.click(); });
+  if (fab) fab.addEventListener('click', () => setTab('contacts'));
 
   /* contacts tab: every registered account in the app, plus the phone's own address book.
      The directory is read straight from users/{uid} (any signed-in account may read it);
@@ -4671,6 +9490,7 @@ setInterval(tgDropEmptyBubbles, 1500);
         const phone = normPhone(u.phone || '');
         const name = (u.name || '').trim();
         if (!name && !phone) return;                       // a bare shell document, nothing to show
+        if (u.hidden === true || isHiddenUid(uid)) { HIDDEN_UIDS.add(uid); return; }   // حساب تجربة
         if (u.visibility === 'chats' && !talkedTo(uid)) return;
         rows.push({ uid, name: name || prettyPhone(phone), phone, photoURL: u.photoURL || '', onApp: true, lastSeen: u.lastSeen || null });
       });
@@ -4693,7 +9513,8 @@ setInterval(tgDropEmptyBubbles, 1500);
     const row = document.createElement('div');
     row.className = 'row';
     const pic = document.createElement('div');
-    pic.className = 'pic';
+    const _st = c.uid ? storiesOf(c.uid) : [];
+    pic.className = 'pic' + (_st.length ? ' has-story' : '');
     if (c.photoURL) { const im = document.createElement('img'); im.src = c.photoURL; im.alt = ''; im.style.cssText = 'width:100%;height:100%;object-fit:cover'; pic.appendChild(im); }
     else pic.textContent = (c.name || '?').trim().charAt(0).toUpperCase();
     const body = document.createElement('div');
@@ -4707,6 +9528,11 @@ setInterval(tgDropEmptyBubbles, 1500);
     sub.textContent = c.phone ? prettyPhone(c.phone) : (note || '');
     body.appendChild(nameLine); body.appendChild(sub);
     row.appendChild(pic); row.appendChild(body);
+    if (_st.length) {
+      pic.style.cursor = 'pointer';
+      pic.title = 'ستوري';
+      pic.addEventListener('click', (ev) => { ev.stopPropagation(); openStoryViewer(_st, 0); });
+    }
     row.addEventListener('click', async () => {
       if (c.uid) {
         const id = [me.uid, c.uid].sort().join('_');
@@ -4732,13 +9558,16 @@ setInterval(tgDropEmptyBubbles, 1500);
     d.textContent = text;
     return d;
   }
+  let contactsRenderId = 0;
   async function tgRenderContacts() {
     const list = document.getElementById('contacts-list');
-    if (!list) return;
+    if (!list || !me) return;
+    const run = ++contactsRenderId, uid = me.uid;
     const q = ((document.getElementById('contacts-search') || {}).value || '').trim().toLowerCase();
     const qd = digits(q);
     list.innerHTML = '<p class="muted small" style="padding:18px;text-align:center">بجيب جهات الاتصال…</p>';
-    const [dir] = await Promise.all([loadDirectory(false)]);
+    const dir = await loadDirectory(false);
+    if (run !== contactsRenderId || me?.uid !== uid) return;
     const known = new Map(dir.map((u) => [u.phone, u]));
     const dev = deviceContacts().filter((c) => !known.has(c.phone));
     const match = (c) => !q || (c.name || '').toLowerCase().indexOf(q) >= 0 || (qd.length >= 3 && c.phone.indexOf(qd) >= 0);
@@ -4758,34 +9587,73 @@ setInterval(tgDropEmptyBubbles, 1500);
       onPhone.slice(0, 300).forEach((c) => list.appendChild(contactRow(c)));
     }
   }
-  /* groups tab: only his group chats, with their own unread count */
-  function tgRenderGroups() {
-    const list = document.getElementById('groups-list');
-    if (!list) return;
-    const q = ((document.getElementById('groups-search') || {}).value || '').trim();
-    const groups = (allChats || []).filter((c) => c.type === 'group' || (c.members || []).length > 2);
-    list.innerHTML = '';
-    if (!groups.length) { list.innerHTML = '<p class="muted small" style="padding:18px;text-align:center">لسه مفيش جروبات</p>'; return; }
-    groups.forEach((c) => {
-      const name = c.name || 'جروب';
-      if (q && name.indexOf(q) < 0) return;
-      const unread = ((c.unread || {})[me.uid] || 0);
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.innerHTML = '<div class="pic">' + esc(initial(name)) + '</div><div class="body"><div class="name">' + esc(name) + '</div>' +
-        '<div class="prev muted small">' + esc(c.lastMessage || '') + '</div></div>' +
-        (unread ? '<span class="badge">' + unread + '</span>' : '');
-      row.addEventListener('click', () => { if (typeof openChat === 'function') openChat(c.id, null, name, null); });
-      list.appendChild(row);
-    });
+  function tgRenderChannels() {
+    const list = $('#channels-list');
+    if (!list || !me) return;
+    const search = ($('#channels-search')?.value || '').trim().toLocaleLowerCase('ar');
+    const channels = (allChats || []).filter(channelInTab);
+    const labelFor = c => c.name || c.title || 'قناة';
+    const matches = channels.filter(c => !search || labelFor(c).toLocaleLowerCase('ar').includes(search));
+    list.replaceChildren();
+    if (!matches.length) {
+      const state = !chatsLoaded ? 'بجيب القنوات…' : !channels.length ? 'لسه مفيش قنوات' : 'مفيش قنوات بالاسم ده';
+      const empty = el('p','muted small',state);
+      empty.style.cssText = 'padding:18px;text-align:center';
+      list.append(empty); return;
+    }
+    for (const c of matches) {
+      const name = labelFor(c), unread = Number(c.unread?.[me.uid]) || 0;
+      const row = el('button','row channel-row'); row.type='button';
+      const pic = el('div','pic',initial(name));
+      if (c.photo || c.photoURL) { const im = el('img'); im.src=c.photo || c.photoURL; im.alt=''; pic.replaceChildren(im); }
+      const body = el('div','body');
+      const heading = el('div','name'); heading.append(el('b','channel-name',name),el('span','ch-tag','قناة'));
+      const prev = [c.lastMessage || '', channelSubs(c) + ' مشترك'].filter(Boolean).join(' · ');
+      body.append(heading,el('div','prev muted small',prev)); row.append(pic,body);
+      if (unread) row.append(el('span','badge',unread > 99 ? '99+' : String(unread)));
+      row.addEventListener('click', () => void openChat(c.id,null,name,{isGroup:true,members:c.members||[],photo:c.photo||c.photoURL||'',channel:true,owner:c.owner||null}));
+      list.append(row);
+    }
   }
-  window.__tgRenderGroups = tgRenderGroups;
-  const gs = document.getElementById('groups-search');
-  if (gs) gs.addEventListener('input', tgRenderGroups);
-  const gb = document.getElementById('groups-back');
-  if (gb) gb.addEventListener('click', () => setTab('chats'));
-  const gn = document.getElementById('groups-new');
-  if (gn) gn.addEventListener('click', () => { const b = document.getElementById('new-group-row'); if (b) { setTab('chats'); b.click(); } });
+  function tgRenderGroupsTab() {
+    const list = $('#groups-list');
+    if (!list || !me) return;
+    const search = ($('#groups-search')?.value || '').trim().toLocaleLowerCase('ar');
+    const groups = (allChats || []).filter(groupInTab);
+    const labelFor = c => c.name || c.title || 'جروب';
+    const matches = groups.filter(c => !search || labelFor(c).toLocaleLowerCase('ar').includes(search));
+    list.replaceChildren();
+    if (!matches.length) {
+      const state = !chatsLoaded ? 'بجيب الجروبات…' : !groups.length ? 'لسه مفيش جروبات' : 'مفيش جروبات بالاسم ده';
+      const empty = el('p','muted small',state);
+      empty.style.cssText = 'padding:18px;text-align:center';
+      list.append(empty); return;
+    }
+    for (const c of matches) {
+      const name = labelFor(c), unread = Number(c.unread?.[me.uid]) || 0;
+      const row = el('button','row group-row'); row.type='button';
+      const pic = el('div','pic',initial(name));
+      if (c.photo || c.photoURL) { const im = el('img'); im.src=c.photo || c.photoURL; im.alt=''; pic.replaceChildren(im); }
+      const body = el('div','body');
+      const heading = el('div','name'); heading.append(el('b','group-name',name));
+      body.append(heading,el('div','prev muted small',c.lastMessage || ''));
+      row.append(pic,body);
+      if (unread) row.append(el('span','badge',unread > 99 ? '99+' : String(unread)));
+      row.addEventListener('click', () => void openChat(c.id,null,name,{isGroup:true,members:c.members||[],photo:c.photo||c.photoURL||''}));
+      list.append(row);
+    }
+  }
+  window.__paintChannelsTab = () => {
+    if (document.body.dataset.screen === '#screen-channels') tgRenderChannels();
+    if (document.body.dataset.screen === '#screen-groups') tgRenderGroupsTab();
+    paintBadges();
+  };
+  $('#groups-search')?.addEventListener('input', tgRenderGroupsTab);
+  $('#groups-back')?.addEventListener('click', () => setTab('chats'));
+  $('#groups-new')?.addEventListener('click', () => { const b = document.getElementById('new-group-row'); if (b) b.click(); });
+  $('#channels-search')?.addEventListener('input', tgRenderChannels);
+  $('#channels-back')?.addEventListener('click', () => setTab('chats'));
+  $('#channels-new')?.addEventListener('click', openNewChannel);
 
   window.__tgRenderContacts = tgRenderContacts;
   const cs = document.getElementById('contacts-search');
@@ -4796,6 +9664,82 @@ setInterval(tgDropEmptyBubbles, 1500);
   if (cn) cn.addEventListener('click', () => { const b = document.getElementById('new-chat-btn'); if (b) b.click(); });
 
   /* settings screen: every row does something real */
+  /* settings backup: a plain JSON file the user owns, exported and imported by hand */
+  function settingsSnapshot() {
+    const keep = {};
+    Object.keys(uiPrefs || {}).forEach((k) => { keep[k] = uiPrefs[k]; });
+    const p = {};
+    ['autoReply', 'autoArchive', 'readReceipts', 'searchVisibility', 'allowFrom', 'allowedUids', 'dnd', 'dataSaver'].forEach((k) => {
+      if (myProfile && myProfile[k] !== undefined) p[k] = myProfile[k];
+    });
+    let local = {};
+    try { local = { dataSaver: localStorage.getItem('dataSaver') || '' }; } catch (e) {}
+    return { app: 'D CHAT', version: 1, exportedAt: new Date().toISOString(), uiPrefs: keep, profile: p, local };
+  }
+  function exportSettings() {
+    try {
+      const blob = new Blob([JSON.stringify(settingsSnapshot(), null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'dchat-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast('اتصدّر');
+    } catch (e) { toast('التصدير ماحصلش'); }
+  }
+  async function importSettings(file) {
+    if (!file) return;
+    let data = null;
+    try { data = JSON.parse(await file.text()); } catch (e) { return toast('الملف مش JSON صالح'); }
+    if (!data || typeof data !== 'object') return toast('الملف مش JSON صالح');
+    if (data.uiPrefs && typeof data.uiPrefs === 'object') {
+      Object.keys(data.uiPrefs).forEach((k) => { if (typeof data.uiPrefs[k] !== 'object') setUiPref(k, data.uiPrefs[k]); });
+      applySkin();
+    }
+    if (data.profile && typeof data.profile === 'object') {
+      try { await saveProfile(me.uid, data.profile); } catch (e) {}
+    }
+    if (data.local && data.local.dataSaver !== undefined) {
+      try { localStorage.setItem('dataSaver', data.local.dataSaver); } catch (e) {}
+    }
+    toast('الإعدادات اترجعت');
+    tgRenderSettings();
+  }
+  /* quiet hours: two times and an on/off, stored on the account like every other preference */
+  function openDndWindow() {
+    const d = (myProfile && myProfile.dnd) || { on: false, from: '22:00', to: '07:00' };
+    openModal('عدم الإزعاج',
+      '<p class="muted small">في الوقت ده مفيش إشعارات ولا أصوات. الرسايل بتوصل عادي وتلاقيها في المحادثة.</p>' +
+      '<label class="field"><span>من</span><input id="dnd-from" type="time" value="' + esc(d.from || '22:00') + '"></label>' +
+      '<label class="field"><span>لـ</span><input id="dnd-to" type="time" value="' + esc(d.to || '07:00') + '"></label>' +
+      '<label class="pick-row"><input id="dnd-on" type="checkbox" ' + (d.on ? 'checked' : '') + '><span>شغّل عدم الإزعاج</span></label>',
+      'احفظ', async () => {
+        const on = !!document.getElementById('dnd-on').checked;
+        const from = document.getElementById('dnd-from').value || '22:00';
+        const to = document.getElementById('dnd-to').value || '07:00';
+        closeModal();
+        try { await saveProfile(me.uid, { dnd: { on, from, to } }); myProfile.dnd = { on, from, to }; toast(on ? 'عدم الإزعاج شغال' : 'عدم الإزعاج مقفول'); tgRenderSettings(); }
+        catch (e) { toast('ماحفظش'); }
+      });
+  }
+
+  function openSettingsBackup() {
+    openModal('نسخة احتياطية من الإعدادات',
+      '<p class="muted small">ملف JSON فيه شكلك وإعداداتك. بيتنزّل على جهازك، ومحدش بيشوفه غيرك.</p>' +
+      '<button class="btn ghost" id="backup-export" type="button" style="margin-top:8px">نزّل الملف</button>' +
+      '<button class="btn ghost" id="backup-import" type="button" style="margin-top:8px">استورد ملف</button>' +
+      '<input id="backup-file" type="file" accept="application/json,.json" hidden>',
+      'تمام', () => closeModal());
+    const ex = document.getElementById('backup-export');
+    const im = document.getElementById('backup-import');
+    const fi = document.getElementById('backup-file');
+    if (ex) ex.addEventListener('click', exportSettings);
+    if (im && fi) {
+      im.addEventListener('click', () => fi.click());
+      fi.addEventListener('change', async () => { const f = fi.files && fi.files[0]; fi.value = ''; closeModal(); await importSettings(f); });
+    }
+  }
+
   function modal(title, body, okLabel, onOk) {
     openModal(title, body, okLabel || 'تمام', onOk || (() => closeModal()));
   }
@@ -4803,18 +9747,30 @@ setInterval(tgDropEmptyBubbles, 1500);
     const list = document.getElementById('settings-list');
     if (!list) return;
     const rows = [
-      { c: '#4f8ef7', i: '<path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v2h12v-2c0-2.2-2.7-4-6-4z"/>', t: 'الحساب', s: 'الاسم، الرقم، الصورة', go: () => show('#screen-profile') },
-      { c: '#f0a13a', i: '<path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/>', t: 'إعدادات المحادثات', s: 'الخلفية، الوضع الليلي، المؤثرات', go: () => openProfileModal() },
-      { c: '#37b96b', i: '<path fill="currentColor" d="M12 2a7 7 0 0 0-7 7v3l-2 4h18l-2-4V9a7 7 0 0 0-7-7zm0 20a3 3 0 0 0 3-3H9a3 3 0 0 0 3 3z"/>', t: 'الخصوصية والأمان', s: 'القفل، علامة القراءة، مين يبعتلك', go: () => openProfileModal() },
-      { c: '#e5484d', i: '<path fill="currentColor" d="M12 3a5 5 0 0 0-5 5v4L5 16h14l-2-4V8a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.4-2H9.6A2.5 2.5 0 0 0 12 21z"/>', t: 'الإشعارات', s: 'الأصوات، الإشعارات', go: async () => { await askNotifications(); const st = (typeof Notification !== 'undefined') ? Notification.permission : 'غير معروف'; modal('الإشعارات', '<p class="muted small">حالة إذن الإشعارات على الجهاز: ' + esc(st) + '</p><p class="muted small">لو مقفولة، افتح إعدادات الموبايل واسمح للإشعارات من هناك.</p>'); } },
+      { c: '#4f8ef7', i: '<path fill="currentColor" d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v3h12v-3c0-2.2-2.7-4-6-4zm7-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm1 2c-.6 0-1.2.1-1.7.2 1.1 1 1.7 2.3 1.7 3.8v3h4v-3c0-2.2-1.8-4-4-4z"/>', t: 'الحسابات', s: (() => { const n = accountsVisible().length; return n > 1 ? (n + ' حسابات على الجهاز — تبديل') : 'حساب واحد — ضيف حساب تاني'; })(), go: () => openAccountsSheet() },
+      { c: '#4f8ef7', i: '<path fill="currentColor" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-6 1.8-6 4v2h12v-2c0-2.2-2.7-4-6-4z"/>', t: 'الحساب', s: 'الاسم، الرقم، الصورة', go: () => openProfileModal('account') },
+      { c: '#f0a13a', i: '<path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/>', t: 'إعدادات المحادثات', s: 'الأرشفة، الرد الآلي، توفير البيانات', go: () => openProfileModal('chats') },
+      { c: '#9b59d0', i: '<path fill="currentColor" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2a7 7 0 0 1 6.9 6H5.1A7 7 0 0 1 12 5z"/>', t: 'المظهر', s: 'الستايل، الوضع، اللون، حجم الخط', go: () => openProfileModal('appearance') },
+      { c: '#37b96b', i: '<path fill="currentColor" d="M12 2a7 7 0 0 0-7 7v3l-2 4h18l-2-4V9a7 7 0 0 0-7-7zm0 20a3 3 0 0 0 3-3H9a3 3 0 0 0 3 3z"/>', t: 'الخصوصية والأمان', s: 'القفل، علامة القراءة، مين يبعتلك', go: () => openProfileModal('privacy') },
+      { c: '#e5484d', i: '<path fill="currentColor" d="M12 3a5 5 0 0 0-5 5v4L5 16h14l-2-4V8a5 5 0 0 0-5-5zm0 18a2.5 2.5 0 0 0 2.4-2H9.6A2.5 2.5 0 0 0 12 21z"/>', t: 'الإشعارات', s: 'الأصوات، الإشعارات', go: async () => { openProfileModal('notifications'); await askNotifications(); } },
       { c: '#4f8ef7', i: '<path fill="currentColor" d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7z"/><path fill="currentColor" d="M12 3v9h9A9 9 0 0 0 12 3z"/>', t: 'البيانات والتخزين', s: 'المساحة المستخدمة على الجهاز', go: () => { let n = 0; try { for (const k in localStorage) if (Object.prototype.hasOwnProperty.call(localStorage, k)) n += (localStorage[k] || '').length; } catch (e) {} modal('البيانات والتخزين', '<p class="muted small">بيانات محفوظة على الجهاز: ' + Math.round(n / 1024) + ' كيلوبايت</p><p class="muted small">الصور والفيديوهات بتتحفظ في المحادثات نفسها، مش على الجهاز.</p>'); } },
       { c: '#f0a13a', i: '<path fill="currentColor" d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', t: 'مجلدات المحادثات', s: 'فلترة المحادثات', go: () => { setTab('chats'); const r = document.getElementById('folder-row'); if (r) r.scrollIntoView({ block: 'nearest' }); toast('المجلدات فوق قايمة المحادثات'); } },
-      { c: '#2bb3c0', i: '<path fill="currentColor" d="M4 5h16v10H4zM2 17h20v2H2z"/>', t: 'الأجهزة', s: 'الجهاز اللي فاتح عليه', go: () => modal('الأجهزة', '<p class="muted small">' + esc(String(navigator.userAgent).slice(0, 110)) + '</p><p class="muted small">ده الجهاز الوحيد اللي فاتح عليه الحساب دلوقتي.</p>') },
-      { c: '#f0a13a', i: '<path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/>', t: 'توفير الطاقة', s: 'توفير البيانات في الوسائط', go: () => { const on = localStorage.getItem('dataSaver') === '1'; localStorage.setItem('dataSaver', on ? '0' : '1'); toast(on ? 'توفير البيانات اتقفل' : 'توفير البيانات اتفتح'); } },
+      { c: '#2bb3c0', i: '<path fill="currentColor" d="M4 5h16v10H4zM2 17h20v2H2z"/>', t: 'الأجهزة', s: 'الأجهزة اللي فاتحة الحساب، والخروج منها', go: () => { try { setTab('profile'); } catch (e) {} setTimeout(() => { try { openOwnSecurity(); } catch (e) {} }, 400); } },
+      { c: '#f0a13a', i: '<path fill="currentColor" d="M13 2 3 14h7l-1 8 10-12h-7z"/>', t: 'توفير الباقة والبطارية', s: dataSaver ? 'مفعّل — جودة أقل، ومعاينات أقل، وفيديو مش بيتحمّل لوحده' : 'مقفول — دوس للتفعيل', go: () => { dataSaver = !dataSaver; try { localStorage.setItem('dataSaver', dataSaver ? '1' : '0'); } catch (e) {} toast(dataSaver ? 'توفير الباقة اتفتح' : 'توفير الباقة اتقفل'); tgRenderSettings(); } },
       { c: '#4f8ef7', i: '<path fill="currentColor" d="M7 3h10a2 2 0 0 1 2 2v16l-7-4-7 4V5a2 2 0 0 1 2-2z"/>', t: 'الرسائل المحفوظة', s: 'كل اللي حفظته', go: () => { const b = document.getElementById('saved-btn'); if (b) b.click(); } },
       { c: '#37b96b', i: '<path fill="currentColor" d="M3 4h18v4H3zM5 9h14v11H5zm4 3v2h6v-2z"/>', t: 'الأرشيف', s: 'المحادثات المؤرشفة', go: () => { const b = document.getElementById('archive-btn'); if (b) b.click(); } },
       { c: '#e5484d', i: '<path fill="currentColor" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .8-.2 1l-2.3 2.2z"/>', t: 'سجل المكالمات', s: 'كل مكالماتك', go: () => { const b = document.getElementById('home-calllog'); if (b) b.click(); } },
-      { c: '#9b59d0', i: '<path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.2 0 2.4 1.6 3.1 4H8.9C9.6 5.6 10.8 4 12 4zM4.3 9h3.2c-.2 1-.3 2-.3 3s.1 2 .3 3H4.3a8 8 0 0 1 0-6zm.9 8h3.2c.5 1.7 1.3 3 2.1 3.6A8 8 0 0 1 5.2 17zm3.2-10H5.2a8 8 0 0 1 5.3-3.6C9.7 4 8.9 5.3 8.4 7zm3.6 13c-1.2 0-2.4-1.6-3.1-4h6.2c-.7 2.4-1.9 4-3.1 4zm3.6-6H8.4a11 11 0 0 1 0-6h7.2a11 11 0 0 1 0 6zm.4 2h3.2a8 8 0 0 1-5.3 3.6c.8-.6 1.6-1.9 2.1-3.6zm.4-8c-.5-1.7-1.3-3-2.1-3.6A8 8 0 0 1 19.7 7h-3.2zM19.7 9a8 8 0 0 1 0 6h-3.2c.2-1 .3-2 .3-3s-.1-2-.3-3h3.2z"/>', t: 'اللغة', s: 'العربية', go: () => modal('اللغة', '<p class="muted small">التطبيق بالعربي دلوقتي. الإنجليزي لسه مش متبني.</p>') }
+      { c: '#5a6b7a', i: '<path fill="currentColor" d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7z"/><path fill="currentColor" d="M12 3v9h9A9 9 0 0 0 12 3z"/>', t: 'عدم الإزعاج', s: (() => { const d = (myProfile && myProfile.dnd) || {}; return d.on ? ('من ' + (d.from || '22:00') + ' لـ ' + (d.to || '07:00')) : 'مقفول'; })(), go: () => { openDndWindow(); } },
+      { c: '#3390ec', i: '<path fill="currentColor" d="M12 8v5l4 2 .8-1.6-3.3-1.9V8z"/><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7z"/>', t: 'الرسايل المجدولة', s: (() => { const n = schedList().length; return n ? (n + ' رسالة مستنية') : 'مفيش رسايل مجدولة'; })(), go: () => openScheduledList() },
+      { c: '#e0a500', i: '<path fill="currentColor" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 1 0-12 0v5l-2 2v1h16v-1z"/>', t: 'التذكيرات', s: (() => { const n = remindList().length; return n ? (n + ' تذكير مستني') : 'مفيش تذكيرات'; })(), go: () => openRemindersList() },
+      { c: '#7d8e9e', i: '<path fill="currentColor" d="M3 17h18v2H3zM5 7h2v8H5zm4 0h2v8H9zm4 0h2v8h-2zm4 0h2v8h-2z"/>', t: 'التوقيع', s: (() => { const v = signatureText(); return v ? ('مفعّل: ' + v.slice(0, 30)) : 'مقفول'; })(), go: () => openSignature() },
+      { c: '#3390ec', i: '<path fill="currentColor" d="M10 3a7 7 0 1 0 4.2 12.6l4.6 4.6 1.4-1.4-4.6-4.6A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/>', t: 'بحث شامل', s: 'ابحث في كل المحادثات مرة واحدة', go: () => openGlobalSearch() },
+      { c: '#4f8ef7', i: '<path fill="currentColor" d="M12 3v10.6l3.3-3.3 1.4 1.4L12 16.4l-4.7-4.7 1.4-1.4 3.3 3.3V3zM5 19h14v2H5z"/>', t: 'نسخة احتياطية من الإعدادات', s: 'تصدير واستيراد ملف JSON', go: () => { openSettingsBackup(); } },
+      { c: '#7d8e9e', i: '<path fill="currentColor" d="M12 5c-5 0-9 4.5-9 7s4 7 9 7 9-4.5 9-7-4-7-9-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/><path fill="currentColor" d="M3 3l18 18-1.4 1.4L1.6 4.4z"/>', t: 'الرسائل المخفية', s: 'رجّع رسائل شلتها من عندك', go: () => { const ids = Array.from(hiddenMsgs); if (!ids.length) return modal('الرسائل المخفية', '<p class="muted small">مفيش رسائل مخفية عندك.</p>'); modal('الرسائل المخفية', '<p class="muted small">عندك ' + ids.length + ' رسالة مخفية. لما ترجّعها بترجع في مكانها في المحادثة.</p>', 'رجّع الكل', async () => { closeModal(); await restoreHiddenMessages(ids); }); } },
+      { c: '#9b59d0', i: '<path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2c1.2 0 2.4 1.6 3.1 4H8.9C9.6 5.6 10.8 4 12 4zM4.3 9h3.2c-.2 1-.3 2-.3 3s.1 2 .3 3H4.3a8 8 0 0 1 0-6zm.9 8h3.2c.5 1.7 1.3 3 2.1 3.6A8 8 0 0 1 5.2 17zm3.2-10H5.2a8 8 0 0 1 5.3-3.6C9.7 4 8.9 5.3 8.4 7zm3.6 13c-1.2 0-2.4-1.6-3.1-4h6.2c-.7 2.4-1.9 4-3.1 4zm3.6-6H8.4a11 11 0 0 1 0-6h7.2a11 11 0 0 1 0 6zm.4 2h3.2a8 8 0 0 1-5.3 3.6c.8-.6 1.6-1.9 2.1-3.6zm.4-8c-.5-1.7-1.3-3-2.1-3.6A8 8 0 0 1 19.7 7h-3.2zM19.7 9a8 8 0 0 1 0 6h-3.2c.2-1 .3-2 .3-3s-.1-2-.3-3h3.2z"/>', t: 'اللغة', s: 'العربية', go: () => modal('اللغة', '<p class="muted small">التطبيق بالعربي دلوقتي. الإنجليزي لسه مش متبني.</p>') },
+      { c: '#4f8ef7', i: '<path fill="currentColor" d="M10.6 13.4a1 1 0 0 1 0-1.4l3-3a3 3 0 1 1 4.2 4.2l-1.4 1.4 1.4 1.4 1.4-1.4a5 5 0 0 0-7-7l-3 3a5 5 0 0 0 0 7l1.4-1.4a3 3 0 0 1 0-4.2zM13.4 10.6a1 1 0 0 1 0 1.4l-3 3a3 3 0 1 1-4.2-4.2l1.4-1.4L6.2 8 4.8 9.4a5 5 0 0 0 7 7l3-3a5 5 0 0 0 0-7l-1.4 1.4a3 3 0 0 1 0 4.2z"/>', t: 'رابط دعوة بانتهاء', s: (() => { const i = (myProfile && myProfile.inviteLink) || {}; return (i.code && Number(i.exp) > Date.now()) ? ('شغال — فاضل ' + Math.max(1, Math.round((Number(i.exp) - Date.now()) / 60000)) + ' دقيقة') : 'مقفول — ولّد رابط يدخل منه الناس'; })(), go: () => openInviteLink() },
+      { c: '#e5484d', i: '<path fill="currentColor" d="M3 4h18v2H3zm0 7h18v2H3zm0 7h18v2H3z"/>', t: 'فلتر الكلمات', s: wordFilter.on ? ('شغال على ' + (wordFilter.words || []).length + ' كلمة') : 'مقفول — اخفي الكلمات اللي مش عايز تشوفها', go: () => openWordFilter() },
+      { c: '#37b96b', i: '<path fill="currentColor" d="M18 16a3 3 0 0 0-2.2 1l-5.6-3.3a3 3 0 0 0 0-1.4L15.8 9A3 3 0 1 0 15 7c0 .2 0 .5.1.7l-5.6 3.3a3 3 0 1 0 0 4l5.6 3.3c0 .2-.1.4-.1.7a3 3 0 1 0 3-3z"/>', t: 'شارك التطبيق', s: 'ابعت لينك D CHAT لأي حد', go: () => shareApp() }
     ];
     list.innerHTML = '<div class="settings-card" id="settings-card"></div>';
     const card = document.getElementById('settings-card');
@@ -4841,32 +9797,351 @@ setInterval(tgDropEmptyBubbles, 1500);
     const id = document.getElementById('prof-info-id');
     const us = document.getElementById('prof-info-user');
     if (!me) return;
-    if (ph) ph.textContent = prettyPhone((myProfile && myProfile.phone) || '');
+    if (ph) ph.textContent = myProfile?.phone ? prettyPhone(myProfile.phone) : '—';
     if (id) id.textContent = me.uid.slice(0, 10);
-    if (us) us.textContent = '@' + String(me.uid).slice(0, 8).toLowerCase();
+    if (us && ownProfileActive()) us.textContent = myProfile?.username ? '@' + myProfile.username : '—';
+  }
+  function openOwnSecurity() {
+    if (!ownProfileActive()) return;
+    const user = auth.currentUser;
+    if (!user || user.uid !== me.uid) return;
+    const hasPassword = !!user.email && user.providerData.some((provider) => provider.providerId === 'password');
+    openModal('أمان الحساب والأجهزة',
+      '<p class="muted small" style="margin-top:0">الأجهزة اللي فتحت D CHAT وهي متصلة. بنعرف الجهاز من اسمه ووقت آخر ظهور، ومش بنعرف مكانه.</p>' +
+      '<div id="own-device-list" class="prof-card" aria-live="polite"><p class="muted small">بجيب الأجهزة…</p></div>' +
+      '<p class="muted small">لما تختار خروج، الجهاز ده هيتقفل لما يفتح التطبيق تاني ويتصل بالإنترنت. ده خروج من D CHAT ومش إلغاء جلسة تسجيل الدخول من مزوّد الحساب.</p>' +
+      '<button id="own-revoke-all" type="button" class="btn ghost">تسجيل الخروج من كل الأجهزة التانية</button>' +
+      (hasPassword ? '<button id="own-change-password" type="button" class="btn ghost">تغيير كلمة السر</button>' :
+        '<p class="muted small">الحساب مش مربوط بكلمة سر في D CHAT. أمان تسجيل الدخول من مزوّد الحساب.</p>'),
+      'تمام', closeModal);
+    $('#modal').dataset.surface = 'profile-security';
+    $('#toast').hidden = true;
+    void paintOwnDevices(user.uid, $('#own-device-list'));
+    $('#own-revoke-all')?.addEventListener('click', async () => {
+      const btn = $('#own-revoke-all');
+      if (!btn || btn.disabled || auth.currentUser?.uid !== user.uid) return;
+      if (!confirm('تسجيل الخروج من كل الأجهزة التانية؟ أي جهاز تاني هيتقفل لما يفتح D CHAT ويتصل بالإنترنت.')) return;
+      btn.disabled = true; btn.textContent = 'جاري التسجيل…';
+      try {
+        const snaps = await getDocs(query(collection(db, 'users', user.uid, 'private'), where('kind', '==', 'dchat-session')));
+        const current = deviceDocPrefix + (deviceSession?.id || '');
+        const targets = snaps.docs.filter((d) => /^session_[a-f0-9]{32}$/.test(d.id) && d.id !== current && !d.data().revokedAt);
+        await Promise.all(targets.map((d) => updateDoc(doc(db, 'users', user.uid, 'private', d.id), {revokedAt: serverTimestamp()})));
+        btn.disabled = false; btn.textContent = 'تسجيل الخروج من كل الأجهزة التانية';
+        toast(targets.length ? ('اتسجل الخروج من ' + targets.length + ' جهاز') : 'مفيش أجهزة تانية مفتوحة');
+        void paintOwnDevices(user.uid, $('#own-device-list'));
+      } catch (e) {
+        btn.disabled = false; btn.textContent = 'تسجيل الخروج من كل الأجهزة التانية';
+        toast('مش قادر أسجّل الخروج من الأجهزة دلوقتي — حاول تاني');
+      }
+    });
+    $('#own-change-password')?.addEventListener('click', () => {
+      let saving = false;
+      openModal('تغيير كلمة السر',
+        '<label class="field"><span>كلمة السر الحالية</span><input id="own-current-password" type="password" autocomplete="current-password"></label>' +
+        '<label class="field"><span>كلمة السر الجديدة</span><input id="own-new-password" type="password" autocomplete="new-password"></label>' +
+        '<label class="field"><span>كرر كلمة السر الجديدة</span><input id="own-confirm-password" type="password" autocomplete="new-password"></label>',
+        'تغيير كلمة السر', async () => {
+          if (saving || auth.currentUser?.uid !== user.uid) return;
+          const currentInput = $('#own-current-password'), nextInput = $('#own-new-password'), confirmInput = $('#own-confirm-password');
+          const current = currentInput.value, next = nextInput.value;
+          if (!current || next.length < 6) return toast('اكتب كلمة السر الحالية والجديدة (٦ حروف على الأقل)');
+          if (next !== confirmInput.value) return toast('كلمتا السر الجديدتان مش متطابقتين');
+          if (next === current) return toast('اختار كلمة سر مختلفة');
+          saving = true;
+          try {
+            await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, current));
+            if (auth.currentUser?.uid !== user.uid || $('#own-current-password') !== currentInput || $('#modal').hidden) return;
+            await updatePassword(user, next);
+            currentInput.value = nextInput.value = confirmInput.value = '';
+            if ($('#own-current-password') === currentInput && !$('#modal').hidden) openOwnSecurity();
+            toast('كلمة السر اتغيرت');
+          } catch (e) {
+            toast(e?.code === 'auth/invalid-credential' || e?.code === 'auth/wrong-password' ? 'كلمة السر الحالية مش صحيحة' : 'ماقدرناش نغير كلمة السر، حاول تاني');
+          } finally { saving = false; }
+        });
+      $('#modal').dataset.surface = 'profile-security';
+    });
+  }
+  async function paintOwnDevices(uid, host) {
+    if (!host || me?.uid !== uid) return;
+    const valid = () => host.isConnected && !$('#modal').hidden && me?.uid === uid;
+    try {
+      const snaps = await getDocs(query(collection(db, 'users', uid, 'private'), where('kind', '==', 'dchat-session')));
+      if (!valid()) return;
+      const all = snaps.docs.filter((snap) => /^session_[a-f0-9]{32}$/.test(snap.id))
+        .map((snap) => ({id: snap.id, ...snap.data()})).filter((entry) => !entry.revokedAt);
+      /* one row per device: repeated sessions of the same browser collapse into the newest one,
+         and anything silent for a month is treated as gone */
+      const monthAgo = Date.now() - 30 * 24 * 3600 * 1000;
+      const byLabel = new Map();
+      for (const entry of all) {
+        const seen = entry.lastSeen?.toMillis?.() || 0;
+        if (seen && seen < monthAgo) continue;
+        const key = entry.label || ('جهاز ' + String(entry.id).slice(0, 6));
+        const prev = byLabel.get(key);
+        if (!prev || seen > (prev.lastSeen?.toMillis?.() || 0)) byLabel.set(key, entry);
+      }
+      const items = Array.from(byLabel.values());
+      const current = deviceDocPrefix + (deviceSession?.id || '');
+      items.sort((a, b) => Number(b.id === current) - Number(a.id === current) || (b.lastSeen?.toMillis?.() || 0) - (a.lastSeen?.toMillis?.() || 0));
+      host.replaceChildren();
+      if (!items.length) host.append(el('p', 'muted small', 'مفيش أجهزة مسجلة. افتح التطبيق على جهاز متصل بالإنترنت وحاول تاني.'));
+      for (const entry of items) {
+        const row = el('div', 'prof-row device-row'), details = el('div');
+        const seen = entry.lastSeen?.toDate?.();
+        const last = seen
+          ? seen.toLocaleDateString('ar-EG-u-nu-latn', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' · ' +
+            seen.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })
+          : 'مش معروف';
+        const when = el('div', 'muted small', 'آخر ظهور: ');
+        const stamp = el('span', '', last);
+        stamp.dir = 'ltr';
+        when.append(stamp);
+        details.append(el('b', '', entry.label || 'جهاز غير معروف'), when);
+        row.append(details);
+        if (entry.id === current) row.append(el('span', 'muted small', 'الجهاز ده'));
+        else {
+          const btn = el('button', 'btn ghost small-btn', 'خروج');
+          btn.type = 'button';
+          btn.setAttribute('aria-label', 'خروج من ' + (entry.label || 'الجهاز'));
+          btn.addEventListener('click', async () => {
+            if (btn.disabled || !valid()) return;
+            if (!confirm('عايز تسجّل خروج من ' + (entry.label || 'الجهاز ده') + '؟ الجهاز هيتقفل لما يفتح D CHAT ويتصل بالإنترنت.')) return;
+            btn.disabled = true;
+            btn.textContent = 'جاري التسجيل…';
+            try {
+              await updateDoc(doc(db, 'users', uid, 'private', entry.id), {revokedAt: serverTimestamp()});
+              if (!valid()) return;
+              btn.textContent = 'طلب الخروج اتسجل';
+            } catch (e) { if (valid()) { btn.disabled = false; btn.textContent = 'حاول تاني'; } }
+          });
+          row.append(btn);
+        }
+        host.append(row);
+      }
+    } catch (e) { if (valid()) host.replaceChildren(el('p', 'muted small', 'ماقدرناش نجيب الأجهزة. اتأكد من الاتصال وافتح القائمة تاني.')); }
+  }
+  function ownProfileActive() {
+    const screen = $('#screen-profile');
+    return !!me && screen.classList.contains('active') && screen.dataset.profileMode === 'own';
+  }
+  function openMyProfile() {
+    if (!me) return;
+    const screen = $('#screen-profile');
+    screen.dataset.profileMode = 'own';
+    window.__profPeerChat = null;
+    show('#screen-profile');
+    screen.querySelector('.prof-wrap').scrollTop = 0;
+    paintOwnProfile();
+    paintProfileStats();
+  }
+  function paintOwnProfile() {
+    if (!ownProfileActive()) return;
+    const p = myProfile || {};
+    const name = p.name || auth.currentUser?.displayName || '—';
+    const avatar = $('#prof-av');
+    avatar.textContent = '';
+    if (p.photoURL) {
+      const img = el('img'); img.src = p.photoURL; img.alt = ''; avatar.append(img);
+    } else avatar.textContent = initial(name);
+    $('#prof-name').textContent = name;
+    $('#prof-state').dir = p.username ? 'ltr' : 'rtl';
+    $('#prof-state').textContent = p.username ? '@' + p.username : 'لسه ماحددتش اسم مستخدم';
+    $('#prof-card').innerHTML = [
+      ['نبذة', p.bio || 'لا توجد نبذة', false],
+      ['رقم الهاتف', p.phone ? prettyPhone(p.phone) : '—', true],
+      ['آخر ظهور', lastSeenMs(p) ? fmtLastSeen(p).replace(/^آخر ظهور (?:الساعة )?/, '') : 'غير متاح', false],
+    ].map(([label, value, ltr]) => '<div class="prof-row"><span>' + label + '</span><b' + (ltr ? ' dir="ltr" data-profile-phone' : '') + '>' + esc(value) + '</b></div>').join('');
+    paintProfileMode();
+    paintProfileInfo();
+    paintMyCommunities();
+  }
+  function profilePhotoPicker(prefix, camera) {
+    return '<div class="field profile-photo-picker"><span>الصورة</span><div class="profile-photo-pick-actions">' +
+      '<button class="btn ghost" type="button" id="' + prefix + '-choose">اختار صورة</button>' +
+      (camera ? '<button class="btn ghost" type="button" id="' + prefix + '-capture">التقط صورة</button>' : '') +
+      '</div><input id="' + prefix + '-photo" type="file" accept="image/*" hidden>' +
+      (camera ? '<input id="' + prefix + '-camera" type="file" accept="image/*" capture="user" hidden>' : '') +
+      '<span id="' + prefix + '-photo-name" class="muted small" aria-live="polite">لسه ما اخترتش صورة جديدة</span></div>';
+  }
+  function wireProfilePhotoPicker(prefix, handle) {
+    const file = $('#' + prefix + '-photo');
+    const camera = $('#' + prefix + '-camera');
+    const status = $('#' + prefix + '-photo-name');
+    $('#' + prefix + '-choose').addEventListener('click', () => file.click());
+    $('#' + prefix + '-capture')?.addEventListener('click', () => camera?.click());
+    for (const input of [file, camera].filter(Boolean)) input.addEventListener('change', async () => {
+      const selected = input.files?.[0];
+      if (selected) await handle(selected, status);
+      input.value = '';
+    });
+  }
+  function openProfileEditor(photoFirst = false) {
+    if (!ownProfileActive()) return;
+    const uid = me.uid;
+    const p = myProfile || {};
+    let photo = p.photoURL || '';
+    let pendingPhoto = false, saving = false;
+    const body = '<div class="prof-preview" id="own-edit-preview"><div class="prof-av"></div><p></p><p></p><p></p></div>' +
+      '<label class="field"><span>الاسم</span><input id="own-edit-name" value="' + esc(p.name || '') + '"></label>' +
+      '<label class="field"><span>اسم المستخدم</span><input id="own-edit-user" value="' + esc(p.username || '') + '" dir="ltr"></label>' +
+      '<label class="field"><span>نبذة</span><textarea id="own-edit-bio" maxlength="160">' + esc(p.bio || '') + '</textarea></label>' +
+      profilePhotoPicker('own-edit', true);
+    openModal('تعديل الملف ومعاينته', body, 'حفظ', async () => {
+      if (saving || pendingPhoto || !ownProfileActive() || me.uid !== uid) return;
+      const name = nameInput.value.trim();
+      const username = userInput.value.trim().replace(/^@/, '');
+      if (!name) return toast('اكتب اسمك');
+      if (username && !/^[A-Za-z0-9_.]{3,20}$/.test(username)) return toast('اسم المستخدم: من ٣ إلى ٢٠ حرف إنجليزي أو رقم أو نقطة أو _');
+      const patch = { name, username, bio: bioInput.value.trim() };
+      if (photo !== (p.photoURL || '')) patch.photoURL = photo;
+      saving = true;
+      try {
+        await saveProfile(uid, patch);
+        if (me?.uid !== uid) return;
+        myProfile = { ...(myProfile || {}), ...patch };
+        profileCache.delete(uid);
+        if ($('#own-edit-preview') === preview) closeModal();
+        paintOwnProfile(); renderMe();
+        toast('اتحفظ الملف الشخصي');
+      } catch (e) { toast('ماحفظش الملف الشخصي، حاول تاني'); }
+      finally { saving = false; }
+    });
+    const preview = $('#own-edit-preview');
+    const nameInput = $('#own-edit-name'), userInput = $('#own-edit-user'), bioInput = $('#own-edit-bio');
+    function paintPreview() {
+      const [av, name, user, bio] = preview.children;
+      av.textContent = initial(nameInput.value || '؟');
+      if (photo) { const img = el('img'); img.src = photo; img.alt = ''; av.replaceChildren(img); }
+      name.textContent = nameInput.value;
+      user.dir = 'ltr';
+      user.textContent = userInput.value.trim() ? '@' + userInput.value.trim().replace(/^@/, '') : '';
+      bio.textContent = bioInput.value;
+    }
+    [nameInput, userInput, bioInput].forEach((input) => input.addEventListener('input', paintPreview));
+    wireProfilePhotoPicker('own-edit', async (file, status) => {
+      if (pendingPhoto || saving) return;
+      pendingPhoto = true;
+      try { photo = await cropSquareData(file, 256); status.textContent = file.name || 'الصورة جاهزة للمعاينة'; paintPreview(); }
+      catch (e) { toast('ماقدرناش نفتح الصورة'); }
+      finally { pendingPhoto = false; }
+    });
+    paintPreview();
+    if (photoFirst) $('#own-edit-choose').focus();
+  }
+  function paintMyCommunities() {
+    const chats = allChats.filter((c) => c.type === 'group' && chatIsVisible(c) && !(c.unsubscribed || {})[me.uid]);
+    const channels = chats.filter((c) => c.channel).length;
+    const contacts = new Set((Array.isArray(myProfile?.allowedUids) ? myProfile.allowedUids : []).filter((uid) => uid && uid !== me.uid && !isHiddenUid(uid)));
+    const counts = $('#prof-community-counts');
+    counts.replaceChildren();
+    for (const [label, value] of [['قنوات', channels], ['جروبات', chats.length - channels], ['جهات الاتصال', contacts.size]]) {
+      const item = el('div'); item.append(el('strong', '', chatsLoaded || label === 'جهات الاتصال' ? String(value) : '…'), document.createTextNode(label)); counts.append(item);
+    }
+    const list = $('#prof-community-list');
+    list.replaceChildren();
+    for (const c of chats) {
+      const label = c.name || c.title || (c.channel ? 'قناة' : 'جروب');
+      const row = el('div', 'prof-community-row');
+      const pic = el('div', 'pic', initial(label));
+      if (c.photo || c.photoURL) { const img = el('img'); img.src = c.photo || c.photoURL; img.alt = ''; pic.replaceChildren(img); }
+      const details = el('div', 'prof-community-label');
+      const size = c.channel ? channelSubs(c) : groupMembers(c.members).length;
+      details.append(el('b', '', label), el('div', 'muted small', (c.channel ? 'قناة · ' : 'جروب · ') + size + (c.channel ? ' مشترك' : ' عضو')));
+      row.append(pic, details);
+      if (isCommunityManager(c)) {
+        const linkButton = el('button', 'btn ghost small-btn', 'دعوة انضمام');
+        linkButton.type = 'button';
+        linkButton.addEventListener('click', () => openCommunityInvites(c));
+        row.append(linkButton);
+      } else {
+        const linkButton = el('button', 'btn ghost small-btn', 'رابط للأعضاء');
+        linkButton.type = 'button';
+        linkButton.addEventListener('click', async () => {
+          const link = communityLinkFor(c.id);
+          const ok = await copyText(link);
+          if (ok) toast('اتنسخ رابط الأعضاء الحاليين');
+          else openModal('رابط للأعضاء الحاليين', '<label class="field"><span>انسخ الرابط</span><input readonly dir="ltr" value="' + esc(link) + '"></label>', 'تمام', closeModal);
+        });
+        row.append(linkButton);
+      }
+      if (canEditCommunity(c)) {
+        const edit = el('button', 'btn ghost small-btn', 'تعديل'); edit.type = 'button';
+        edit.addEventListener('click', () => editCommunity(c)); row.append(edit);
+      }
+      list.append(row);
+    }
+    if (!chats.length) list.append(el('p', 'muted small', chatsLoaded ? 'لسه مفيش قنوات أو جروبات' : 'بجيب القنوات والجروبات…'));
+  }
+  function canEditCommunity(c) {
+    return !!me && (c.owner === me.uid || c.createdBy === me.uid || groupIsAdmin(c.admins));
+  }
+  function editCommunity(c) {
+    if (!ownProfileActive() || !canEditCommunity(c)) return;
+    const uid = me.uid;
+    let photo = c.photo || c.photoURL || '', photoChanged = false, busy = false;
+    openModal(c.channel ? 'تعديل القناة' : 'تعديل الجروب',
+      '<label class="field"><span>الاسم</span><input id="own-chat-name" value="' + esc(c.name || c.title || '') + '"></label>' +
+      '<div id="own-chat-preview" class="prof-av"></div>' +
+      profilePhotoPicker('own-chat', false), 'حفظ', async () => {
+      if (busy || !ownProfileActive() || me.uid !== uid) return;
+      const current = allChats.find((x) => x.id === c.id);
+      if (!current || !canEditCommunity(current)) return toast('تعديل البيانات للمشرفين بس');
+      const name = nameInput.value.trim();
+      if (!name) return toast('اكتب الاسم');
+      busy = true;
+      try { await updateDoc(doc(db, 'chats', c.id), photoChanged ? {name, photo} : {name});
+        if ($('#own-chat-preview') === preview) closeModal();
+        toast('اتحفظت البيانات');
+      } catch (e) { toast('ماحفظش التعديل'); }
+      finally { busy = false; }
+    });
+    const nameInput = $('#own-chat-name'), preview = $('#own-chat-preview');
+    const draw = () => {
+      preview.textContent = initial(nameInput.value || '؟');
+      if (photo) { const img = el('img'); img.src = photo; img.alt = ''; preview.replaceChildren(img); }
+    };
+    nameInput.addEventListener('input', draw);
+    wireProfilePhotoPicker('own-chat', async (file, status) => {
+      if (busy) return;
+      busy = true;
+      try { photo = await cropSquareData(file, 256); photoChanged = true; status.textContent = file.name || 'الصورة جاهزة للمعاينة'; draw(); }
+      catch (err) { toast('ماقدرناش نفتح الصورة'); }
+      finally { busy = false; }
+    });
+    draw();
   }
   /* own profile shows the three pills; a peer's profile keeps the call/mute actions */
   function paintProfileMode() {
     const pills = document.getElementById('prof-pills');
     const acts = document.querySelector('#screen-profile .prof-actions');
     if (!pills || !acts) return;
-    const mine = !window.__viewingUid || window.__viewingUid === me.uid;
+    const mine = $('#screen-profile').dataset.profileMode === 'own';
     pills.hidden = !mine;
     acts.hidden = mine;
+    for (const id of ['prof-own-sections','prof-info']) document.getElementById(id).hidden = !mine;
+    /* the counters, the two tabs and their list belong to the account holder only:
+       on somebody else's profile they would show my own numbers and my own archive */
+    for (const id of ['prof-counters','prof-tabs','prof-list']) {
+      const node = document.getElementById(id);
+      if (node) node.hidden = !mine;
+    }
   }
   window.__paintProfileMode = paintProfileMode;
-  const pp = document.getElementById('pill-photo');
-  if (pp) pp.addEventListener('click', () => { openProfileModal(); setTimeout(() => { const b = document.getElementById('pick-photo'); if (b) b.click(); }, 400); });
-  const pe = document.getElementById('pill-edit');
-  if (pe) pe.addEventListener('click', () => openProfileModal());
-  const ps = document.getElementById('pill-settings');
-  if (ps) ps.addEventListener('click', () => { setTab('settings'); });
-  setInterval(() => { try { paintProfileMode(); } catch (e) {} }, 2000);
+  $('#pill-photo').addEventListener('click', () => openProfileEditor(true));
+  $('#pill-edit').addEventListener('click', () => openProfileEditor());
+  $('#pill-settings').addEventListener('click', () => $('#prof-own-settings').scrollIntoView({block:'start', behavior:'smooth'}));
+  $('#prof-own-privacy').addEventListener('click', () => openProfileModal('privacy'));
+  $('#prof-own-share').addEventListener('click', openInviteLink);
+  $('#prof-own-security').addEventListener('click', openOwnSecurity);
+  window.__paintOwnProfile = paintOwnProfile;
 
   /* counters and the two tabs, built from the account's own data only */
   async function paintProfileStats() {
     if (!me) return;
-    const self = (allChats || []).find((c) => (c.members || []).length === 1 && c.members[0] === me.uid);
+    const uid = me.uid, peerChat = window.__profPeerChat;
+    const self = peerChat ? { id: peerChat } : (allChats || []).find((c) => (c.members || []).length === 1 && c.members[0] === me.uid);
     let media = 0, files = 0, links = 0, posts = [];
     if (self) {
       try {
@@ -4880,10 +10155,11 @@ setInterval(tgDropEmptyBubbles, 1500);
         });
       } catch (e) {}
     }
+    if (me?.uid !== uid || peerChat !== window.__profPeerChat || document.body.dataset.screen !== '#screen-profile') return;
     const set = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = String(n); };
     set('cnt-media', media); set('cnt-files', files); set('cnt-links', links);
     window.__profPosts = posts.slice(0, 20);
-    window.__profArch = (allChats || []).filter((c) => (c.archived || {})[me.uid]).map((c) => ({ text: c.title || c.name || 'محادثة', ts: (c.lastAt && c.lastAt.toMillis) ? c.lastAt.toMillis() : 0 }));
+    window.__profArch = (allChats || []).filter((c) => chatIsVisible(c) && (c.archived || {})[me.uid]).map((c) => ({ text: c.title || c.name || 'محادثة', ts: (c.lastAt && c.lastAt.toMillis) ? c.lastAt.toMillis() : 0 }));
     paintProfList(window.__profTab || 'posts');
   }
   function paintProfList(tab) {
@@ -4895,7 +10171,7 @@ setInterval(tgDropEmptyBubbles, 1500);
     items.forEach((it) => {
       const d = document.createElement('div');
       d.className = 'prof-item';
-      d.innerHTML = esc(String(it.text).slice(0, 140)) + '<span class="when">' + (it.ts ? new Date(it.ts).toLocaleDateString('ar-EG', { day: '2-digit', month: 'long' }) : '') + '</span>';
+      d.innerHTML = esc(String(it.text).slice(0, 140)) + '<span class="when">' + (it.ts ? new Date(it.ts).toLocaleDateString('ar-EG-u-nu-latn', { day: '2-digit', month: 'long' }) : '') + '</span>';
       box.appendChild(d);
     });
   }
@@ -4904,11 +10180,10 @@ setInterval(tgDropEmptyBubbles, 1500);
     document.querySelectorAll('#prof-tabs .prof-tab').forEach((x) => x.classList.toggle('on', x === b));
     paintProfList(b.dataset.t);
   }));
-  setInterval(() => { try { if (document.getElementById('screen-profile').classList.contains('active')) paintProfileStats(); } catch (e) {} }, 6000);
+
 
   window.__paintProfileInfo = paintProfileInfo;
-  setInterval(() => { try { paintProfileInfo(); } catch (e) {} }, 3000);
-  setTimeout(() => { try { paintProfileInfo(); } catch (e) {} }, 1200);
+
 
   setTimeout(() => { try { paintFolders(); paintBirthday(); paintGroupsBlock(); } catch (e) {} }, 3000);
   setInterval(() => { try { paintGroupsBlock(); } catch (e) {} }, 4000);
