@@ -415,7 +415,7 @@ body[data-screen="#screen-chat"] #screen-home .topbar-title span{display:none}
 @keyframes skelPulse{0%,100%{opacity:.55}50%{opacity:1}}
 
 /* his mark, small, in the app header */
-.topbar-mark{width:26px;height:26px;border-radius:8px;background:#000;object-fit:contain;margin-inline-end:8px}
+/* الهيدر من غير أيقونة صغيرة جنب الاسم — الاسم بس */
 
 /* the message you jumped to announces itself for a moment */
 .msg.flash{box-shadow:0 0 0 2px var(--brand);transition:box-shadow .25s}
