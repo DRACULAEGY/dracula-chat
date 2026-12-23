@@ -1800,3 +1800,5 @@ html[data-skin][data-theme="light"] .invite-link{ background:#f1f3f5; color:#0f1
   border:2px solid var(--ap-green); border-radius:10px;
 }
 #modal[data-surface="profile-appearance"] select:focus{ outline-color:var(--ap-green); }
+
+/* build sync: every live deploy also commits this tree to github.com/DRACULAEGY/dracula-chat */
