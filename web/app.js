@@ -1836,6 +1836,8 @@ function wireBubble(node, d, m) {
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => node.addEventListener(t, lpCancel));
     node.addEventListener('contextmenu', (ev) => { ev.preventDefault(); try { messageActions(d, m); } catch (e) {} });
     node.addEventListener('click', (ev) => {
+      const sp = ev && ev.target && ev.target.closest ? ev.target.closest('.spoiler') : null;
+      if (sp) { ev.stopPropagation(); sp.classList.toggle('on'); return; }
       if (ev && ev.target && ev.target.closest && ev.target.closest('button, a, video, audio, input, textarea, select')) return;
       if (selectMode) return toggleSelected(node, d.id);
       if (lpFired) { lpFired = false; return; }
@@ -2133,7 +2135,7 @@ function buildMessageNodes(d, m) {
       if (_long) {
         const wrap = el('div', 'msg-body msg-txt clamp');
         wrap.setAttribute('dir', 'auto');
-        wrap.appendChild(mentionFragment(_txt, m.mentions));
+        wrap.appendChild(richFragment(_txt, m.mentions));
         bubble.appendChild(wrap);
         const more = el('button', 'more-btn', 'اقرأ المزيد');
         more.type = 'button';
@@ -2147,7 +2149,7 @@ function buildMessageNodes(d, m) {
         /* عربي + إنجليزي في نفس الرسالة: الاتجاه بيتحدد من أول حرف قوي، والمحاذاة بتبدأ من ناحية النص */
         const tw = el('div', 'msg-body msg-txt');
         tw.setAttribute('dir', 'auto');
-        tw.appendChild(mentionFragment(_txt, m.mentions));
+        tw.appendChild(richFragment(_txt, m.mentions));
         bubble.appendChild(tw);
       }
     }
@@ -3834,6 +3836,53 @@ function mentionFragment(text, mentions) {
   }
   return frag;
 }
+
+/* ---------- تنسيق النص: *عريض* _مايل_ ~مشطوب~ `كود` ||مخفي|| ---------- */
+const FMT_RULES = [
+  { re: /```([\s\S]+?)```/, tag: 'pre' },
+  { re: /`([^`\n]+)`/, tag: 'code' },
+  { re: /\*\*([^*\n]+)\*\*/, tag: 'b' },
+  { re: /__([^_\n]+)__/, tag: 'b' },
+  { re: /(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,!?):؛])/, tag: 'b', pre: 1 },
+  { re: /(^|[\s(])_([^_\n]+)_(?=$|[\s.,!?):؛])/, tag: 'i', pre: 1 },
+  { re: /~([^~\n]+)~/, tag: 's' },
+  { re: /\|\|([^|\n]+)\|\|/, tag: 'spoiler' },
+];
+function richFragment(text, mentions) {
+  const src = String(text == null ? '' : text);
+  if (!/[*_~`|]/.test(src)) return mentionFragment(src, mentions);
+  const frag = document.createDocumentFragment();
+  const pushText = (s) => { if (s) frag.appendChild(mentionFragment(s, mentions)); };
+  let rest = src, guard = 0;
+  while (rest && guard++ < 400) {
+    let best = null;
+    for (const rule of FMT_RULES) {
+      const m = rule.re.exec(rest);
+      if (!m) continue;
+      const start = m.index + (rule.pre ? m[1].length : 0);
+      if (!best || start < best.start || (start === best.start && m[0].length > best.m[0].length)) {
+        best = { rule, m, start };
+      }
+    }
+    if (!best) { pushText(rest); break; }
+    const { rule, m, start } = best;
+    const inner = rule.pre ? m[2] : m[1];
+    const whole = rule.pre ? m[0].slice(m[1].length) : m[0];
+    pushText(rest.slice(0, start));
+    const node = document.createElement(rule.tag === 'spoiler' ? 'span' : rule.tag);
+    if (rule.tag === 'spoiler') {
+      node.className = 'spoiler';
+      node.setAttribute('role', 'button');
+      node.title = 'اضغط لإظهار النص';
+    }
+    if (rule.tag === 'pre' || rule.tag === 'code') node.textContent = inner;
+    else node.appendChild(richFragment(inner, mentions));
+    frag.appendChild(node);
+    rest = rest.slice(start + whole.length);
+  }
+  return frag;
+}
+window.__richFragment = richFragment;
 window.__mentionFragment = mentionFragment;
 
 /* ---------- مشاركة جهة اتصال كبطاقة ---------- */

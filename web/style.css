@@ -1802,3 +1802,22 @@ html[data-skin][data-theme="light"] .invite-link{ background:#f1f3f5; color:#0f1
 #modal[data-surface="profile-appearance"] select:focus{ outline-color:var(--ap-green); }
 
 /* build sync: every live deploy also commits this tree to github.com/DRACULAEGY/dracula-chat */
+
+/* ================= تنسيق النص في الرسائل ================= */
+.msg-body b{ font-weight:800; }
+.msg-body i{ font-style:italic; }
+.msg-body s{ text-decoration:line-through; opacity:.85; }
+.msg-body code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em;
+  background:rgba(127,127,127,.18); border-radius:6px; padding:1px 5px; direction:ltr; unicode-bidi:embed;
+}
+.msg-body pre{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9em; line-height:1.45;
+  background:rgba(127,127,127,.16); border-radius:10px; padding:8px 10px; margin:6px 0;
+  white-space:pre-wrap; overflow-x:auto; direction:ltr; text-align:left; unicode-bidi:embed;
+}
+.msg-body .spoiler{
+  background:currentColor; color:transparent; border-radius:5px; cursor:pointer;
+  transition:background .15s ease, color .15s ease;
+}
+.msg-body .spoiler.on{ background:rgba(127,127,127,.2); color:inherit; }
