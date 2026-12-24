@@ -476,6 +476,18 @@ function bumpDay() {
   try { localStorage.setItem('dchat.day', JSON.stringify(d)); } catch (e) {}
   try { bumpUsageDay(); } catch (e) {}
 }
+/* قراءة موثّقة للاختبارات فقط — مفتوحة بس مع ?qa=1 */
+if (typeof location !== 'undefined' && String(location.search || '').indexOf('qa=1') >= 0) {
+  window.__dcRead = async function (path) {
+    try {
+      const t = await me.getIdToken();
+      const r = await fetch('https://firestore.googleapis.com/v1/projects/dracula-chat/databases/(default)/documents/' + path, { headers: { Authorization: 'Bearer ' + t } });
+      const j = await r.json();
+      return { ok: r.ok, status: r.status, fields: Object.keys(j.fields || {}), doc: j };
+    } catch (e) { return { error: String((e && e.message) || e) }; }
+  };
+}
+
 /* إحصائيات استخدام شخصية: عدّاد لكل يوم على الجهاز */
 function usageDays() { try { return JSON.parse(localStorage.getItem('dchat.days') || '{}'); } catch (e) { return {}; } }
 function bumpUsageDay() {
@@ -1888,6 +1900,12 @@ function watchStories() {
     stories = snap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((s) => !s.expiresAt || s.expiresAt > now);   // anything older than 24h is gone
+    /* الستوري القديمة اللي شفتها مش لازم تفضل شايلة الـbase64 في الذاكرة */
+    try {
+      const seenSet = new Set((myProfile && myProfile.seenStories) || []);
+      const SIX_H = 6 * 60 * 60 * 1000;
+      stories.forEach((s) => { if (s.media && s.at && (now - s.at) > SIX_H && seenSet.has(s.id)) s.media = ''; });
+    } catch (e) {}
     notifyNewStories();
     renderStories();
   }, () => {});
@@ -1990,7 +2008,7 @@ async function addStory(prefill) {
     if (!title && !text && !storyPick) return toast('اكتب عنوان أو اختار صورة/فيديو');
     try {
       if (!storyPick && storyPreMedia) {
-        if (storyPreMedia.data.length > 700000) return toast('الميديا كبيرة على الستوري');
+        if (storyPreMedia.data.length > 200000) return toast('الميديا كبيرة على الستوري — خليها أصغر من ٢٠٠ ألف حرف');
         await postStory({ kind: storyPreMedia.kind, title, text, media: storyPreMedia.data, mime: storyPreMedia.mime });
         closeModal();
         return;
@@ -2001,7 +2019,7 @@ async function addStory(prefill) {
       let data, mime = f.type || 'application/octet-stream';
       if (!isVid) { const small = await shrinkImage(f); data = small.data; mime = small.mime; }
       else { data = await readAsDataUrl(f); }
-      if (data.length > 700000) return toast('الملف كبير على الستوري — خليه أقل من ٥٠٠ كيلو');
+      if (data.length > 200000) return toast('الملف كبير على الستوري — خليه أصغر من ٢٠٠ ألف حرف');
       await postStory({ kind: isVid ? 'video' : 'photo', title, text, media: data, name: f.name, mime, size: Number(f.size || 0) });
       closeModal();
     } catch (e) {
