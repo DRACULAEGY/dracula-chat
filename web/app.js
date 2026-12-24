@@ -65,6 +65,8 @@ const groupMembers = (ids) => Array.from(new Set([me.uid].concat(ids || []))).so
    A message that is already written must never be reported as failed because this part broke. */
 const touchChat = async (id, peerUid, patch) => {
   try {
+    /* عدّاد الشارات: كل رسالة بتتبعت بتمر من هنا (patch.lastMessage) */
+    try { if (patch && patch.lastMessage && typeof bumpSentCount === 'function') bumpSentCount(); } catch (e) {}
     // A group has no single peer: the unread badge goes to every member except me, one field each.
     if (!peerUid && activeChat && activeChat.isGroup && activeChat.id === id) {
       const members = activeChat.members || [];
