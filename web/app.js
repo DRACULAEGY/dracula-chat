@@ -4806,11 +4806,18 @@ const msgBox = $('#messages');
   const btn = document.getElementById('jump-new');
   if (!btn || !msgBox) return;
   const atBottom = () => (msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight) < 80;
+  const composerEl = document.querySelector('.composer');
+  const inputEl = document.getElementById('msg-input');
   const paint = () => {
     const away = !atBottom() && msgBox.scrollHeight > msgBox.clientHeight + 40;
-    btn.hidden = !away;
+    const typing = !!(inputEl && (document.activeElement === inputEl || (inputEl.value || '').trim()));
+    btn.hidden = !away || typing;
+    if (composerEl) btn.style.bottom = (composerEl.offsetHeight + 14) + 'px';
   };
   msgBox.addEventListener('scroll', paint, { passive: true });
+  if (inputEl) {
+    ['input', 'focus', 'blur'].forEach((ev) => inputEl.addEventListener(ev, () => setTimeout(paint, 0)));
+  }
   btn.addEventListener('click', () => {
     msgBox.scrollTo({ top: msgBox.scrollHeight, behavior: 'smooth' });
     setTimeout(paint, 350);
@@ -4948,6 +4955,7 @@ function autoGrowComposer() {
     const max = 132;
     i.style.height = Math.min(i.scrollHeight, max) + 'px';
   } catch (e) {}
+  try { if (window.__paintJump) window.__paintJump(); } catch (e) {}
 }
 function paintCharCount() {
   const el2 = document.getElementById('char-count');
