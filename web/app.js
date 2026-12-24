@@ -735,6 +735,8 @@ function togglePinChat() {
   try { localStorage.setItem('dchat.pinnedChats', JSON.stringify(next.slice(-50))); } catch (e) {}
   toast(has ? 'اتشالت من المثبتة' : 'اتثبتت في أعلى القائمة');
   try { applyPinnedOrder(); } catch (e) {}
+  /* الأيقونة بتترسم وقت بناء الصف، فلازم إعادة رسم عشان تظهر فورًا */
+  try { renderChats(); } catch (e) {}
 }
 /* إدارة تخزين + تقسيم فاتورة */
 function storageKB() {
