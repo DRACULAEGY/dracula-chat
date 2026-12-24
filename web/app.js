@@ -282,7 +282,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -292,6 +292,7 @@ const BUBBLE_PRESETS = [
 ];
 function applyUx() {
   const r = document.documentElement;
+  r.classList.toggle('reduce-motion', !!ux.reduceMotion);
   r.classList.toggle('dc-contrast', !!ux.contrast);
   r.classList.toggle('dc-senior', !!ux.senior);
   r.classList.toggle('dc-onehand', !!ux.onehand);
@@ -3540,6 +3541,53 @@ function applyChannelMode() {
   if (mic) mic.hidden = readOnly;
   const send = document.getElementById('send-btn');
   if (send) send.hidden = readOnly;
+}
+
+/* حاسبة في شريط الكتابة + تقليل الحركة */
+function calcEval(expr) {
+  const toks = String(expr).match(/\d+\.?\d*|[+\-*/()]/g);
+  if (!toks) return null;
+  const prec = { '+': 1, '-': 1, '*': 2, '/': 2 };
+  const out = []; const ops = [];
+  for (const t of toks) {
+    if (/^\d/.test(t)) out.push(parseFloat(t));
+    else if (t === '(') ops.push(t);
+    else if (t === ')') { while (ops.length && ops[ops.length - 1] !== '(') out.push(ops.pop()); ops.pop(); }
+    else { while (ops.length && prec[ops[ops.length - 1]] >= prec[t]) out.push(ops.pop()); ops.push(t); }
+  }
+  while (ops.length) out.push(ops.pop());
+  const st = [];
+  for (const t of out) {
+    if (typeof t === 'number') { st.push(t); continue; }
+    const b = st.pop(); const a = st.pop();
+    if (a === undefined || b === undefined) return null;
+    st.push(t === '+' ? a + b : t === '-' ? a - b : t === '*' ? a * b : (b === 0 ? NaN : a / b));
+  }
+  const r = st.pop();
+  return (typeof r === 'number' && isFinite(r)) ? Math.round(r * 10000) / 10000 : null;
+}
+function paintCalcHint() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  let h = document.getElementById('calc-hint');
+  const v = (inp.value || '').trim();
+  const isExpr = /^[\d\s+\-*/().]+=$/.test(v);
+  if (!isExpr) { if (h) h.remove(); return; }
+  const r = calcEval(v.slice(0, -1));
+  if (r === null) { if (h) h.remove(); return; }
+  if (!h) {
+    h = document.createElement('div');
+    h.id = 'calc-hint';
+    h.style.cssText = 'position:absolute;inset-inline-end:16px;bottom:64px;background:#1d2b45;color:#e7eef7;font-size:13px;padding:6px 12px;border-radius:12px;z-index:40;box-shadow:0 6px 18px rgba(0,0,0,.35)';
+    const host = document.getElementById('screen-chat') || document.body;
+    host.appendChild(h);
+  }
+  h.textContent = '= ' + r;
+}
+document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') paintCalcHint(); }, true);
+
+function applyReduceMotion() {
+  document.documentElement.classList.toggle('reduce-motion', !!ux.reduceMotion);
 }
 
 let openChatGen = 0;
@@ -10820,6 +10868,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
+      { t: 'تقليل الحركة', s: ux.reduceMotion ? 'مفعّل — من غير أنيميشن' : 'مقفول', go: () => { toggleUx('reduceMotion', 'تقليل الحركة'); try { applyReduceMotion(); } catch (e) {} } },
       { t: 'إدارة التخزين', s: storageKB() + ' كيلوبايت على الجهاز', go: () => openStorageManager() },
       { t: 'المحادثات المخفية', s: (() => { const n = hiddenChatList().length; return n ? (n + ' محادثة مخفية') : 'مفيش مخفية'; })(), go: () => openHiddenManager() },
       { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },

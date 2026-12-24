@@ -1899,3 +1899,5 @@ html.dc-wide .msg{ max-width:100%; }
 .row.pinned-chat{ border-inline-start:3px solid var(--tg-accent); }
 /* علامة واضحة للمحادثة المثبتة */
 .row.pinned-chat .name::before{ content:'📌'; margin-inline-end:5px; font-size:12px; }
+
+.reduce-motion *{animation:none!important;transition:none!important}
