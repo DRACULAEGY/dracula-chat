@@ -194,11 +194,14 @@ function openGlobalSearch() {
     const peer = (c.members || []).find((u) => u !== me.uid);
     return (profileCache.get(peer) || {}).name || prettyPhone((profileCache.get(peer) || {}).phone || '') || 'محادثة';
   };
+  let _gsReq = 0;
   const run = async () => {
+    const my = ++_gsReq;
     const q = input.value.trim();
     if (q.length < 2) { box.innerHTML = '<p class="muted small">اكتب حرفين على الأقل.</p>'; return; }
     box.innerHTML = '<p class="muted small">بيدوّر…</p>';
     const rows = await globalSearch(q);
+    if (my !== _gsReq) return;   /* نتيجة قديمة مبتكتبش فوق الجديدة */
     gsRows = rows;
     paintGs();
   };
@@ -558,6 +561,7 @@ function downloadMyData() {
     const data = {
       exportedAt: new Date().toISOString(),
       app: 'D CHAT',
+      note: 'ده ملخص: بروفايلك وقايمة محادثاتك وأسماء آخر رسالة مقطوعة. مش نسخة من نص الرسايل — لنص محادثة كامل استخدم «تصدير المحادثة» جوه المحادثة.',
       profile: { name: prof.name || '', username: prof.username || '', phone: prof.phone || '', bio: prof.bio || '' },
       chats: (allChats || []).map((c) => ({
         id: c.id, name: c.name || '', type: c.type || 'direct',
@@ -972,6 +976,10 @@ function appActive() {
     return !!sc && sc !== '#screen-auth' && sc !== '#screen-perms';
   } catch (e) { return false; }
 }
+/* ارتفاع الكومبوزر مخزّن: مفيش getBoundingClientRect جوه سكرول (كان بيعمل layout كل تمرير) */
+window.__composerH = function () {
+  try { const c = document.getElementById('composer'); return c ? c.offsetHeight : 70; } catch (e) { return 70; }
+};
 function ensureComposerExtras() {
   const inp = document.getElementById('msg-input');
   if (inp && !document.getElementById('word-count')) {
@@ -983,7 +991,7 @@ function ensureComposerExtras() {
       'background:rgba(18,28,44,.95);color:#cfe1ff;font-size:12px;border:1px solid #22304a;display:none;pointer-events:none;' +
       'box-shadow:0 6px 18px rgba(0,0,0,.35);transition:opacity .25s';
     document.body.appendChild(d);
-    let _wcTimer = null;
+    let _wcTimer = null, _wcHide = null;
     inp.addEventListener('input', () => {
       const t = String(inp.value || '').trim();
       if (!t) { d.style.display = 'none'; d.textContent = ''; return; }
@@ -995,7 +1003,11 @@ function ensureComposerExtras() {
       d.style.display = 'block';
       d.style.opacity = '1';
       clearTimeout(_wcTimer);
-      _wcTimer = setTimeout(() => { d.style.opacity = '0'; setTimeout(() => { d.style.display = 'none'; }, 260); }, 1200);
+      clearTimeout(_wcHide);
+      _wcTimer = setTimeout(() => {
+        d.style.opacity = '0';
+        _wcHide = setTimeout(() => { d.style.display = 'none'; }, 260);
+      }, 1200);
     });
   }
   const box = document.getElementById('messages');
@@ -1029,11 +1041,7 @@ function ensureComposerExtras() {
       /* السهم بيقعد فوق الشريط بالظبط — ومش بيظهر وانت بتكتب */
       const _jn = document.getElementById('jump-new');
       if (far && !typing && !(_jn && !_jn.hidden)) {
-        try {
-          const comp = document.getElementById('composer');
-          const r = comp ? comp.getBoundingClientRect() : null;
-          b.style.bottom = Math.round((window.innerHeight - (r ? r.top : window.innerHeight - 70)) + 10) + 'px';
-        } catch (e) {}
+        b.style.bottom = (window.__composerH ? window.__composerH() : 70) + 10 + 'px';
         b.style.display = 'block';
       } else b.style.display = 'none';
     });
@@ -12464,7 +12472,7 @@ setInterval(tgDropEmptyBubbles, 1500);
         try { renderChats(); } catch (e) {}
       } },
       { t: 'أرشيف الستوري', s: 'كل اللي نشرته', go: () => openStoryArchive() },
-      { t: 'تنزيل بياناتك', s: 'ملف JSON', go: () => downloadMyData() },
+      { t: 'ملخص بياناتك (بدون نص الرسايل)', s: 'بروفايل + قايمة المحادثات · لنص الرسايل: «تصدير المحادثة»', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'إحصائيات استخدام شخصية', s: ((dayStats().n || 0) + ' رسالة النهاردة'), go: () => openUsageStats() },
       { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
