@@ -6580,6 +6580,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
     <button class="btn ghost" id="opt-archive" type="button" style="margin-top:8px">${archived ? 'رجّعها من الأرشيف' : 'أرشفة المحادثة'}</button>
     <button class="btn ghost" id="opt-pin-chat" type="button" style="margin-top:8px">${pinned ? 'شيلها من فوق القايمة' : 'خلّي المحادثة فوق القايمة'}</button>
     <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const v = Number((c.vanish || {}).seconds || 0); if (v < 0) return 'متتمسحش'; if (v > 0) return vanishLabel(v); const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; })()}</button>
+    <button class="btn ghost" id="opt-stickers" type="button" style="margin-top:8px">حزم ستيكرات</button>
     <button class="btn ghost" id="opt-activity" type="button" style="margin-top:8px">إحصاءات المحادثة</button>
     <button class="btn ghost" id="opt-tasks" type="button" style="margin-top:8px">مهام من المحادثة</button>
     <button class="btn ghost" id="opt-select" type="button" style="margin-top:8px">تحديد رسايل</button>
@@ -6706,6 +6707,8 @@ $('#chat-more-btn').addEventListener('click', async () => {
     const sel = $('#vanish-sel');
     if (sel) sel.value = cur < 0 ? '0' : (cur > 0 ? String(cur) : (dv ? 'def' : '0'));
   });
+  const _os = document.getElementById('opt-stickers');
+  if (_os) _os.addEventListener('click', () => { closeModal(); setTimeout(() => { try { openStickerPacks(); } catch (e) {} }, 200); });
   const _oa = document.getElementById('opt-activity');
   if (_oa) _oa.addEventListener('click', () => { closeModal(); setTimeout(() => { try { openGroupActivity(); } catch (e) {} }, 200); });
   const _ot = document.getElementById('opt-tasks');
@@ -7108,9 +7111,9 @@ function renderMedia() {
     return d.getFullYear() + ' · ' + d.toLocaleString('ar-EG', { month: 'long' });
   };
   const albumCount = {};
-  items0.forEach((it) => { const k = monthOf(it); albumCount[k] = (albumCount[k] || 0) + 1; });
+  (mediaItems || []).forEach((it) => { const k = monthOf(it); albumCount[k] = (albumCount[k] || 0) + 1; });
   const albums = Object.keys(albumCount);
-  if (albums.length > 1) {
+  if (albums.length) {
     const bar = el('div', 'media-albums');
     bar.style.cssText = 'display:flex;gap:6px;overflow-x:auto;padding:6px 0 8px';
     const mk = (label, key) => {
