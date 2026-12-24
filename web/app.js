@@ -282,7 +282,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '' };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -297,6 +297,9 @@ function applyUx() {
   r.classList.toggle('dc-onehand', !!ux.onehand);
   r.classList.toggle('dc-nophone', !!ux.nophone);
   r.classList.toggle('dc-datasaver', !!ux.datasaver);
+  r.classList.toggle('dc-noavatar', !!ux.noavatar);
+  r.classList.toggle('dc-fs-s', ux.fs === 's');
+  r.classList.toggle('dc-fs-l', ux.fs === 'l');
   try { applyPrivacy(); } catch (e) {}
   if (ux.datasaver) { document.querySelectorAll('#messages img').forEach((i) => { i.loading = 'lazy'; i.decoding = 'async'; }); }
   document.body.classList.toggle('dc-focus', !!ux.focus);
@@ -412,7 +415,7 @@ function openAzkar() {
 
 /* شارات إنجاز */
 function sentCount() { try { return Number(localStorage.getItem('dchat.sentCount') || 0); } catch (e) { return 0; } }
-function bumpSentCount() { try { localStorage.setItem('dchat.sentCount', String(sentCount() + 1)); } catch (e) {} }
+function bumpSentCount() { try { localStorage.setItem('dchat.sentCount', String(sentCount() + 1)); } catch (e) {} try { bumpDay(); } catch (e) {} }
 function badgeList() {
   const n = sentCount();
   const out = [];
@@ -453,6 +456,32 @@ document.addEventListener('click', (ev) => {
   const im = ev.target && ev.target.closest ? ev.target.closest('#messages img.lazy-img') : null;
   if (im && im.dataset.src) { im.src = im.dataset.src; im.classList.remove('lazy-img'); }
 }, true);
+
+/* تحدي التواصل اليومي */
+function dayStats() { try { return JSON.parse(localStorage.getItem('dchat.day') || '{}'); } catch (e) { return {}; } }
+function bumpDay() {
+  const today = new Date().toDateString();
+  const d = dayStats();
+  if (d.date !== today) { d.prev = d.date; d.date = today; d.n = 0; }
+  d.n = (d.n || 0) + 1;
+  try { localStorage.setItem('dchat.day', JSON.stringify(d)); } catch (e) {}
+}
+/* بطاقات تهنئة */
+function openCards() {
+  if (!activeChat) return toast('افتح محادثة الأول');
+  const cards = [['🎉🎊', 'مبروك! أحلى التهاني'], ['🌙✨', 'كل عام وأنت بخير'], ['🎂🎈', 'عيد ميلاد سعيد'], ['🤲', 'تقبّل الله']];
+  openModal('بطاقات تهنئة', '<p class="muted small">اختار بطاقة وهتتبعت في المحادثة المفتوحة.</p>' +
+    cards.map((c, i) => '<button type="button" class="btn ghost card-pick" data-i="' + i + '" style="margin-top:8px;width:100%">' + c[0] + ' ' + esc(c[1]) + '</button>').join(''), 'إغلاق', () => closeModal());
+  document.querySelectorAll('.card-pick').forEach((b) => b.addEventListener('click', async () => {
+    const c = cards[Number(b.dataset.i)];
+    closeModal();
+    try {
+      await addDoc(collection(db, 'chats', activeChat.id, 'messages'), { from: me.uid, type: 'text', text: c[0] + ' ' + c[1] + ' ' + c[0], ts: serverTimestamp() });
+      await touchChat(activeChat.id, activeChat.peerUid || null, { lastMessage: '🎉 بطاقة تهنئة' });
+      toast('اتبعتت البطاقة');
+    } catch (e) { toast('البطاقة مابعتتش'); }
+  }));
+}
 
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
@@ -2827,6 +2856,7 @@ function receiptsOn() { return (myProfile || {}).readReceipts !== false; }
 
 // Own messages show one tick when sent and two when the peer has read them.
 function renderTicks() {
+  if (ux.noticks) { document.querySelectorAll('.tick').forEach((t) => { t.textContent = ''; }); return; }
   if (!receiptsOn()) { document.querySelectorAll('.tick').forEach((t) => { t.textContent = ''; }); return; }
   document.querySelectorAll('.tick').forEach((t) => {
     const ts = Number(t.dataset.ts || 0);
@@ -10333,6 +10363,11 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'استعادة آخر محادثة', s: ux.resume ? 'مفعّلة — بيفتح آخر محادثة لما تفتح التطبيق' : 'مقفولة', go: () => toggleUx('resume', 'استعادة آخر محادثة') },
       { t: 'إخفاء «آخر ظهور»', s: ux.nolastseen ? 'مخفي' : 'ظاهر', go: () => toggleUx('nolastseen', 'إخفاء آخر ظهور') },
       { t: 'تحميل الصور تلقائي', s: ux.autoload ? 'مفعّل' : 'مقفول — الصورة بتتحمل لما تدوس عليها', go: () => { toggleUx('autoload', 'تحميل الصور'); try { applyAutoload(); } catch (e) {} } },
+      { t: 'إخفاء علامات القراءة', s: ux.noticks ? 'مخفية' : 'ظاهرة', go: () => { toggleUx('noticks', 'علامات القراءة'); try { renderTicks(); } catch (e) {} } },
+      { t: 'حجم خط الرسائل', s: ux.fs === 's' ? 'صغير' : (ux.fs === 'l' ? 'كبير' : 'افتراضي'), go: () => { ux.fs = ux.fs === '' ? 's' : (ux.fs === 's' ? 'l' : ''); uxSave(); applyUx(); toast('حجم الخط: ' + (ux.fs === 's' ? 'صغير' : (ux.fs === 'l' ? 'كبير' : 'افتراضي'))); } },
+      { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
+      { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
+      { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },

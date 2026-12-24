@@ -1882,3 +1882,10 @@ html.dc-datasaver #messages img{ content-visibility:auto; }
 #net-bar.on{ display:block; }
 /* تحميل الصور عند الطلب */
 #messages img.lazy-img{ min-height:80px; background:#1b2430; opacity:.55; }
+/* حجم خط الرسائل */
+html.dc-fs-s .msg{ font-size:13px; }
+html.dc-fs-l .msg{ font-size:18px; }
+/* إخفاء الأفاتار في القوائم */
+html.dc-noavatar #screen-home .row .avatar,
+html.dc-noavatar #screen-home .row .av,
+html.dc-noavatar #screen-home .row img.avatar{ display:none; }
