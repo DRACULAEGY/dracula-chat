@@ -1959,11 +1959,11 @@ function wireBubble(node, d, m) {
     node.addEventListener('pointerdown', (ev) => {
       if (ev.target && ev.target.closest && ev.target.closest('button, a, video, audio, input, textarea, select')) return;
       sx = ev.clientX; sy = ev.clientY; lpFired = false; lpCancel();
-      lpTimer = setTimeout(() => { lpFired = true; lpTimer = null; try { messageActions(d, m); } catch (e) {} }, 480);
+      lpTimer = setTimeout(() => { lpFired = true; lpTimer = null; try { messageActions(d, m); } catch (e) { try { window.__dchatLog('err', 'msgActions: ' + ((e && e.message) || e)); } catch (_) {} } }, 480);
     });
     node.addEventListener('pointermove', (ev) => { if (Math.abs(ev.clientX - sx) > 10 || Math.abs(ev.clientY - sy) > 10) lpCancel(); });
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => node.addEventListener(t, lpCancel));
-    node.addEventListener('contextmenu', (ev) => { ev.preventDefault(); try { messageActions(d, m); } catch (e) {} });
+    node.addEventListener('contextmenu', (ev) => { ev.preventDefault(); try { messageActions(d, m); } catch (e) { try { window.__dchatLog('err', 'msgActions: ' + ((e && e.message) || e)); } catch (_) {} } });
     node.addEventListener('click', (ev) => {
       const sp = ev && ev.target && ev.target.closest ? ev.target.closest('.spoiler') : null;
       if (sp) { ev.stopPropagation(); sp.classList.toggle('on'); return; }
@@ -9090,6 +9090,11 @@ messageActions = function (ref, m) {
     };
     strip.appendChild(b);
   });
+  /* الإيموجي المخصص كان قاصر على المودال القديم اللي مابقاش يتفتح من الضغط المطوّل — زرار ＋ هنا يوصّله */
+  const plus = document.createElement('button');
+  plus.type = 'button'; plus.id = 'ctx-react-more'; plus.title = 'إيموجي تاني'; plus.textContent = '＋';
+  plus.onclick = (ev) => { ev.stopPropagation(); tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('react-more'); if (b) b.click(); }, 60); };
+  strip.appendChild(plus);
   rows.push(strip);
   const rep = tgRow('reply', 'رد'); rep.onclick = () => { tgClosePanels(); setReply({ ...m, id: ref.id }, ''); }; rows.push(rep);
   const cp = tgRow('copy', 'نسخ'); cp.onclick = async () => { tgClosePanels(); const t = m.text || ''; if (!t) return toast('مفيش نص يتنسخ'); const ok = await copyText(t); toast(ok ? 'اتنسخ' : 'النسخ ماحصلش'); }; rows.push(cp);
