@@ -3998,7 +3998,7 @@ const msgBox = $('#messages');
     msgBox.scrollTo({ top: msgBox.scrollHeight, behavior: 'smooth' });
     setTimeout(paint, 350);
   });
-  setInterval(paint, 1500);
+  setInterval(() => { if (appActive()) paint(); }, 1500);
   window.__paintJump = paint;
 })();
 if (msgBox) {
@@ -9779,7 +9779,7 @@ function tgPaintPeerAvatar() {
   av.classList.toggle('has-img', !!document.getElementById('peer-avatar').getAttribute('src'));
 }
 new MutationObserver(tgPaintPeerAvatar).observe(document.getElementById('peer-avatar'), { attributes: true, attributeFilter: ['src'] });
-setInterval(tgPaintPeerAvatar, 1200);
+setInterval(() => { if (appActive() && document.body.dataset.screen === '#screen-chat') tgPaintPeerAvatar(); }, 1200);
 
 /* ---------- empty state ---------- */
 function tgSyncEmpty() {
@@ -9815,7 +9815,7 @@ function tgSyncEmpty() {
   box.hidden = real;
 }
 new MutationObserver(tgSyncEmpty).observe(document.getElementById('messages'), { childList: true, subtree: false });
-setInterval(tgSyncEmpty, 900);
+setInterval(() => { if (appActive() && document.body.dataset.screen === '#screen-chat') tgSyncEmpty(); }, 900);
 
 /* ---------- context panel ---------- */
 const TG_ICON = {
