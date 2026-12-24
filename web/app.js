@@ -9613,6 +9613,32 @@ function paintSlash() {
 }
 document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') { try { paintSlash(); } catch (err) {} } }, true);
 
+/* كشف الرسائل المكررة */
+(function dupGuard() {
+  const f = document.getElementById('composer');
+  if (!f) return;
+  let lastText = '';
+  let lastAt = 0;
+  let passNext = false;
+  f.addEventListener('submit', (ev) => {
+    try {
+      const i = document.getElementById('msg-input');
+      const v = ((i && i.value) || '').trim();
+      if (!v) return;
+      const now = Date.now();
+      if (passNext) { passNext = false; lastText = v; lastAt = now; return; }
+      if (v === lastText && now - lastAt < 120000) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        passNext = true;
+        toast('الرسالة دي زي اللي قبلها — دوس إرسال تاني لو مصمم');
+        return;
+      }
+      lastText = v; lastAt = now;
+    } catch (e) {}
+  }, true);
+})();
+
 function tgRow(icon, label, value, cls) {
   const b = document.createElement('button');
   b.type = 'button';
