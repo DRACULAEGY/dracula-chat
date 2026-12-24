@@ -975,7 +975,8 @@ function ensureComposerExtras() {
     const d = document.createElement('div');
     d.id = 'word-count';
     d.className = 'muted small';
-    d.style.cssText = 'padding:2px 14px 4px;font-size:11px;opacity:.75;display:none';
+    /* عداد الكلمات فوق الشريط، مش جواه — عشان مياكلش مساحة الكتابة */
+    d.style.cssText = 'position:absolute;inset-inline-start:10px;top:-18px;padding:0;font-size:11px;opacity:.75;display:none;pointer-events:none';
     inp.parentNode.insertBefore(d, inp.nextSibling);
     inp.addEventListener('input', () => {
       const t = String(inp.value || '').trim();
