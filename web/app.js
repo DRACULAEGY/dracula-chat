@@ -251,7 +251,6 @@ function toast(msg) {
 const TOP_LEVEL = ['#screen-home', '#screen-channels', '#screen-contacts', '#screen-settings', '#screen-profile'];
 window.__toast = toast;
 function show(screen, { keepChat = false } = {}) {
-  setTimeout(() => { try { applyShield(); } catch (e) {} }, 60);
   /* تنبيه المنشن مالوش لازمة يغطي شاشات زي البروفايل والإعدادات */
   try {
     const mb = document.getElementById('mention-bar');
