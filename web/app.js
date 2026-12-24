@@ -9613,8 +9613,8 @@ function paintSlash() {
 }
 document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') { try { paintSlash(); } catch (err) {} } }, true);
 
-/* كشف الرسائل المكررة */
-(function dupGuard() {
+/* كشف الرسائل المكررة + الوضع البطيء — مستمع واحد، واللي يتمنع ما بيسجّلش وقت ولا نص */
+(function sendGuards() {
   const f = document.getElementById('composer');
   if (!f) return;
   let lastText = '';
@@ -9624,17 +9624,28 @@ document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg
     try {
       const i = document.getElementById('msg-input');
       const v = ((i && i.value) || '').trim();
-      if (!v) return;
+      if (!v || !activeChat) return;
+      const cid = activeChat.id;
       const now = Date.now();
-      if (passNext) { passNext = false; lastText = v; lastAt = now; return; }
-      if (v === lastText && now - lastAt < 120000) {
+      if (!passNext && v === lastText && now - lastAt < 120000) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
         passNext = true;
         toast('الرسالة دي زي اللي قبلها — دوس إرسال تاني لو مصمم');
         return;
       }
-      lastText = v; lastAt = now;
+      const slow = slowSecs(cid);
+      if (slow) {
+        const wait = slow * 1000 - (now - slowLast(cid));
+        if (wait > 0) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          toast('الوضع البطيء: استنى ' + Math.ceil(wait / 1000) + ' ثانية');
+          return;
+        }
+      }
+      passNext = false; lastText = v; lastAt = now;
+      if (slow) slowTouch(cid);
     } catch (e) {}
   }, true);
 })();
@@ -9645,29 +9656,6 @@ function slowSet(cid, secs) { try { localStorage.setItem('slowMode:' + cid, Stri
 function slowLast(cid) { try { return Number(localStorage.getItem('slowLast:' + cid) || 0) || 0; } catch (e) { return 0; } }
 function slowTouch(cid) { try { localStorage.setItem('slowLast:' + cid, String(Date.now())); } catch (e) {} }
 function slowSecsLabel(s) { return s === 60 ? 'دقيقة' : (s + ' ثانية'); }
-(function slowModeGuard() {
-  const f = document.getElementById('composer');
-  if (!f) return;
-  f.addEventListener('submit', (ev) => {
-    try {
-      const cid = activeChat && activeChat.id;
-      if (!cid) return;
-      const i = document.getElementById('msg-input');
-      const v = ((i && i.value) || '').trim();
-      if (!v) return;
-      const s = slowSecs(cid);
-      if (!s) return;
-      const wait = s * 1000 - (Date.now() - slowLast(cid));
-      if (wait > 0) {
-        ev.preventDefault();
-        ev.stopImmediatePropagation();
-        toast('الوضع البطيء: استنى ' + Math.ceil(wait / 1000) + ' ثانية');
-        return;
-      }
-      slowTouch(cid);
-    } catch (e) {}
-  }, true);
-})();
 function openSlowMode() {
   if (!activeChat) return;
   const cid = activeChat.id;
