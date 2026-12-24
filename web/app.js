@@ -554,18 +554,6 @@ async function tgAutoArchiveIdle(days) {
   } catch (e) { toast('الأرشفة ماحصلتش'); }
 }
 
-/* دردشة مع نفسي */
-async function tgOpenSelfChat() {
-  try {
-    const id = [me.uid, me.uid].sort().join('_');
-    const ref = doc(db, 'chats', id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) await setDoc(ref, { members: [me.uid], self: true, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
-    await openChat(id);
-    toast('دي محادثتك مع نفسك');
-  } catch (e) { toast('ماحصلش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
-}
-
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -10454,7 +10442,6 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تصدير المحادثة', s: 'ملف نصي', go: () => tgExportChat() },
       { t: 'إحصاءات المحادثة', s: 'عدد الرسايل والوسائط', go: () => tgChatStats() },
       { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
-      { t: 'دردشة مع نفسي', s: 'مساحة خاصة', go: () => tgOpenSelfChat() },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
