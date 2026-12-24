@@ -3963,17 +3963,19 @@ function openAddressBook() {
     const query = String(q || '').trim().toLowerCase();
     const list = addrList().map((a, i) => ({ a, i })).filter(({ a }) => !query || (a.name + ' ' + a.phone + ' ' + (a.label || '')).toLowerCase().indexOf(query) >= 0);
     if (!list.length) return '<p class="muted small" style="margin:8px 0">' + (addrList().length ? 'مفيش نتايج للبحث ده.' : 'مفيش أسماء لسه — ضيف أول اسم من فوق.') + '</p>';
-    return list.map(({ a, i }) => '<div class="addr-row" data-i="' + i + '" style="display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
-      '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>' + esc(a.name) + '</b> <span class="muted small">' + esc(a.phone) + '</span>' +
-      (a.label ? ' <span class="ch-tag" style="margin-inline-start:6px">' + esc(a.label) + '</span>' : '') + '</span>' +
-      '<button type="button" class="addr-chat" data-i="' + i + '" style="background:none;border:1px solid #33507c;color:#cfe1ff;border-radius:10px;padding:4px 10px;font-size:12px">محادثة</button>' +
-      '<button type="button" class="addr-del" data-i="' + i + '" style="background:none;border:0;color:#e5484d;font-size:12px">حذف</button></div>').join('');
+    return list.map(({ a, i }) => '<div class="addr-row" data-i="' + i + '" style="display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+      '<span style="flex:1 1 auto;min-width:0">' +
+        '<b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(a.name) + '</b>' +
+        '<span class="muted small" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:start">' + esc(a.phone) + (a.label ? ' · ' + esc(a.label) : '') + '</span>' +
+      '</span>' +
+      '<button type="button" class="addr-chat" data-i="' + i + '" style="flex:0 0 auto;white-space:nowrap;background:none;border:1px solid #33507c;color:#cfe1ff;border-radius:10px;padding:5px 10px;font-size:12px">محادثة</button>' +
+      '<button type="button" class="addr-del" data-i="' + i + '" style="flex:0 0 auto;white-space:nowrap;background:none;border:0;color:#e5484d;font-size:12px;padding:5px 4px">حذف</button></div>').join('');
   };
   openModal('دفتر العناوين وملصقات العملاء',
     '<label class="field"><span>الاسم</span><input id="addr-name" maxlength="40" placeholder="اسم الشخص أو العميل"></label>' +
     '<label class="field"><span>الرقم</span><input id="addr-phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx"></label>' +
     '<label class="field"><span>ملصق (اختياري)</span><input id="addr-label" maxlength="20" placeholder="عميل / مورد / صديق"></label>' +
-    '<input id="addr-search" type="search" placeholder="بحث بالاسم أو الرقم أو الملصق" style="margin:10px 0;width:100%">' +
+    '<input id="addr-search" type="search" placeholder="بحث بالاسم أو الرقم أو الملصق" style="margin:10px 0;width:100%;background:#16233a;color:#e7eef7;border:1px solid #33507c;border-radius:10px;padding:9px 12px">' +
     '<div id="addr-rows">' + render('') + '</div>', 'إضافة', async () => {
       const nm = (document.getElementById('addr-name')?.value || '').trim();
       const ph = (document.getElementById('addr-phone')?.value || '').replace(/[^0-9+]/g, '');
