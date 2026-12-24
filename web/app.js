@@ -3954,6 +3954,123 @@ function paintClarityHint() {
   }
   el.textContent = '💡 ' + issue;
 }
+/* ---------- دفتر العناوين وملصقات العملاء (على الجهاز) ---------- */
+function localList(key) { try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+function localSaveList(key, list) { try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) {} }
+function addrList() { return localList('dchat.addr'); }
+function openAddressBook() {
+  const render = (q) => {
+    const query = String(q || '').trim().toLowerCase();
+    const list = addrList().map((a, i) => ({ a, i })).filter(({ a }) => !query || (a.name + ' ' + a.phone + ' ' + (a.label || '')).toLowerCase().indexOf(query) >= 0);
+    if (!list.length) return '<p class="muted small" style="margin:8px 0">' + (addrList().length ? 'مفيش نتايج للبحث ده.' : 'مفيش أسماء لسه — ضيف أول اسم من فوق.') + '</p>';
+    return list.map(({ a, i }) => '<div class="addr-row" data-i="' + i + '" style="display:flex;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.07)">' +
+      '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>' + esc(a.name) + '</b> <span class="muted small">' + esc(a.phone) + '</span>' +
+      (a.label ? ' <span class="ch-tag" style="margin-inline-start:6px">' + esc(a.label) + '</span>' : '') + '</span>' +
+      '<button type="button" class="addr-chat" data-i="' + i + '" style="background:none;border:1px solid #33507c;color:#cfe1ff;border-radius:10px;padding:4px 10px;font-size:12px">محادثة</button>' +
+      '<button type="button" class="addr-del" data-i="' + i + '" style="background:none;border:0;color:#e5484d;font-size:12px">حذف</button></div>').join('');
+  };
+  openModal('دفتر العناوين وملصقات العملاء',
+    '<label class="field"><span>الاسم</span><input id="addr-name" maxlength="40" placeholder="اسم الشخص أو العميل"></label>' +
+    '<label class="field"><span>الرقم</span><input id="addr-phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx"></label>' +
+    '<label class="field"><span>ملصق (اختياري)</span><input id="addr-label" maxlength="20" placeholder="عميل / مورد / صديق"></label>' +
+    '<input id="addr-search" type="search" placeholder="بحث بالاسم أو الرقم أو الملصق" style="margin:10px 0;width:100%">' +
+    '<div id="addr-rows">' + render('') + '</div>', 'إضافة', async () => {
+      const nm = (document.getElementById('addr-name')?.value || '').trim();
+      const ph = (document.getElementById('addr-phone')?.value || '').replace(/[^0-9+]/g, '');
+      const lb = (document.getElementById('addr-label')?.value || '').trim();
+      if (!nm) { toast('اكتب الاسم'); return; }
+      if (ph.length < 8) { toast('الرقم مش كامل'); return; }
+      const list = addrList();
+      if (list.some((a) => a.phone === ph && a.name === nm)) { toast('الاسم ده متسجل بنفس الرقم'); return; }
+      list.unshift({ name: nm, phone: ph, label: lb, at: Date.now() });
+      localSaveList('dchat.addr', list.slice(0, 300));
+      toast('اتضاف: ' + nm);
+      closeModal(); openAddressBook();
+    });
+  const wire = () => {
+    document.querySelectorAll('#addr-rows .addr-del').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.i); const list = addrList(); const gone = list.splice(i, 1)[0];
+      localSaveList('dchat.addr', list); toast('اتشال: ' + ((gone && gone.name) || '')); closeModal(); openAddressBook();
+    }));
+    document.querySelectorAll('#addr-rows .addr-chat').forEach((b) => b.addEventListener('click', () => {
+      const a = addrList()[Number(b.dataset.i)]; if (!a) return;
+      closeModal();
+      const nb = document.getElementById('new-chat-btn'); if (nb) nb.click();
+      setTimeout(() => { const i2 = document.getElementById('new-phone'); if (i2) { i2.value = a.phone; i2.focus(); } }, 300);
+      toast('الرقم اتحط في محادثة جديدة');
+    }));
+    const sIn = document.getElementById('addr-search');
+    if (sIn) sIn.addEventListener('input', () => { const box = document.getElementById('addr-rows'); if (box) { box.innerHTML = render(sIn.value); wire(); } });
+  };
+  wire();
+}
+/* ---------- تحديات تواصل صحي ---------- */
+function dayLog() { try { const v = JSON.parse(localStorage.getItem('dchat.daylog') || '{}'); return (v && typeof v === 'object') ? v : {}; } catch (e) { return {}; } }
+function dayLogSave(o) { try { localStorage.setItem('dchat.daylog', JSON.stringify(o)); } catch (e) {} }
+function challengeSnapshot() {
+  const log = dayLog();
+  const key = new Date().toISOString().slice(0, 10);
+  const today = Number(log[key] || 0);
+  const goal = Number(localStorage.getItem('dchat.daygoal') || 0) || 40;
+  let streak = 0;
+  for (let i = 1; i <= 30; i++) {
+    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    if (log[d] === undefined) break;
+    if (Number(log[d]) <= goal) streak++; else break;
+  }
+  const days = Object.keys(log).slice(-7).map((d) => Number(log[d]) || 0);
+  const avg = days.length ? Math.round(days.reduce((a, b) => a + b, 0) / days.length) : 0;
+  return { today, goal, streak, avg, days: days.length, under: today <= goal };
+}
+function openHealthyChallenges() {
+  const snap = challengeSnapshot();
+  const pct = Math.min(100, Math.round((snap.today / Math.max(1, snap.goal)) * 100));
+  openModal('تحديات تواصل صحي', '' +
+    '<p class="muted small" style="margin-top:0">الهدف: ' + snap.goal + ' رسالة في اليوم. الأرقام من عدّاد الجهاز، مش من السيرفر.</p>' +
+    '<div style="background:#16233a;border-radius:12px;height:14px;overflow:hidden;margin:10px 0"><div style="height:100%;width:' + pct + '%;background:' + (snap.under ? '#37b96b' : '#e5484d') + '"></div></div>' +
+    '<p class="muted small">النهاردة: <b>' + snap.today + '</b> رسالة' + (snap.under ? ' — داخل الهدف ✅' : ' — عدّيت الهدف، خد بريك 🌿') + '</p>' +
+    '<p class="muted small">أيام متتالية داخل الهدف: <b>' + snap.streak + '</b></p>' +
+    '<p class="muted small">متوسط آخر ' + snap.days + ' يوم: <b>' + snap.avg + '</b> رسالة</p>' +
+    '<label class="field"><span>هدفك اليومي (رسالة)</span><input id="day-goal" inputmode="numeric" value="' + snap.goal + '"></label>', 'احفظ الهدف', async () => {
+      const g = Number((document.getElementById('day-goal')?.value || '').replace(/[^0-9]/g, ''));
+      if (!g || g < 5 || g > 500) { toast('الهدف بين ٥ و٥٠٠ رسالة'); return; }
+      try { localStorage.setItem('dchat.daygoal', String(g)); } catch (e) {}
+      toast('الهدف اليومي: ' + g + ' رسالة'); closeModal(); openHealthyChallenges();
+    });
+}
+/* ---------- دليل مهارات واهتمامات ---------- */
+const SKILL_ITEMS = ['برمجة', 'تصميم', 'كتابة', 'ترجمة', 'تسويق', 'مونتاج', 'تصوير', 'طبخ', 'رياضة', 'قراءة', 'لغات', 'محاسبة'];
+function skillPicked() { return localList('dchat.skills'); }
+function openSkillsGuide() {
+  const picked = new Set(skillPicked());
+  const chips = SKILL_ITEMS.map((t) => '<button type="button" class="sk-chip' + (picked.has(t) ? ' on' : '') + '" data-t="' + esc(t) + '" style="border:1px solid ' + (picked.has(t) ? '#37b96b' : '#33507c') + ';background:' + (picked.has(t) ? '#173a28' : 'transparent') + ';color:#e7eef7;border-radius:14px;padding:6px 12px;margin:4px;font-size:13px">' + esc(t) + '</button>').join('');
+  openModal('دليل مهارات واهتمامات',
+    '<p class="muted small" style="margin-top:0">اختار اللي بتعرفه أو بتحبه — بيتحفظ على جهازك، وتقدر تبعته لأي حد في المحادثة.</p>' +
+    '<div id="sk-chips">' + chips + '</div>' +
+    '<p class="muted small" id="sk-count">مختار: ' + picked.size + '</p>', 'شارك في المحادثة', async () => {
+      const list = skillPicked();
+      if (!list.length) { toast('اختار حاجة الأول'); return; }
+      closeModal();
+      const inp = document.getElementById('msg-input');
+      if (!inp) { toast('افتح محادثة الأول'); return; }
+      inp.value = 'مهاراتي واهتماماتي: ' + list.join(' · ');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.focus();
+      toast('النص اتحط في شريط الكتابة — دوس إرسال');
+    });
+  document.querySelectorAll('#sk-chips .sk-chip').forEach((b) => b.addEventListener('click', () => {
+    const t = b.dataset.t;
+    const cur = new Set(skillPicked());
+    if (cur.has(t)) cur.delete(t); else cur.add(t);
+    localSaveList('dchat.skills', Array.from(cur));
+    const on = cur.has(t);
+    b.classList.toggle('on', on);
+    b.style.border = '1px solid ' + (on ? '#37b96b' : '#33507c');
+    b.style.background = on ? '#173a28' : 'transparent';
+    const cEl = document.getElementById('sk-count');
+    if (cEl) cEl.textContent = 'مختار: ' + cur.size;
+  }));
+}
 /* ---------- وضع طيران للشات ---------- */
 function toggleChatAirplane() {
   ux.airplane = !ux.airplane; uxSave(); applyUx();
@@ -11763,6 +11880,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'وضع طيران للشات', s: ux.airplane ? 'مفعّل — الرسايل بتستنى في الطابور' : 'مقفول — أوقف الإرسال مؤقتًا', go: () => { toggleChatAirplane(); tgRenderSettings(); } },
       { t: 'القاموس الشخصي', s: (() => { const n = dictWords().length; return n ? (n + ' كلمة — اقتراحات وانت بتكتب') : 'مفيش كلمات — ضيف كلماتك'; })(), go: () => openPersonalDict() },
       { t: 'مؤشر وضوح الرسالة', s: ux.clarityOff ? 'مقفول' : 'مفعّل — تنبيه قبل الإرسال لو الرسالة مش واضحة', go: () => { toggleUx('clarityOff', 'مؤشر وضوح الرسالة'); tgRenderSettings(); } },
+      { t: 'دفتر العناوين وملصقات العملاء', s: (() => { const n = addrList().length; return n ? (n + ' اسم محفوظ') : 'مفيش أسماء — ضيف أول واحد'; })(), go: () => openAddressBook() },
+      { t: 'تحديات تواصل صحي', s: (() => { const c2 = challengeSnapshot(); return c2.today + '/' + c2.goal + ' رسالة النهاردة'; })(), go: () => openHealthyChallenges() },
+      { t: 'دليل مهارات واهتمامات', s: (() => { const n = skillPicked().length; return n ? (n + ' مهارة مختارة') : 'اختار مهاراتك'; })(), go: () => openSkillsGuide() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
