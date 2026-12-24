@@ -5654,7 +5654,8 @@ $('#archive-btn').addEventListener('click', () => {
   renderChats();
 });
 
-$('#saved-btn').addEventListener('click', () => {
+function openSavedModal() {
+
   const list = (myProfile && myProfile.starred) || [];
   if (!list.length) {
     openModal('المحفوظات', '<p class="muted small">مفيش رسايل محفوظة لسه — دوس على أي رسالة واختار «نجمة لحفظها».</p>', 'تمام', async () => { closeModal(); });
@@ -5677,7 +5678,13 @@ $('#saved-btn').addEventListener('click', () => {
     const cnt = document.getElementById('saved-count');
     if (cnt) cnt.textContent = arr.length + ' من ' + list.length + ' رسالة';
   });
-});
+}
+/* الزر الأصلي بيتبدّل بنسخة في الواجهة، فالليسنر المباشر كان بيضيع — التفويض بيغطي النسختين */
+document.addEventListener('click', (ev) => {
+  const t = ev.target && ev.target.closest ? ev.target.closest('#saved-btn, #drawer-saved-btn') : null;
+  if (!t) return;
+  try { openSavedModal(); } catch (e) {}
+}, true);
 
 /* share my location as a message */
 async function sendLocation(lat, lon) {
