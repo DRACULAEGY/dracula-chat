@@ -3836,6 +3836,103 @@ function paintCalcHint() {
 }
 document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') paintCalcHint(); }, true);
 
+/* ---------- قاموس شخصي ---------- */
+function dictWords() {
+  try { const v = JSON.parse(localStorage.getItem('dchat.dict') || '[]'); return Array.isArray(v) ? v.filter((w) => typeof w === 'string' && w.trim()) : []; } catch (e) { return []; }
+}
+function dictSave(list) { try { localStorage.setItem('dchat.dict', JSON.stringify(Array.from(new Set(list.map((w) => String(w).trim()).filter(Boolean))).slice(0, 200))); } catch (e) {} }
+function openPersonalDict() {
+  const words = dictWords();
+  const rows = words.length
+    ? words.map((w, i) => '<div class="dict-row" style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07)"><span>' + esc(w) + '</span><button type="button" class="dict-del" data-i="' + i + '" style="background:none;border:0;color:#e5484d;font-size:13px">حذف</button></div>').join('')
+    : '<p class="muted small">مفيش كلمات لسه. الكلمات اللي تضيفها بتظهر كاقتراحات وانت بتكتب.</p>';
+  openModal('القاموس الشخصي', '<label class="field"><span>كلمة جديدة</span><input id="dict-new" maxlength="40" placeholder="مثال: اسم، مصطلح، اختصار"></label>' + rows, 'إضافة', async () => {
+    const inp = document.getElementById('dict-new');
+    const w = (inp && inp.value || '').trim();
+    if (!w) { toast('اكتب الكلمة الأول'); return; }
+    dictSave(dictWords().concat([w]));
+    toast('اتضافت للقاموس: ' + w);
+    closeModal();
+    openPersonalDict();
+  });
+  document.querySelectorAll('.dict-del').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.i);
+    const list = dictWords(); const gone = list.splice(i, 1)[0] || '';
+    dictSave(list); toast('اتشالت: ' + gone); closeModal(); openPersonalDict();
+  }));
+}
+function dictSuggestions(text) {
+  const m = String(text).match(/[\u0621-\u064A\w]+$/);
+  if (!m || m[0].length < 2) return [];
+  const t = m[0].toLowerCase();
+  return dictWords().filter((w) => w.toLowerCase().startsWith(t) && w.toLowerCase() !== t).slice(0, 4);
+}
+function paintDictHint() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  let host = document.getElementById('dict-hint');
+  const sugg = dictSuggestions(inp.value || '');
+  if (!sugg.length) { if (host) host.remove(); return; }
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'dict-hint';
+    host.style.cssText = 'position:absolute;inset-inline-start:12px;bottom:112px;display:flex;gap:6px;flex-wrap:wrap;z-index:41;max-width:calc(100% - 24px)';
+    (document.getElementById('screen-chat') || document.body).appendChild(host);
+  }
+  host.innerHTML = '';
+  sugg.forEach((w) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dict-chip';
+    b.textContent = w;
+    b.style.cssText = 'background:#1d2b45;color:#e7eef7;border:1px solid #33507c;border-radius:14px;padding:5px 11px;font-size:13px';
+    b.onclick = () => {
+      const cur = inp.value || '';
+      const mm = cur.match(/[\u0621-\u064A\w]+$/);
+      inp.value = mm ? (cur.slice(0, cur.length - mm[0].length) + w + ' ') : (cur + w + ' ');
+      inp.focus();
+      try { inp.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      paintDictHint();
+    };
+    host.appendChild(b);
+  });
+}
+/* ---------- مؤشر وضوح الرسالة ---------- */
+function clarityIssue(text) {
+  const t = String(text || '').trim();
+  if (t.length < 40) return '';
+  if (t.length > 600) return 'الرسالة طويلة (' + t.length + ' حرف) — الأفضل تقسّمها';
+  if (t.length > 120 && !/[.!؟?،,\n]/.test(t)) return 'مفيش نقط ولا فواصل — صعبة تتقري';
+  const lat = t.replace(/[^A-Za-z]/g, '');
+  if (lat.length > 20 && (t.match(/[A-Z]/g) || []).length / lat.length > 0.7) return 'حروف كابس كتير — أهدى شوية';
+  return '';
+}
+function paintClarityHint() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  let el = document.getElementById('clarity-hint');
+  const issue = ux.clarityOff ? '' : clarityIssue(inp.value || '');
+  if (!issue) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'clarity-hint';
+    el.style.cssText = 'position:absolute;inset-inline-end:16px;bottom:84px;background:#3a2b12;color:#ffd79a;font-size:12px;padding:5px 10px;border-radius:10px;z-index:40';
+    (document.getElementById('screen-chat') || document.body).appendChild(el);
+  }
+  el.textContent = '💡 ' + issue;
+}
+/* ---------- وضع طيران للشات ---------- */
+function toggleChatAirplane() {
+  ux.airplane = !ux.airplane; uxSave(); applyUx();
+  if (ux.airplane) toast('وضع الطيران اتفتح — الرسايل هتستنى في الطابور');
+  else { toast('وضع الطيران اتقفل'); try { flushOutbox(true); } catch (e) {} }
+}
+document.addEventListener('input', (e) => {
+  if (!e.target || e.target.id !== 'msg-input') return;
+  try { paintDictHint(); } catch (err) {}
+  try { paintClarityHint(); } catch (err) {}
+}, true);
+
 function applyReduceMotion() {
   document.documentElement.classList.toggle('reduce-motion', !!ux.reduceMotion);
 }
@@ -5036,6 +5133,16 @@ $('#composer').addEventListener('submit', async (ev) => {
   const input = $('#msg-input');
   const text = input.value.trim();
   if (!text || !activeChat) return;
+  if (ux.airplane) {
+    /* وضع الطيران: مفيش إرسال — الرسالة بتتحفظ في الطابور وبتتبعت أول ما الوضع يتقفل */
+    outboxAdd({ chatId: activeChat.id, peerUid: activeChat.peerUid, text, silent: silentSend(activeChat.id), mentions: [], replyTo: replyTo ? { ...replyTo } : null, expiresAt: vanishSec ? (Date.now() + vanishSec * 1000) : 0 });
+    input.value = '';
+    refreshComposerButtons();
+    replyTo = null; const _rb = $('#reply-bar'); if (_rb) _rb.hidden = true;
+    try { localStorage.removeItem('draft:' + activeChat.id); } catch (e2) {}
+    try { renderOutboxBar(); } catch (e3) {}
+    return toast('وضع الطيران شغال — الرسالة استنت في الطابور (' + outboxRead().length + ')');
+  }
   input.value = '';
   refreshComposerButtons();
   const { id, peerUid } = activeChat;
@@ -11611,6 +11718,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إدارة التخزين', s: storageKB() + ' كيلوبايت على الجهاز', go: () => openStorageManager() },
       { t: 'المحادثات المخفية', s: (() => { const n = hiddenChatList().length; return n ? (n + ' محادثة مخفية') : 'مفيش مخفية'; })(), go: () => openHiddenManager() },
       { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },
+      { t: 'وضع طيران للشات', s: ux.airplane ? 'مفعّل — الرسايل بتستنى في الطابور' : 'مقفول — أوقف الإرسال مؤقتًا', go: () => { toggleChatAirplane(); tgRenderSettings(); } },
+      { t: 'القاموس الشخصي', s: (() => { const n = dictWords().length; return n ? (n + ' كلمة — اقتراحات وانت بتكتب') : 'مفيش كلمات — ضيف كلماتك'; })(), go: () => openPersonalDict() },
+      { t: 'مؤشر وضوح الرسالة', s: ux.clarityOff ? 'مقفول' : 'مفعّل — تنبيه قبل الإرسال لو الرسالة مش واضحة', go: () => { toggleUx('clarityOff', 'مؤشر وضوح الرسالة'); tgRenderSettings(); } },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
