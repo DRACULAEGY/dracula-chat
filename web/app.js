@@ -6058,7 +6058,8 @@ function renderMedia() {
   empty.hidden = items.length > 0;
   let _lastMonth = null;
   items.forEach((it) => {
-    const _d = it.at ? new Date(it.at) : null;
+    const _ms = it.at && it.at.toMillis ? it.at.toMillis() : (it.at && it.at.seconds ? it.at.seconds * 1000 : (typeof it.at === 'number' ? it.at : 0));
+    const _d = _ms ? new Date(_ms) : null;
     const _lbl = _d && !isNaN(_d) ? (_d.getFullYear() + ' · ' + _d.toLocaleString('ar-EG', { month: 'long' })) : 'بدون تاريخ';
     if (_lbl !== _lastMonth) { _lastMonth = _lbl; box.appendChild(el('div', 'media-month', _lbl)); }
     const row = el('div', 'media-item');
@@ -9674,6 +9675,27 @@ document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg
 /* تقييد شخص بدون حظر — رسايله بتتبلور وبتتكشف بضغطة */
 function restrictOn(uid) { try { return localStorage.getItem('restrict:' + uid) === '1'; } catch (e) { return false; } }
 function restrictSet(uid, on) { try { if (on) localStorage.setItem('restrict:' + uid, '1'); else localStorage.removeItem('restrict:' + uid); } catch (e) {} }
+function applyRestrict() {
+  const box = document.getElementById('messages');
+  if (!box) return;
+  const uid = activeChat && activeChat.peerUid;
+  const on = !!(uid && restrictOn(uid));
+  box.querySelectorAll('.msg[data-mid]').forEach((n) => {
+    if (!on) { n.classList.remove('restricted', 'reveal'); return; }
+    const mine = !!n.querySelector('.tick');
+    if (mine) n.classList.remove('restricted', 'reveal');
+    else n.classList.add('restricted');
+  });
+}
+(function watchRestrict() {
+  const box = document.getElementById('messages');
+  if (!box) return;
+  let t = null;
+  new MutationObserver(() => {
+    clearTimeout(t);
+    t = setTimeout(() => { try { applyRestrict(); } catch (e) {} }, 120);
+  }).observe(box, { childList: true });
+})();
 document.addEventListener('click', (ev) => {
   const n = ev.target && ev.target.closest ? ev.target.closest('#messages .msg.restricted') : null;
   if (!n) return;
@@ -9830,7 +9852,7 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
       tgClosePanels();
       restrictSet(_ruid, !_ron);
       toast(_ron ? 'اتفك التقييد' : 'اتقيّد — رسايله هتتبلور لحد ما تدوس عليها');
-      try { rerenderMessages(); } catch (e) {}
+      try { applyRestrict(); } catch (e) {}
     };
     rows.push(restrictRow);
   }
