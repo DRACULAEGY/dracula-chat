@@ -2825,6 +2825,13 @@ async function fillLinkCard(card, url) {
     ic.appendChild(im);
     row.appendChild(ic);
     row.appendChild(el('span', 'lc-host', host0 || url));
+    const riskMini = linkWarnOn() ? linkRisk(url) : '';
+    if (riskMini) {
+      row.appendChild(el('span', 'lc-risk', '⚠️ مشبوه'));
+      row.style.borderColor = '#e5484d';
+      row.title = riskMini;
+      row.addEventListener('click', (ev) => { ev.preventDefault(); warnRiskLink(url, riskMini); });
+    }
     row.appendChild(el('span', 'lc-arrow', '›'));
     card.appendChild(row);
   };
@@ -2842,6 +2849,14 @@ async function fillLinkCard(card, url) {
     if (o.title) box.appendChild(el('div', 'lc-title', String(o.title).slice(0, 120)));
     if (o.desc) box.appendChild(el('div', 'lc-desc', String(o.desc).slice(0, 180)));
     try { box.appendChild(el('div', 'lc-host', new URL(url).hostname.replace(/^www\./, ''))); } catch (e) {}
+    const riskBig = linkWarnOn() ? linkRisk(url) : '';
+    if (riskBig) {
+      const tag = el('div', 'lc-risk', '⚠️ رابط مشبوه — ' + riskBig);
+      tag.style.color = '#ff8b8f';
+      tag.style.fontSize = '12px';
+      box.appendChild(tag);
+      card.addEventListener('click', (ev) => { ev.preventDefault(); warnRiskLink(url, riskBig); });
+    }
     card.appendChild(box);
     card.classList.add('on');
   };
@@ -4083,6 +4098,58 @@ function openSkillsGuide() {
     if (cEl) cEl.textContent = 'مختار: ' + cur.size;
   }));
 }
+/* ---------- تحذير الروابط المشبوهة ---------- */
+const RISK_SHORTENERS = ['bit.ly', 'tinyurl.com', 't.co', 'goo.gl', 'ow.ly', 'is.gd', 'buff.ly', 'cutt.ly', 'rb.gy', 'shorturl.at', 'tiny.cc', 'bit.do'];
+const RISK_TLDS = ['.zip', '.mov', '.top', '.xyz', '.click', '.link', '.work', '.loan', '.country', '.gq', '.tk', '.ml', '.cf', '.ga'];
+function linkWarnOn() { return !ux.linkWarnOff; }
+function linkRisk(url) {
+  try {
+    const raw = String(url || '');
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return 'الرابط عنوان IP مش اسم موقع';
+    if (host.indexOf('xn--') >= 0) return 'الرابط فيه حروف مش عربية ولا لاتينية (احتمال انتحال اسم موقع)';
+    if (RISK_SHORTENERS.indexOf(host.replace(/^www\./, '')) >= 0) return 'رابط مختصر — مش باين يوصل فين';
+    if (/^https?:\/\/[^/?#]*@/.test(raw)) return 'الرابط فيه @ قبل اسم الموقع (حيلة تمويه)';
+    if (u.username || u.password) return 'الرابط فيه بيانات دخول جوه العنوان';
+    if (RISK_TLDS.some((t) => host.endsWith(t))) return 'امتداد الموقع من الامتدادات اللي بتتستخدم في الاحتيال';
+    if (host.split('.').length >= 5) return 'الرابط فيه سلسلة نطاقات طويلة (تمويه)';
+    return '';
+  } catch (e) { return ''; }
+}
+function warnRiskLink(url, risk) {
+  openModal('رابط مشبوه',
+    '<p class="muted small" style="margin-top:0">' + esc(risk) + '</p>' +
+    '<p class="muted small" style="direction:ltr;text-align:start;word-break:break-all">' + esc(url) + '</p>' +
+    '<p class="muted small">متدخلش بياناتك ولا كلمة سر من رابط زي ده.</p>',
+    'افتحه على مسؤوليتي', async () => { closeModal(); try { window.open(url, '_blank', 'noopener'); } catch (e) {} });
+}
+/* ---------- مؤقت اختفاء افتراضي ---------- */
+function defVanishSec() { try { return Number(localStorage.getItem('dchat.vanishDefault') || 0) || 0; } catch (e) { return 0; } }
+function cycleDefVanish() {
+  const cur = defVanishSec();
+  const next = cur === 0 ? 3600 : (cur === 3600 ? 86400 : 0);
+  try { localStorage.setItem('dchat.vanishDefault', String(next)); } catch (e) {}
+  toast(next ? ('الافتراضي: الرسايل تتمسح بعد ' + vanishLabel(next)) : 'مفيش مؤقت افتراضي — الرسايل بتفضل');
+}
+/* ---------- مركز تعلم مصغر ---------- */
+const LEARN_TIPS = [
+  { t: 'اقفل التطبيق برقم سري', s: 'الخصوصية والأمان ⇒ قفل التطبيق. الرقم محفوظ على جهازك بس.', go: () => { closeModal(); openProfileModal('privacy'); } },
+  { t: 'وفّر الباقة', s: 'توفير الباقة بيقلل جودة الصور ويأجل تحميلها.', go: () => { closeModal(); dataSaver = !dataSaver; try { localStorage.setItem('dataSaver', dataSaver ? '1' : '0'); } catch (e) {} toast(dataSaver ? 'توفير الباقة اتفتح' : 'توفير الباقة اتقفل'); } },
+  { t: 'الرسايل المحفوظة', s: 'دوس مطوّل على أي رسالة ⇒ «حفظ في الرسائل المحفوظة».', go: () => { closeModal(); const b = document.getElementById('saved-btn'); if (b) b.click(); } },
+  { t: 'تحويل ٣ رسايل مرة واحدة', s: 'مطوّل على رسالة ⇒ «تحديد» ⇒ اختار الباقي ⇒ «تحويل».', go: () => { closeModal(); toast('مطوّل على أي رسالة واختار «تحديد»'); } },
+  { t: 'حماية من الروابط المشبوهة', s: 'بنحذّرك قبل فتح رابط مختصر أو فيه تمويه.', go: () => { closeModal(); toggleUx('linkWarnOff', 'تحذير الروابط'); } },
+  { t: 'مؤقت اختفاء الرسايل', s: 'تقدر تخلي الرسايل الجديدة تتمسح لوحدها بعد ساعة أو يوم.', go: () => { closeModal(); cycleDefVanish(); } },
+];
+function openLearnCenter() {
+  const rows = LEARN_TIPS.map((t, i) => '<button type="button" class="learn-row" data-i="' + i + '" style="display:block;width:100%;text-align:start;background:#16233a;border:1px solid #22304a;border-radius:12px;padding:10px 12px;margin:6px 0;color:#e7eef7">' +
+    '<b style="display:block;font-size:14px">' + esc(t.t) + '</b><span class="muted small">' + esc(t.s) + '</span></button>').join('');
+  openModal('مركز تعلم مصغر', '<p class="muted small" style="margin-top:0">٦ حاجات بتفرق في الاستخدام اليومي.</p>' + rows, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.learn-row').forEach((b) => b.addEventListener('click', () => {
+    const tip = LEARN_TIPS[Number(b.dataset.i)];
+    if (tip && tip.go) { try { tip.go(); } catch (e) {} }
+  }));
+}
 /* ---------- وضع طيران للشات ---------- */
 function toggleChatAirplane() {
   ux.airplane = !ux.airplane; uxSave(); applyUx();
@@ -4272,6 +4339,8 @@ async function openChat(chatId, peerUid, label, meta) {
       }, 5200);
     }
     vanishSec = Number((c.vanish || {}).seconds || 0);
+    /* مفيش مؤقت للمحادثة دي؟ نستخدم الافتراضي اللي المستخدم ظبطه */
+    if (!vanishSec) { const _dv = defVanishSec(); if (_dv) vanishSec = _dv; }
     peerReads = (activeChat && activeChat.isGroup)
       ? Object.keys(c.reads || {}).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number((c.reads || {})[u] || 0)), 0)
       : (c.reads || {})[peerUid] || 0;
@@ -11895,6 +11964,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'دفتر العناوين وملصقات العملاء', s: (() => { const n = addrList().length; return n ? (n + ' اسم محفوظ') : 'مفيش أسماء — ضيف أول واحد'; })(), go: () => openAddressBook() },
       { t: 'تحديات تواصل صحي', s: (() => { const c2 = challengeSnapshot(); return c2.today + '/' + c2.goal + ' رسالة النهاردة'; })(), go: () => openHealthyChallenges() },
       { t: 'دليل مهارات واهتمامات', s: (() => { const n = skillPicked().length; return n ? (n + ' مهارة مختارة') : 'اختار مهاراتك'; })(), go: () => openSkillsGuide() },
+      { t: 'مؤقت الاختفاء الافتراضي', s: defVanishSec() ? ('الرسايل الجديدة تتمسح بعد ' + vanishLabel(defVanishSec())) : 'مقفول', go: () => { cycleDefVanish(); tgRenderSettings(); } },
+      { t: 'تحذير الروابط المشبوهة', s: ux.linkWarnOff ? 'مقفول' : 'مفعّل — تنبيه قبل فتح رابط مختصر أو مموّه', go: () => { toggleUx('linkWarnOff', 'تحذير الروابط المشبوهة'); tgRenderSettings(); } },
+      { t: 'مركز تعلم مصغر', s: '٦ نصايح سريعة للاستخدام', go: () => openLearnCenter() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
