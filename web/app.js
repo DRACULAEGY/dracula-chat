@@ -1011,7 +1011,15 @@ function ensureComposerExtras() {
     } catch (e) {}
     box.addEventListener('scroll', () => {
       const far = box.scrollHeight - box.scrollTop - box.clientHeight > 260;
-      const typing = (() => { try { return document.activeElement && document.activeElement.id === 'msg-input'; } catch (e) { return false; } })();
+      const _inp = document.getElementById('msg-input');
+      const typing = (() => {
+        try {
+          if (!_inp) return false;
+          if (document.activeElement === _inp) return true;
+          if (String(_inp.value || '').trim()) return true;   /* فيه كتابة؟ السهم مبيظهرش */
+          return false;
+        } catch (e) { return false; }
+      })();
       /* السهم بيقعد فوق الشريط بالظبط — ومش بيظهر وانت بتكتب */
       if (far && !typing) {
         try {
@@ -1032,7 +1040,7 @@ setInterval(() => {
     /* سهم النزول مش بيقعد فوق الشريط وهو شغال */
     const jb = document.getElementById('jump-bottom');
     const inp2 = document.getElementById('msg-input');
-    if (jb && inp2 && document.activeElement === inp2 && jb.style.display !== 'none') jb.style.display = 'none';
+    if (jb && jb.style.display !== 'none' && inp2 && (document.activeElement === inp2 || String(inp2.value || '').trim())) jb.style.display = 'none';
   } catch (e) {}
 }, 2500);
 
