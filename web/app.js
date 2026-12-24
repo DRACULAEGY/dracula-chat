@@ -3272,9 +3272,26 @@ async function forwardTexts(texts) {
   const lines = [];
   for (const c of others.slice(0, 25)) {
     const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
-    const peer = solo ? me.uid : (c.members || []).find((u) => u !== me.uid);
-    const pr = peer ? await loadProfile(peer).catch(() => null) : null;
-    const label = solo ? 'رسالة لنفسك' : (c.title || (pr && pr.name) || prettyPhone(pr && pr.phone));
+    const isGroup = !!(c.type === 'group' || c.channel || (c.members || []).length > 2);
+    let label = '';
+    if (solo) label = 'رسالة لنفسك';
+    else if (isGroup) {
+      /* الجروب بيتسمى باسمه هو، مش باسم عضو فيه */
+      let nm = String(c.name || c.title || '').trim();
+      if (!nm) {
+        const names = [];
+        for (const u of (c.members || []).slice(0, 3)) {
+          const p2 = await loadProfile(u).catch(() => null);
+          if (p2 && p2.name) names.push(p2.name);
+        }
+        nm = names.join('، ') || 'جروب';
+      }
+      label = (c.channel ? '📢 قناة · ' : '👥 جروب · ') + nm;
+    } else {
+      const peer = (c.members || []).find((u) => u !== me.uid);
+      const pr = peer ? await loadProfile(peer).catch(() => null) : null;
+      label = c.title || (pr && pr.name) || prettyPhone(pr && pr.phone);
+    }
     lines.push(`<button class="btn ghost fw-item" data-id="${c.id}" type="button" style="margin-top:6px">${esc(label)}</button>`);
   }
   openModal('تحويل إلى', lines.join(''), 'تمام', async () => { closeModal(); });
