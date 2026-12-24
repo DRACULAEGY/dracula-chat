@@ -6185,7 +6185,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
     <button class="btn ghost" id="opt-hide-pres" type="button" style="margin-top:8px">${((c.presenceHidden || {})[me.uid]) ? 'إظهار آخر ظهوري هنا' : 'إخفاء آخر ظهوري في المحادثة'}</button>
     <button class="btn ghost" id="opt-archive" type="button" style="margin-top:8px">${archived ? 'رجّعها من الأرشيف' : 'أرشفة المحادثة'}</button>
     <button class="btn ghost" id="opt-pin-chat" type="button" style="margin-top:8px">${pinned ? 'شيلها من فوق القايمة' : 'خلّي المحادثة فوق القايمة'}</button>
-    <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${vanishLabel((c.vanish || {}).seconds)}</button>
+    <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const v = Number((c.vanish || {}).seconds || 0); if (v < 0) return 'متتمسحش'; if (v > 0) return vanishLabel(v); const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; })()}</button>
     <button class="btn ghost" id="opt-select" type="button" style="margin-top:8px">تحديد رسايل</button>
     <button class="btn ghost" id="opt-sub" type="button" style="margin-top:8px" ${channel && !ownerNow ? '' : 'hidden'}>${subbed ? 'إلغاء الاشتراك' : 'اشترك في القناة'}</button>
     <button class="btn ghost" id="opt-sched" type="button" style="margin-top:8px">جدولة رسالة</button>
