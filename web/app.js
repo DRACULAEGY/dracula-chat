@@ -282,7 +282,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '' };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -300,6 +300,7 @@ function applyUx() {
   r.classList.toggle('dc-noavatar', !!ux.noavatar);
   r.classList.toggle('dc-fs-s', ux.fs === 's');
   r.classList.toggle('dc-fs-l', ux.fs === 'l');
+  if (ux.autotheme) { const hh = new Date().getHours(); r.dataset.theme = (hh >= 19 || hh < 6) ? 'dark' : 'light'; }
   try { applyPrivacy(); } catch (e) {}
   if (ux.datasaver) { document.querySelectorAll('#messages img').forEach((i) => { i.loading = 'lazy'; i.decoding = 'async'; }); }
   document.body.classList.toggle('dc-focus', !!ux.focus);
@@ -433,8 +434,14 @@ function openBadges() {
 /* نسخ رابط البروفايل */
 async function copyProfileLink() {
   const link = 'https://dracula-chat.web.app/share.html?u=' + encodeURIComponent(String(me.uid || '').slice(0, 12));
-  const ok = await copyText(link);
-  toast(ok ? 'اتنسخ رابط بروفايلك' : 'النسخ ماحصلش');
+  let ok = false;
+  try { ok = await copyText(link); } catch (e) { ok = false; }
+  openModal('رابط بروفايلك',
+    '<p class="muted small">' + (ok ? 'اتنسخ — وده الرابط لو حبيت تبعته تاني:' : 'النسخ التلقائي مامشيش على المتصفح ده — انسخ الرابط من هنا:') + '</p>' +
+    '<input id="profile-link" readonly value="' + esc(link) + '" style="width:100%;padding:10px;border-radius:10px;background:#111a24;color:#e7eef7;border:1px solid #24313d;direction:ltr">',
+    'تمام', () => closeModal());
+  const inp = document.getElementById('profile-link');
+  if (inp) { try { inp.focus(); inp.select(); } catch (e) {} }
 }
 
 /* تحميل تلقائي للصور */
@@ -552,6 +559,21 @@ async function tgAutoArchiveIdle(days) {
     toast(n ? ('اتأرشف ' + n + ' محادثة خاملة') : 'مفيش محادثات خاملة');
     try { renderChats(); } catch (e) {}
   } catch (e) { toast('الأرشفة ماحصلتش'); }
+}
+
+/* تصدير الرسائل المحفوظة */
+function tgExportStarred() {
+  const list = (myProfile && Array.isArray(myProfile.starred)) ? myProfile.starred.filter(Boolean) : [];
+  if (!list.length) return toast('مفيش رسايل محفوظة');
+  try {
+    const txt = list.map((x, i) => (i + 1) + ') ' + String((x && x.text) || '(بدون نص)').slice(0, 300)).join('\n');
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dchat-starred.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('اتصدّرت ' + list.length + ' رسالة محفوظة');
+  } catch (e) { toast('التصدير ماحصلش'); }
 }
 
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
@@ -10439,6 +10461,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
       { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
       { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
+      { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
+      { t: 'تصدير الرسائل المحفوظة', s: 'ملف نصي', go: () => tgExportStarred() },
       { t: 'تصدير المحادثة', s: 'ملف نصي', go: () => tgExportChat() },
       { t: 'إحصاءات المحادثة', s: 'عدد الرسايل والوسائط', go: () => tgChatStats() },
       { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
