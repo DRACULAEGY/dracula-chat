@@ -1893,3 +1893,7 @@ html.dc-noavatar #screen-home .row img.avatar{ display:none; }
 /* خط المحادثة المخصّص */
 #messages.cf-s .msg{ font-size:13px !important; }
 #messages.cf-l .msg{ font-size:18px !important; }
+/* فقاعات بعرض كامل */
+html.dc-wide .msg{ max-width:100%; }
+/* محادثة مثبتة */
+.row.pinned-chat{ border-inline-start:3px solid var(--tg-accent); }

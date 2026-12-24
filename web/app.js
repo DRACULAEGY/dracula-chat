@@ -282,7 +282,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -300,6 +300,7 @@ function applyUx() {
   r.classList.toggle('dc-noavatar', !!ux.noavatar);
   r.classList.toggle('dc-fs-s', ux.fs === 's');
   r.classList.toggle('dc-fs-l', ux.fs === 'l');
+  r.classList.toggle('dc-wide', !!ux.wide);
   if (ux.autotheme) { const hh = new Date().getHours(); r.dataset.theme = (hh >= 19 || hh < 6) ? 'dark' : 'light'; }
   try { applyPrivacy(); } catch (e) {}
   if (ux.datasaver) { document.querySelectorAll('#messages img').forEach((i) => { i.loading = 'lazy'; i.decoding = 'async'; }); }
@@ -537,6 +538,7 @@ async function tgChatStats() {
       '<div class="prof-row"><b>' + theirs + '</b><span>من الطرف التاني</span></div>' +
       '<div class="prof-row"><b>' + media + '</b><span>وسائط</span></div>' +
       '<div class="prof-row"><b>' + days + ' يوم</b><span>من ' + fmt(first) + ' لـ ' + fmt(last) + '</span></div>' +
+      '<div class="prof-row"><b>' + (days ? ((mine + theirs) / days).toFixed(1) : '0') + '</b><span>رسالة في اليوم (عداد الصداقة)</span></div>' +
       '</div>', 'تمام', () => closeModal());
   } catch (e) { toast('الإحصاء ماحصلش'); }
 }
@@ -588,6 +590,32 @@ async function tgOpenSelfChat() {
   } catch (e) { toast('ماحصلش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
 }
 window.__tgSelfChat = tgOpenSelfChat;
+
+/* تثبيت محادثة في أعلى القائمة */
+function pinnedChats() { try { return JSON.parse(localStorage.getItem('dchat.pinnedChats') || '[]'); } catch (e) { return []; } }
+function togglePinChat() {
+  if (!activeChat) return toast('افتح محادثة الأول');
+  const id = activeChat.id;
+  const list = pinnedChats();
+  const has = list.indexOf(id) >= 0;
+  const next = has ? list.filter((x) => x !== id) : list.concat([id]);
+  try { localStorage.setItem('dchat.pinnedChats', JSON.stringify(next.slice(-50))); } catch (e) {}
+  toast(has ? 'اتشالت من المثبتة' : 'اتثبتت في أعلى القائمة');
+  try { applyPinnedOrder(); } catch (e) {}
+}
+function applyPinnedOrder() {
+  const box = document.getElementById('chat-list');
+  if (!box) return;
+  const pins = pinnedChats();
+  if (!pins.length) return;
+  const rows = [...box.children];
+  rows.forEach((r) => {
+    const id = r.dataset.chatId || r.getAttribute('data-chat-id');
+    r.classList.toggle('pinned-chat', !!id && pins.indexOf(id) >= 0);
+  });
+  const on = rows.filter((r) => r.classList.contains('pinned-chat'));
+  on.forEach((r) => box.insertBefore(r, box.firstChild));
+}
 
 /* ثيمات وأيقونات: نسخة مستقلة بتشتغل من الإعدادات */
 function tgOpenSkins() {
@@ -1434,6 +1462,7 @@ function homeGroups() {
     .filter(c => !queryText || ((c.name || c.title || '') + ' ' + (c.lastMessage || '')).toLocaleLowerCase('ar').includes(queryText));
 }
 async function renderChats() {
+  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} }, 120);
   const box = $('#chat-list');
   if (!box) return;
   rowStats = { all: 0, unread: 0, media: 0, tags: {} };
@@ -3350,7 +3379,7 @@ function applyChannelMode() {
 let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
   try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
-  setTimeout(() => { try { applyChatFont(chatId); } catch (e) {} }, 60);
+  setTimeout(() => { try { applyChatFont(chatId); } catch (e) {} try { applyChatWallpaper(chatId); } catch (e) {} }, 60);
   /* فتح محادثة بسرعة ورا التانية: كل فتحة بتاخد رقم، وأي فتحة قديمة بتسيب الشغل
      بمجرد ما رقمها يبقى قديم — وإلا اشتراكاتها تفضل راكبة والشاشة على محادثة تانية. */
   const gen = ++openChatGen;
@@ -9331,8 +9360,21 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
 /* wallpaper variants (free, three dark tints) */
 const TG_WALLS = ['', '?tint=blue', '?tint=plain'];
 let tgWallIx = 0;
+function applyChatWallpaper(id) {
+  if (!id) return;
+  let ix = 0;
+  try { ix = Number(localStorage.getItem('dchat.wall.' + id) || 0) || 0; } catch (e) {}
+  tgWallIx = ix;
+  const m = document.getElementById('messages');
+  if (!m) return;
+  const tint = TG_WALLS[ix];
+  m.style.backgroundImage = ix === 0 ? '' : 'url(/wallpaper.svg' + tint + ')';
+  if (ix === 2) { m.style.backgroundImage = 'none'; m.style.backgroundColor = 'var(--tg-window)'; }
+  else if (ix === 0) { m.style.backgroundImage = ''; m.style.backgroundColor = ''; }
+}
 function tgCycleWallpaper() {
   tgWallIx = (tgWallIx + 1) % TG_WALLS.length;
+  try { if (activeChat) localStorage.setItem('dchat.wall.' + activeChat.id, String(tgWallIx)); } catch (e) {}
   const m = document.getElementById('messages');
   const tint = TG_WALLS[tgWallIx];
   m.style.backgroundImage = tgWallIx === 0 ? '' : 'url(/wallpaper.svg' + tint + ')';
@@ -10556,6 +10598,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ثيم الواجهة', s: (() => { let v = ''; try { v = localStorage.getItem('dchat.skin') || ''; } catch (e) {} return ({ '': 'الأخضر (الافتراضي)', telegram: 'أزرق', whatsapp: 'أخضر واتساب', dchat: 'D CHAT' })[v] || 'الأخضر (الافتراضي)'; })(), go: () => tgOpenSkins() },
       { t: 'أيقونة التطبيق', s: '٣ أيقونات', go: () => tgOpenIcons() },
       { t: 'لا تزعجني (نافذة ساعات)', s: dndLabel(), go: () => openDnd() },
+      { t: 'فقاعات بعرض كامل', s: ux.wide ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('wide', 'الفقاعات العريضة') },
+      { t: 'تثبيت المحادثة في الأعلى', s: (() => { const l = pinnedChats(); return l.length ? (l.length + ' محادثة مثبتة') : 'مفيش مثبتة'; })(), go: () => togglePinChat() },
       { t: 'خط المحادثة الحالية', s: 'صغير / كبير / افتراضي', go: () => cycleChatFont() },
       { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
       { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
