@@ -358,7 +358,9 @@ function openBreakTimer() {
   document.querySelectorAll('.hl-sw[data-bm]').forEach((b) => b.addEventListener('click', () => {
     const mins = Number(b.dataset.bm);
     try { localStorage.setItem('dchat.breakUntil', String(Date.now() + mins * 60000)); } catch (e) {}
-    closeModal(); startBreakTimer(); try { tgRenderSettings(); } catch (e) {}
+    closeModal(); startBreakTimer();
+    try { tgRenderSettings(); } catch (e) {}
+    setTimeout(() => { try { tgRenderSettings(); } catch (e) {} }, 150);
     toast('المؤقت بدأ — ' + mins + ' دقيقة');
   }));
 }
