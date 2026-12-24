@@ -972,6 +972,8 @@ let typingSentAt = 0;
 let typingTimer = null;
 let replyTo = null;          // {id, text, from, quote}
 let chatSearch = '';         // in-chat search text
+let chatSearchFrom = 0;      // فلتر تاريخ: من
+let chatSearchTo = 0;        // فلتر تاريخ: لـ
 let archivedView = false;
 let starredIds = new Set();  // message ids this user starred
 /* حسابات التجربة (hidden:true) مش بتظهر لأي حد: لا في البحث ولا جهات الاتصال ولا
@@ -2899,6 +2901,11 @@ function renderMessageList(snap) {
     if (hiddenMsgs.has(d.id)) return;   // removed for me only
     if (peerBlockedNow && m.from === peerBlockedNow) return;   // رسايل المحظور مش بتظهر
     if (chatSearch && !m.deleted && !String(m.text || '').toLowerCase().includes(chatSearch)) return;
+    if (chatSearchFrom || chatSearchTo) {
+      const _ms = msgMsOf(m);
+      if (chatSearchFrom && _ms && _ms < chatSearchFrom) return;
+      if (chatSearchTo && _ms && _ms > chatSearchTo) return;
+    }
     const day = fmtDay(m.ts);
     if (day && day !== lastDay) {
       let dn = dayCache.get(day);
@@ -4991,10 +4998,63 @@ $('#chat-search-input').addEventListener('input', (e) => {
   rerenderMessages();
   if (chatSearch) collectSearchHits(); else { searchHits = []; searchIx = -1; paintSearchCount(); }
 });
+/* فلاتر البحث: مدى تاريخي جوه المحادثة */
+function openSearchFilters() {
+  const isoOf = (ms) => {
+    if (!ms) return '';
+    try { return new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 10); } catch (e) { return ''; }
+  };
+  openModal('فلاتر البحث',
+    '<label class="field"><span>من تاريخ</span><input id="sf-from" type="date" value="' + isoOf(chatSearchFrom) + '"></label>' +
+    '<label class="field"><span>لـ تاريخ</span><input id="sf-to" type="date" value="' + isoOf(chatSearchTo) + '"></label>' +
+    '<p class="muted small">بيشتغل مع كلمة البحث: بيفلتر النتايج في المدى ده. سيب الخانتين فاضيين علشان تشيل الفلتر.</p>',
+    'طبّق', async () => {
+      const f = (document.getElementById('sf-from') || {}).value || '';
+      const t = (document.getElementById('sf-to') || {}).value || '';
+      chatSearchFrom = f ? new Date(f + 'T00:00:00').getTime() : 0;
+      chatSearchTo = t ? new Date(t + 'T23:59:59').getTime() : 0;
+      closeModal();
+      rerenderMessages();
+      if (chatSearch || chatSearchFrom || chatSearchTo) collectSearchHits(); else { searchHits = []; searchIx = -1; paintSearchCount(); }
+      paintSearchFilterState();
+      toast(chatSearchFrom || chatSearchTo ? 'الفلتر اتفعّل' : 'الفلتر اتشال');
+    });
+  setTimeout(() => {
+    const b = document.getElementById('sf-clear');
+    if (b) b.addEventListener('click', () => {
+      chatSearchFrom = 0; chatSearchTo = 0;
+      closeModal(); rerenderMessages(); paintSearchFilterState();
+      toast('الفلتر اتشال');
+    });
+  }, 60);
+  const body = document.getElementById('modal-body');
+  if (body && !document.getElementById('sf-clear')) {
+    const clr = document.createElement('button');
+    clr.id = 'sf-clear'; clr.type = 'button'; clr.className = 'btn ghost';
+    clr.textContent = 'شيل الفلتر';
+    clr.style.marginTop = '8px'; clr.style.width = '100%';
+    body.appendChild(clr);
+  }
+}
+function paintSearchFilterState() {
+  const b = document.getElementById('chat-search-filter');
+  if (!b) return;
+  const on = !!(chatSearchFrom || chatSearchTo);
+  b.classList.toggle('on', on);
+  b.textContent = on ? 'فلتر ✓' : 'فلتر';
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('#chat-search-filter') : null;
+  if (!b) return;
+  ev.stopPropagation();
+  ev.preventDefault();
+  openSearchFilters();
+}, true);
 $('#chat-search-prev').addEventListener('click', () => focusHit(searchIx - 1));
 $('#chat-search-next').addEventListener('click', () => focusHit(searchIx + 1));
 $('#chat-search-close').addEventListener('click', () => {
-  chatSearch = ''; $('#chat-search-input').value = ''; $('#chat-search-bar').hidden = true;
+  chatSearch = ''; chatSearchFrom = 0; chatSearchTo = 0; $('#chat-search-input').value = ''; $('#chat-search-bar').hidden = true;
+  try { paintSearchFilterState(); } catch (e) {}
   searchHits = []; searchIx = -1; paintSearchCount(); rerenderMessages();
 });
 

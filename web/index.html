@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="style.css?v=160">
+<link rel="stylesheet" href="style.css?v=161">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -203,6 +203,7 @@
   <div id="chat-search-bar" class="chat-search-bar" hidden>
     <input id="chat-search-input" type="search" placeholder="ابحث جوه الشات">
     <span id="chat-search-count" class="chat-search-count" aria-live="polite">0 من 0</span>
+    <button id="chat-search-filter" class="chat-search-filter" type="button" aria-label="فلاتر البحث">فلتر</button>
     <button id="chat-search-prev" class="icon-btn" type="button" aria-label="النتيجة السابقة">▲</button>
     <button id="chat-search-next" class="icon-btn" type="button" aria-label="النتيجة اللي بعدها">▼</button>
     <button id="chat-search-close" class="icon-btn" aria-label="إغلاق">✕</button>
@@ -536,7 +537,7 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="app.js?v=351"></script>
+<script type="module" src="app.js?v=352"></script>
 <nav id="tabbar" class="tabbar">
   <button class="tab on" data-tab="chats" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg><span class="tab-badge" id="tab-unread" hidden>0</span></span>

@@ -1933,3 +1933,7 @@ html.dc-wide .msg{ max-width:100%; }
   #screen-chat .msg { margin-top: 3px; }
   .messages, #screen-home, #screen-settings { overflow-x: hidden; }
 }
+
+/* فلاتر البحث في المحادثة */
+.chat-search-filter{flex:0 0 auto;font-size:12px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.06);color:var(--txt)}
+.chat-search-filter.on{background:rgba(0,229,160,.18);color:#00e5a0}
