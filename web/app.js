@@ -1016,8 +1016,8 @@ function ensureComposerExtras() {
       if (far && !typing) {
         try {
           const comp = document.getElementById('composer');
-          const h = comp ? comp.getBoundingClientRect().height : 60;
-          b.style.bottom = Math.round(h + 20) + 'px';
+          const r = comp ? comp.getBoundingClientRect() : null;
+          b.style.bottom = Math.round((window.innerHeight - (r ? r.top : window.innerHeight - 70)) + 10) + 'px';
         } catch (e) {}
         b.style.display = 'block';
       } else b.style.display = 'none';
@@ -1025,7 +1025,16 @@ function ensureComposerExtras() {
   }
 }
 /* المؤقت بيسأل الأول: مش شغالين غير واحنا جوه المحادثة */
-setInterval(() => { try { if (document.body.dataset.screen !== '#screen-chat') return; ensureComposerExtras(); } catch (e) {} }, 2500);
+setInterval(() => {
+  try {
+    if (document.body.dataset.screen !== '#screen-chat') return;
+    ensureComposerExtras();
+    /* سهم النزول مش بيقعد فوق الشريط وهو شغال */
+    const jb = document.getElementById('jump-bottom');
+    const inp2 = document.getElementById('msg-input');
+    if (jb && inp2 && document.activeElement === inp2 && jb.style.display !== 'none') jb.style.display = 'none';
+  } catch (e) {}
+}, 2500);
 
 /* عدد غير المقروء في عنوان التاب */
 function paintTitleUnread(n) {
