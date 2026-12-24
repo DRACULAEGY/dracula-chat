@@ -5672,11 +5672,15 @@ function openSavedModal() {
   const inp = document.getElementById('saved-search');
   if (inp) inp.addEventListener('input', () => {
     const q = String(inp.value || '').trim().toLowerCase();
-    const arr = q ? list.filter((x) => String((x && x.text) || '').toLowerCase().indexOf(q) >= 0) : list;
-    const box = document.getElementById('saved-list');
-    if (box) box.innerHTML = rowsHtml(arr);
+    /* الفلترة بإخفاء الصفوف مش بإعادة بناء القايمة — إعادة البناء كانت بتتجاهل في المودال */
+    let shown = 0;
+    document.querySelectorAll('#saved-list .saved-row').forEach((r) => {
+      const hit = !q || String(r.innerText || '').toLowerCase().indexOf(q) >= 0;
+      r.style.display = hit ? '' : 'none';
+      if (hit) shown++;
+    });
     const cnt = document.getElementById('saved-count');
-    if (cnt) cnt.textContent = arr.length + ' من ' + list.length + ' رسالة';
+    if (cnt) cnt.textContent = shown + ' من ' + list.length + ' رسالة';
   });
 }
 /* الزر الأصلي بيتبدّل بنسخة في الواجهة، فالليسنر المباشر كان بيضيع — التفويض بيغطي النسختين */
