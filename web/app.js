@@ -476,25 +476,6 @@ function bumpDay() {
   try { localStorage.setItem('dchat.day', JSON.stringify(d)); } catch (e) {}
   try { bumpUsageDay(); } catch (e) {}
 }
-/* قراءة موثّقة للاختبارات فقط — مفتوحة بس مع ?qa=1 */
-if (typeof location !== 'undefined' && String(location.search || '').indexOf('qa=1') >= 0) {
-  window.__dcDel = async function (path) {
-    try {
-      const t = await me.getIdToken();
-      const r = await fetch('https://firestore.googleapis.com/v1/projects/dracula-chat/databases/(default)/documents/' + path, { method: 'DELETE', headers: { Authorization: 'Bearer ' + t } });
-      return { status: r.status };
-    } catch (e) { return { error: String((e && e.message) || e) }; }
-  };
-  window.__dcRead = async function (path) {
-    try {
-      const t = await me.getIdToken();
-      const r = await fetch('https://firestore.googleapis.com/v1/projects/dracula-chat/databases/(default)/documents/' + path, { headers: { Authorization: 'Bearer ' + t } });
-      const j = await r.json();
-      return { ok: r.ok, status: r.status, fields: Object.keys(j.fields || {}), doc: j };
-    } catch (e) { return { error: String((e && e.message) || e) }; }
-  };
-}
-
 /* إحصائيات استخدام شخصية: عدّاد لكل يوم على الجهاز */
 function usageDays() { try { return JSON.parse(localStorage.getItem('dchat.days') || '{}'); } catch (e) { return {}; } }
 function bumpUsageDay() {
