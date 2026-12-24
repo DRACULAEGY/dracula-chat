@@ -5622,7 +5622,7 @@ function renderMentionPop(query) {
     }).catch(() => {}))).then(() => {
       const p2 = document.getElementById('mention-pop');
       const i2 = $('#msg-input');
-      if (p2 && !p2.hidden && i2) renderMentionPop((i2.value.slice(i2.value.lastIndexOf('@') + 1) || ''));
+      if (p2 && i2) renderMentionPop((i2.value.slice(i2.value.lastIndexOf('@') + 1) || ''));
     });
   }
   const list = all.filter((t) => t.name).filter((t) => !q || t.name.toLowerCase().indexOf(q) >= 0);
