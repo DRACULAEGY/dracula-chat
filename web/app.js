@@ -288,6 +288,24 @@ function rememberContact(uid) {
   if (!uid || uid === me.uid) return;
   try { setDoc(doc(db, 'users', me.uid, 'private', 'me'), { allowedUids: arrayUnion(uid) }, { merge: true }).catch(() => {}); } catch (e) {}
 }
+/* الحقول الخاصة كانت بتتكتب في المستند العام users/{uid} — أي حد داخل يقدر يقراها.
+   دلوقتي مكانها users/{uid}/private/me، والمستند العام بيتنضف منها مرة واحدة. */
+async function migratePrivateFields(uid) {
+  try {
+    const pub = await getDoc(doc(db, 'users', uid));
+    if (!pub.exists()) return;
+    const d = pub.data() || {};
+    const move = {};
+    ['seenStories', 'starred', 'callLog'].forEach((k) => { if (d[k] !== undefined) move[k] = d[k]; });
+    if (!Object.keys(move).length) return;
+    await setDoc(doc(db, 'users', uid, 'private', 'me'), move, { merge: true });
+    const del = {};
+    Object.keys(move).forEach((k) => { del[k] = deleteField(); });
+    await updateDoc(doc(db, 'users', uid), del);
+    Object.assign(myPrivate || (myPrivate = {}), move);
+    Object.assign(myProfile || (myProfile = {}), move);
+  } catch (e) { console.warn('private migration', String(e)); }
+}
 async function loadPrivate(uid) {
   try {
     const snap = await getDoc(doc(db, 'users', uid, 'private', 'me'));
@@ -295,6 +313,7 @@ async function loadPrivate(uid) {
   } catch (e) { myPrivate = {}; }
   myProfile = Object.assign({}, myProfile || {}, myPrivate || {});
   window.__paintOwnProfile?.();
+  void migratePrivateFields(uid);
   // the private record arrives after the first render, so apply what it carries now
   hiddenMsgs = new Set((myProfile.hiddenMsgs || []).filter(Boolean));
   try { if (lastMessagesSnap) rerenderMessages(); } catch (e) {}
@@ -656,7 +675,22 @@ async function startDeviceSession(user) {
     }, () => resolve(null));
   });
   session.heartbeat = setInterval(() => void recordDeviceActivity(session), 15 * 60000);
-  return (await waitForDeviceCheck(first)) === false;
+  const verdict = await waitForDeviceCheck(first);
+  if (verdict === false) return true;
+  if (verdict !== true) {
+    /* fail closed: no answer from the server means no entry. One fresh retry first,
+       so a cached or briefly flaky read does not lock a legitimate device out. */
+    const retry = await waitForDeviceCheck(getDocFromServer(session.ref)
+      .then((snap) => !(snap.exists() && snap.data().revokedAt))
+      .catch(() => null));
+    if (retry === true) return false;
+    try { session.unsub?.(); clearInterval(session.heartbeat); } catch (e) {}
+    if (deviceSession === session) deviceSession = null;
+    authError('مش قادر أتأكد من صلاحية الجهاز دلوقتي — الدخول اتوقف. جرّب تاني.');
+    try { await signOut(auth); } catch (e) {}
+    return true;
+  }
+  return false;
 }
 async function endCurrentDeviceSession() {
   const session = deviceSession;
@@ -1298,11 +1332,22 @@ function openStoryViewer(list, idx) {
       const data = snap.exists() ? String(snap.data().data || '') : '';
       const box = document.getElementById('sv-media');
       if (!box) return;
-      if (!data) { box.innerHTML = '<div class="sv-loading">الميديا مش موجودة</div>'; return; }
-      const media = s.kind === 'video'
-        ? '<video src="' + data + '" controls playsinline autoplay class="sv-video"></video>'
-        : '<img src="' + data + '" alt="" class="sv-img">';
-      box.innerHTML = media + (s.title ? '<div class="sv-title">' + esc(s.title) + '</div>' : '') + (s.text ? '<p class="story-text">' + esc(s.text) + '</p>' : '');
+      box.textContent = '';
+      if (!data) { box.appendChild(el('div', 'sv-loading', 'الميديا مش موجودة')); return; }
+      if (s.kind === 'video') {
+        const v = el('video', 'sv-video');
+        v.controls = true; v.playsInline = true; v.autoplay = true;
+        v.setAttribute('playsinline', '');
+        v.src = data;
+        box.appendChild(v);
+      } else {
+        const img = el('img', 'sv-img');
+        img.alt = '';
+        img.src = data;
+        box.appendChild(img);
+      }
+      if (s.title) box.appendChild(el('div', 'sv-title', s.title));
+      if (s.text) box.appendChild(el('p', 'story-text', s.text));
     }).catch(() => {});
   }
   // mark seen so the ring goes away
@@ -1311,7 +1356,7 @@ function openStoryViewer(list, idx) {
     // مجهول: المشاهدة بتتسجل على الجهاز بس، مش على الحساب
     try { localStorage.setItem('seenStoriesLocal', JSON.stringify(seen)); } catch (e) {}
   } else {
-    setDoc(doc(db, 'users', me.uid), { seenStories: seen }, { merge: true }).catch(() => {});
+    setDoc(doc(db, 'users', me.uid, 'private', 'me'), { seenStories: seen }, { merge: true }).catch(() => {});
   }
 }
 
@@ -2641,7 +2686,7 @@ function messageActions(ref, m) {
     closeModal();
     const on = !starredIds.has(ref.id);
     try {
-      await setDoc(doc(db, 'users', me.uid), {
+      await setDoc(doc(db, 'users', me.uid, 'private', 'me'), {
         starred: on ? arrayUnion({ id: ref.id, chatId: activeChat.id, text: (m.text || '').slice(0, 120), ts: Date.now() })
                     : (((myProfile && myProfile.starred) || []).filter((x) => x && x.id !== ref.id)),
       }, { merge: true });
@@ -2813,7 +2858,12 @@ function applyChannelMode() {
   if (send) send.hidden = readOnly;
 }
 
+let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
+  /* فتح محادثة بسرعة ورا التانية: كل فتحة بتاخد رقم، وأي فتحة قديمة بتسيب الشغل
+     بمجرد ما رقمها يبقى قديم — وإلا اشتراكاتها تفضل راكبة والشاشة على محادثة تانية. */
+  const gen = ++openChatGen;
+  const stale = () => gen !== openChatGen;
   const from = document.body.dataset.screen;
   const returnTab = from === '#screen-channels' ? 'channels' : from === '#screen-groups' ? 'groups' : from === '#screen-contacts' ? 'contacts' : 'chats';
   if (chatPin(chatId) && !chatUnlocked.has(chatId)) {
@@ -2838,9 +2888,11 @@ async function openChat(chatId, peerUid, label, meta) {
       if (v) { const until = Number(v) || 0; blockedMe = !(until > 0 && until <= Date.now()); }
     } catch (e) {}
   }
+  if (stale()) return;
   peerPolicyState = '';
   if (peerUid && peerUid !== me.uid && !isGroup) {
     const pol = await peerPolicy(peerUid);
+    if (stale()) return;
     if (pol === 'none') peerPolicyState = 'none';
   }
   paintBlockBar();
@@ -2886,8 +2938,10 @@ async function openChat(chatId, peerUid, label, meta) {
       _pav.onclick = () => openStoryViewer(_ps, 0);
     }
     const p = await loadProfile(peerUid);
+    if (stale()) return;
     if (p.photoURL) $('#peer-avatar').src = p.photoURL;
   }
+  if (stale()) return;
   applyFocusRead();
   try { applyWallpaper(activeChat ? activeChat.id : ''); } catch (e) {}
   show('#screen-chat');
@@ -2902,6 +2956,7 @@ async function openChat(chatId, peerUid, label, meta) {
       hiddenMsgs = new Set((myPrivate.hiddenMsgs || []).filter(Boolean));
     }
   } catch (e) { console.warn('private record', String(e)); }
+  if (stale()) return;
   if (peerStateTimer) { clearInterval(peerStateTimer); peerStateTimer = null; }
   peerStateTimer = setInterval(() => {
     if (!lastPeerProfile) return;
@@ -2912,6 +2967,7 @@ async function openChat(chatId, peerUid, label, meta) {
     if (el.textContent !== label) el.textContent = label;
     el.classList.toggle('is-online', !hidHere && isOnlineNow(lastPeerProfile));
   }, 15000);
+  if (stale()) return;
   if (messagesUnsub) messagesUnsub();
   if (peerUnsub) { peerUnsub(); peerUnsub = null; }
   if (!isGroup && peerUid) peerUnsub = onSnapshot(doc(db, 'users', peerUid), (s) => {
@@ -4053,11 +4109,13 @@ $('#composer').addEventListener('submit', async (ev) => {
 });
 
 /* ---------------- طابور الإرسال أوفلاين ---------------- */
+function outboxKey() { return 'outbox:' + ((me && me.uid) || 'anon'); }
 function outboxRead() {
-  try { return JSON.parse(localStorage.getItem('outbox') || '[]'); } catch (e) { return []; }
+  /* الطابور مربوط بالحساب: رسايل حساب A ماينفعش تتبعت من حساب B على نفس الجهاز */
+  try { return JSON.parse(localStorage.getItem(outboxKey()) || '[]'); } catch (e) { return []; }
 }
 function outboxWrite(q) {
-  try { localStorage.setItem('outbox', JSON.stringify(q.slice(-50))); } catch (e) {}
+  try { localStorage.setItem(outboxKey(), JSON.stringify(q.slice(-50))); } catch (e) {}
   renderOutboxBar();
 }
 function outboxAdd(item) {
@@ -7086,6 +7144,7 @@ async function startCall(kind) {
   showCallUI();
   startGiveUpTimer();
   setCallStatus('بيرن…');
+  const myGen = ++callGen;
   try {
     localStream = await getMedia(kind);
   } catch (e) {
@@ -7093,6 +7152,12 @@ async function startCall(kind) {
     setCallStatus(call.kind === 'video' ? 'الكاميرا مقفولة' : 'المايك مقفول');
     if (!explained) toast('من غير إذن الكاميرا والمايك مفيش مكالمة — الإذن من إعدادات التطبيق');
     setTimeout(() => endCall(true), 2500);
+    return;
+  }
+  if (myGen !== callGen || !call) {
+    /* المكالمة اتقفلت وانت لسه بتجهز: سيب الميديا تتقفل وامشي */
+    try { localStream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+    localStream = null;
     return;
   }
   await loadIceServers();
@@ -7248,7 +7313,7 @@ function logCall() {
     at: Date.now(), dur, connected: !!callStartTs, role: call.role || 'caller',
   };
   try {
-    updateDoc(doc(db, 'users', me.uid), { callLog: arrayUnion(entry) }).catch(() => {});
+    updateDoc(doc(db, 'users', me.uid, 'private', 'me'), { callLog: arrayUnion(entry) }).catch(() => {});
   } catch (e) {}
   myProfile = myProfile || {};
   const list = Array.isArray(myProfile.callLog) ? myProfile.callLog.slice() : [];
@@ -7256,7 +7321,12 @@ function logCall() {
   myProfile.callLog = list.slice(-200);
 }
 
+let callGen = 0;
 function cleanupCall() {
+  callGen++;
+  /* مشاركة الشاشة كانت بتفضل شغالة بعد قفل المكالمة، والكاميرا كمان */
+  try { if (screenTrack) { screenTrack.stop(); screenTrack = null; } } catch (e) {}
+  try { if (camTrackBeforeShare) { camTrackBeforeShare.stop(); camTrackBeforeShare = null; } } catch (e) {}
   logCall();
   stopCallStats();
   nativeCall(false);
@@ -9330,7 +9400,7 @@ if (savedMenu) savedMenu.addEventListener('click', (ev) => {
   ev.stopPropagation();
   const rows = [];
   const cl = tgRow('trash', 'مسح كل المحفوظات', '', 'danger');
-  cl.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'users', me.uid), { starred: [] }, { merge: true }); if (myProfile) myProfile.starred = []; tgRenderSaved(); toast('اتمسحت'); };
+  cl.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { starred: [] }, { merge: true }); if (myProfile) myProfile.starred = []; tgRenderSaved(); toast('اتمسحت'); };
   rows.push(cl);
   tgPanel(rows);
 });
