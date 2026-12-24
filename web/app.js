@@ -9538,6 +9538,35 @@ const TG_ICON = {
   eye: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>',
   brush: '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 20l4-1 10-10-3-3L5 16z"/>'
 };
+/* اسم دلع لكل محادثة */
+function chatNicknames() { try { const v = JSON.parse(localStorage.getItem('dchat.nicknames') || '{}'); return (v && typeof v === 'object') ? v : {}; } catch (e) { return {}; } }
+function saveChatNicknames(o) { try { localStorage.setItem('dchat.nicknames', JSON.stringify(o || {})); } catch (e) {} }
+function currentChatKey() { try { return localStorage.getItem('dchat.lastChat') || ''; } catch (e) { return ''; } }
+function applyChatNickname() {
+  const n = document.getElementById('peer-name');
+  if (!n) return;
+  const nn = chatNicknames()[currentChatKey()];
+  if (nn && n.textContent !== nn) n.textContent = nn;
+}
+function openNickname() {
+  const key = currentChatKey();
+  const cur = chatNicknames()[key] || '';
+  const html = '<label class="field"><span>اسم الدلع في المحادثة دي</span><input id="nick-input" maxlength="40" value="' + cur.replace(/"/g, '&quot;') + '" placeholder="سيبها فاضية عشان ترجع للاسم الأصلي"></label>';
+  openModal('اسم دلع', html, 'احفظ', () => {
+    const v = ((document.getElementById('nick-input') || {}).value || '').trim();
+    const o = chatNicknames();
+    if (v) o[key] = v; else delete o[key];
+    saveChatNicknames(o);
+    applyChatNickname();
+    toast(v ? 'الاسم اتغيّر لـ' + v : 'رجع الاسم الأصلي');
+  });
+}
+(function watchPeerName() {
+  const n = document.getElementById('peer-name');
+  if (!n) return;
+  new MutationObserver(() => { try { applyChatNickname(); } catch (e) {} }).observe(n, { childList: true, characterData: true, subtree: true });
+})();
+
 function tgRow(icon, label, value, cls) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -9602,6 +9631,9 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const vcall = tgRow('video', 'مكالمة مرئية'); vcall.onclick = () => { tgClosePanels(); document.getElementById('video-call-btn').click(); }; rows.push(vcall);
   const bg = tgRow('brush', 'تغيير الخلفية'); bg.onclick = () => { tgClosePanels(); tgCycleWallpaper(); }; rows.push(bg);
   rows.push('-');
+  const nickRow = tgRow('reply', 'اسم دلع في المحادثة');
+  nickRow.onclick = () => { tgClosePanels(); openNickname(); };
+  rows.push(nickRow);
   const arch = tgRow('archive', archived ? 'إرجاع من الأرشيف' : 'إخفاء المحادثة'); arch.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'chats', activeChat.id), { archived: { [me.uid]: !archived }, archivedManual: { [me.uid]: Date.now() } }, { merge: true }); toast(archived ? 'رجعت للقائمة' : 'اتأرشفت'); show('#screen-home'); renderChats(); }; rows.push(arch);
   const more = tgRow('info', 'كل خيارات المحادثة'); more.onclick = () => { tgClosePanels(); document.getElementById('chat-more-btn').click(); }; rows.push(more);
   tgDropdown(rows, menuBtn);
