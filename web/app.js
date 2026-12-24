@@ -3542,6 +3542,29 @@ function applyChannelMode() {
   if (send) send.hidden = readOnly;
 }
 
+/* عدّاد أحرف الرسالة في صندوق الكتابة */
+function paintMsgCount() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  let c = document.getElementById('msg-count');
+  if (!c) {
+    const send = document.getElementById('send-btn');
+    const host = (send && send.parentElement) || inp.parentElement;
+    if (!host) return;
+    c = document.createElement('span');
+    c.id = 'msg-count';
+    c.className = 'muted small';
+    c.style.cssText = 'font-size:11px;opacity:.75;margin-inline-end:6px;display:none;white-space:nowrap';
+    if (send && send.parentElement) send.parentElement.insertBefore(c, send);
+    else host.appendChild(c);
+  }
+  const n = (inp.value || '').length;
+  c.textContent = n ? (n + ' حرف') : '';
+  c.style.display = n ? 'inline-block' : 'none';
+}
+document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') paintMsgCount(); }, true);
+setInterval(() => { try { paintMsgCount(); } catch (e) {} }, 1500);
+
 let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
   try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
