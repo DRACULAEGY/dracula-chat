@@ -646,7 +646,7 @@ function applyPinnedOrder() {
   if (!box) return;
   if (ux.sortMode === 'name') {
     const key = (r) => {
-      const t = r.querySelector('.row-title, .chat-title, .title, strong');
+      const t = r.querySelector('.name b, .row-title, .chat-title, .title, strong');
       return ((t ? t.innerText : r.innerText) || '').trim().split('\n')[0];
     };
     const kids = [...box.children].filter((k) => !k.classList.contains('pinned-chat'));
