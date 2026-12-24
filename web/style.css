@@ -429,8 +429,9 @@ body[data-screen="#screen-chat"] #screen-home .topbar-title span{display:none}
 .msg{transition:transform .12s ease-out}
 
 /* multi-select bar */
-.select-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0f1a2b;border-top:1px solid var(--line)}
-.select-bar .btn{width:auto;padding:8px 14px;font-size:13px}
+.select-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px;background:#0f1a2b;border-top:1px solid var(--line)}
+.select-bar .btn{width:auto;padding:7px 11px;font-size:12.5px;white-space:nowrap}
+.select-bar #select-count{flex:0 0 auto}
 .msg.selected{outline:2px solid var(--brand);outline-offset:2px}
 
 /* ---------- 07:30 pass: the list gets the screen, and Arabic gets room to breathe ---------- */
