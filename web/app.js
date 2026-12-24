@@ -758,6 +758,46 @@ function paintTodayCount() {
   el.textContent = 'النهاردة: ' + n + ' رسالة منك';
 }
 
+/* زر مسح البحث + عدد النتايج */
+function paintSearchTools() {
+  const inp = document.getElementById('search-input');
+  if (!inp || !inp.parentNode) return;
+  let x = document.getElementById('search-clear');
+  if (!x) {
+    x = document.createElement('button');
+    x.id = 'search-clear';
+    x.type = 'button';
+    x.textContent = '✕';
+    x.title = 'امسح البحث';
+    x.style.cssText = 'position:absolute;inset-inline-end:10px;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;border:0;background:#24313d;color:#e7eef7;font-size:12px;display:none;z-index:5';
+    const wrap = inp.parentNode;
+    if (getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
+    wrap.appendChild(x);
+    x.addEventListener('click', () => {
+      inp.value = '';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      try { localStorage.removeItem('dchat.lastQuery'); } catch (e) {}
+      inp.focus();
+    });
+  }
+  x.style.display = (inp.value || '').trim() ? 'block' : 'none';
+  let cnt = document.getElementById('search-count');
+  if (!cnt) {
+    cnt = document.createElement('div');
+    cnt.id = 'search-count';
+    cnt.className = 'muted small';
+    cnt.style.cssText = 'padding:0 16px 4px;font-size:11px;opacity:.8;display:none';
+    const anchor = document.getElementById('today-count');
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(cnt, anchor.nextSibling);
+    else inp.parentNode.appendChild(cnt);
+  }
+  const q = (inp.value || '').trim();
+  if (!q) { cnt.style.display = 'none'; cnt.textContent = ''; return; }
+  const n = document.querySelectorAll('#chat-list .row').length;
+  cnt.style.display = 'block';
+  cnt.textContent = 'نتايج البحث: ' + n;
+}
+
 /* آخر بحث بيتحفظ ويرجع لوحده */
 function rememberSearch() {
   const inp = document.getElementById('search-input');
@@ -767,9 +807,9 @@ function rememberSearch() {
     const q = localStorage.getItem('dchat.lastQuery') || '';
     if (q && !inp.value) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
   } catch (e) {}
-  inp.addEventListener('input', () => { try { localStorage.setItem('dchat.lastQuery', inp.value || ''); } catch (e) {} });
+  inp.addEventListener('input', () => { try { localStorage.setItem('dchat.lastQuery', inp.value || ''); } catch (e) {} try { paintSearchTools(); } catch (e) {} });
 }
-setInterval(() => { try { paintTodayCount(); rememberSearch(); } catch (e) {} }, 3000);
+setInterval(() => { try { paintTodayCount(); rememberSearch(); paintSearchTools(); } catch (e) {} }, 3000);
 
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
