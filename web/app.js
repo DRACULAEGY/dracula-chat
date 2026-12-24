@@ -2757,7 +2757,7 @@ function messageActions(ref, m) {
         await updateDoc(ref.ref, new FieldPath('reactions', v), cur ? arrayRemove(me.uid) : arrayUnion(me.uid));
         closeModal();
         toast('اتحط الرد');
-      } catch (e) { toast('الرد ماحصلش'); }
+      } catch (e) { try { window.__reactErr = (e && (e.code || e.message)) || String(e); } catch (_) {} toast('الرد ماحصلش'); }
     });
   });
   document.querySelectorAll('#react-row button').forEach((b) => {
@@ -9093,7 +9093,20 @@ messageActions = function (ref, m) {
   /* الإيموجي المخصص كان قاصر على المودال القديم اللي مابقاش يتفتح من الضغط المطوّل — زرار ＋ هنا يوصّله */
   const plus = document.createElement('button');
   plus.type = 'button'; plus.id = 'ctx-react-more'; plus.title = 'إيموجي تاني'; plus.textContent = '＋';
-  plus.onclick = (ev) => { ev.stopPropagation(); tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('react-more'); if (b) b.click(); }, 60); };
+  plus.onclick = (ev) => {
+    ev.stopPropagation();
+    tgClosePanels();
+    openModal('رد فعل بإيموجي', '<label class="field"><span>اكتب إيموجي</span><input id="react-custom" maxlength="8" placeholder="🙂"></label>', 'حطّه', async () => {
+      const v = (document.getElementById('react-custom')?.value || '').trim();
+      if (!v) return toast('اكتب إيموجي');
+      try {
+        const cur = !!(m.reactions && Array.isArray(m.reactions[v]) && m.reactions[v].indexOf(me.uid) >= 0);
+        await updateDoc(ref.ref, new FieldPath('reactions', v), cur ? arrayRemove(me.uid) : arrayUnion(me.uid));
+        closeModal();
+        toast('اتحط الرد');
+      } catch (e) { try { window.__reactErr = (e && (e.code || e.message)) || String(e); } catch (_) {} toast('الرد ماحصلش'); }
+    });
+  };
   strip.appendChild(plus);
   rows.push(strip);
   const rep = tgRow('reply', 'رد'); rep.onclick = () => { tgClosePanels(); setReply({ ...m, id: ref.id }, ''); }; rows.push(rep);
