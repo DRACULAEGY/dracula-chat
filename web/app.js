@@ -9577,6 +9577,42 @@ function sendQuickText(text) {
   if (typeof f.requestSubmit === 'function') f.requestSubmit(); else f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 }
 
+/* أوامر سلاش */
+const SLASH_CMDS = [
+  { k: 'سلام', t: 'السلام عليكم 👋' },
+  { k: 'شكرا', t: 'شكرًا ليك 🙏' },
+  { k: 'وصلت', t: 'وصلت بالسلامة ✅' },
+  { k: 'معلش', t: 'معلش، مشغول شوية وهرد عليك' },
+  { k: 'تمام', t: 'تمام، هرد عليك حالًا' },
+];
+function paintSlash() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  let box = document.getElementById('slash-box');
+  const v = (inp.value || '');
+  const m = /^\/(\S*)$/.exec(v.trim());
+  if (!m) { if (box) box.remove(); return; }
+  const q = m[1];
+  const hits = SLASH_CMDS.filter((c) => !q || c.k.indexOf(q) >= 0);
+  if (!hits.length) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'slash-box';
+    box.style.cssText = 'position:absolute;inset-inline:12px;bottom:64px;background:#16202b;border:1px solid #24313d;border-radius:12px;overflow:hidden;z-index:45;box-shadow:0 8px 22px rgba(0,0,0,.4)';
+    (document.getElementById('screen-chat') || document.body).appendChild(box);
+  }
+  box.innerHTML = hits.map((c) => '<div data-cmd="' + c.k + '" style="padding:10px 12px;display:flex;justify-content:space-between;gap:8px;cursor:pointer"><b style="font-size:13px">/' + c.k + '</b><span class="muted small" style="font-size:12px;opacity:.8">' + c.t + '</span></div>').join('');
+  box.querySelectorAll('[data-cmd]').forEach((el) => el.addEventListener('click', () => {
+    const c = SLASH_CMDS.find((x) => x.k === el.dataset.cmd);
+    if (!c) return;
+    inp.value = c.t;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.focus();
+    box.remove();
+  }));
+}
+document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') { try { paintSlash(); } catch (err) {} } }, true);
+
 function tgRow(icon, label, value, cls) {
   const b = document.createElement('button');
   b.type = 'button';
