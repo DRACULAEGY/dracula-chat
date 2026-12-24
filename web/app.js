@@ -765,7 +765,11 @@ function openStorageManager() {
       const keep = {};
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.indexOf('dchat.ux') === 0 || k.indexOf('dchat.skin') === 0 || k.indexOf('hiddenChats') === 0 || k.indexOf('dchat.pinnedChats') === 0)) keep[k] = localStorage.getItem(k);
+        /* مفاتيح الحساب والجلسة والإعدادات مبتتمسحش: مسح الكاش مش تسجيل خروج */
+        const KEEP_PREFIX = ['dchat.ux', 'dchat.skin', 'hiddenChats', 'dchat.pinnedChats', 'dcAccounts', 'dcActiveSlot',
+          'dchat.session.v1.', 'dchat.lastChat', 'dchat.lastQuery', 'dchat.azkar', 'dchat.sentCount', 'dchat.day',
+          'dchat.days', 'dchat.breakUntil', 'dchat.icon', 'dchat.cfont.', 'unreadMark:', 'anonStory', 'seenStoriesLocal'];
+        if (k && KEEP_PREFIX.some((pre) => k === pre || k.indexOf(pre) === 0)) keep[k] = localStorage.getItem(k);
       }
       const before = storageKB();
       localStorage.clear();
@@ -865,16 +869,19 @@ function openDnd() {
       const f = (document.getElementById('dnd-from') || {}).value || '23:00';
       const t = (document.getElementById('dnd-to') || {}).value || '07:00';
       try {
-        await setDoc(doc(db, 'users', me.uid), { dnd: { on: true, from: f, to: t } }, { merge: true });
+        /* عدم الإزعاج إعداد خاص: مكانه private/me مش المستند العام */
+        await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { dnd: { on: true, from: f, to: t } }, { merge: true });
         myProfile = Object.assign({}, myProfile || {}, { dnd: { on: true, from: f, to: t } });
+        myPrivate = Object.assign({}, myPrivate || {}, { dnd: { on: true, from: f, to: t } });
         closeModal(); toast('لا تزعجني اتفعّل'); try { tgRenderSettings(); } catch (e) {}
       } catch (e) { toast('ماحصلش'); }
     });
   const cf = document.getElementById('modal-cancel');
   if (cf) cf.onclick = async () => {
     try {
-      await setDoc(doc(db, 'users', me.uid), { dnd: { on: false } }, { merge: true });
+      await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { dnd: { on: false } }, { merge: true });
       myProfile = Object.assign({}, myProfile || {}, { dnd: { on: false } });
+      myPrivate = Object.assign({}, myPrivate || {}, { dnd: { on: false } });
     } catch (e) {}
     closeModal(); try { tgRenderSettings(); } catch (e) {}
   };
@@ -1062,7 +1069,7 @@ async function migratePrivateFields(uid) {
     if (!pub.exists()) return;
     const d = pub.data() || {};
     const move = {};
-    ['seenStories', 'starred', 'callLog'].forEach((k) => { if (d[k] !== undefined) move[k] = d[k]; });
+    ['seenStories', 'starred', 'callLog', 'dnd'].forEach((k) => { if (d[k] !== undefined) move[k] = d[k]; });
     if (!Object.keys(move).length) return;
     await setDoc(doc(db, 'users', uid, 'private', 'me'), move, { merge: true });
     const del = {};
@@ -1822,7 +1829,7 @@ async function renderChats() {
     nameLine.appendChild(el('b', null, label));
     const _muteUntil = Number((c.mutedUntil || {})[me.uid] || 0);
     if ((c.muted || {})[me.uid] && (!_muteUntil || _muteUntil > Date.now())) nameLine.appendChild(el('span', 'muted-ico', ' 🔇'));
-    if ((c.pinned || {})[me.uid]) nameLine.appendChild(el('span', 'muted-ico', ' 📌'));
+    if ((c.pinned || {})[me.uid] || pinnedChats().indexOf(c.id) >= 0) nameLine.appendChild(el('span', 'muted-ico', ' 📌'));
     nameLine.appendChild(el('span', null, c.lastAt ? fmtTime(c.lastAt) : ''));
     const _peer = (c.members || []).length === 2 ? (c.members || []).find((u) => u !== me.uid) : '';
     const _blk = _peer && blockEntry(_peer);
@@ -8655,8 +8662,9 @@ async function maybeAutoReply(chats) {
     try {
       rememberContact(peerUid);
       await addDoc(collection(db, 'chats', c.id, 'messages'), { from: me.uid, text: String(cfg.text).slice(0, 500), ts: serverTimestamp(), type: 'text', auto: true });
+      /* ممنوع نكتب members هنا: في الجروبات كانت بتحط عضوين مكان كل الأعضاء */
       await setDoc(doc(db, 'chats', c.id), {
-        members: chatMembers(peerUid), lastMessage: String(cfg.text).slice(0, 80),
+        lastMessage: String(cfg.text).slice(0, 80),
         lastAt: serverTimestamp(), lastFrom: me.uid, lastAuto: true,
         unread: { [peerUid]: increment(1) },
       }, { merge: true });
