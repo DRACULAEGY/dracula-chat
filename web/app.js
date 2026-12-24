@@ -594,8 +594,8 @@ window.__tgSelfChat = tgOpenSelfChat;
 /* تثبيت محادثة في أعلى القائمة */
 function pinnedChats() { try { return JSON.parse(localStorage.getItem('dchat.pinnedChats') || '[]'); } catch (e) { return []; } }
 function togglePinChat() {
-  if (!activeChat) return toast('افتح محادثة الأول');
-  const id = activeChat.id;
+  const id = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
+  if (!id) return toast('افتح محادثة الأول');
   const list = pinnedChats();
   const has = list.indexOf(id) >= 0;
   const next = has ? list.filter((x) => x !== id) : list.concat([id]);
