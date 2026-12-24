@@ -268,9 +268,78 @@ function fmtDay(ts) {
   if (same) return 'النهاردة';
   const y = new Date(today.getTime() - 864e5);
   if (d.toDateString() === y.toDateString()) return 'امبارح';
-  return d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
+  const greg = d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
+  if (typeof ux !== 'undefined' && ux.hijri) {
+    try {
+      const h = d.toLocaleDateString('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
+      return greg + ' · ' + h;
+    } catch (e) { return greg; }
+  }
+  return greg;
 }
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
+
+/* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '' };
+let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
+function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
+const BUBBLE_PRESETS = [
+  { n: 'أخضر', c: '#134e3f', fg: '#ffffff' }, { n: 'أخضر فاتح', c: '#dcf5ec', fg: '#0b1f18' },
+  { n: 'أزرق', c: '#2b5278', fg: '#ffffff' }, { n: 'بنفسجي', c: '#4b3a72', fg: '#ffffff' },
+  { n: 'برتقالي', c: '#7a4a1f', fg: '#ffffff' }, { n: 'رمادي', c: '#2b3440', fg: '#ffffff' },
+];
+function applyUx() {
+  const r = document.documentElement;
+  r.classList.toggle('dc-contrast', !!ux.contrast);
+  document.body.classList.toggle('dc-focus', !!ux.focus);
+  if (ux.bubble) { r.style.setProperty('--tg-out', ux.bubble); r.style.setProperty('--bubble-out', ux.bubble); }
+  else { r.style.removeProperty('--tg-out'); r.style.removeProperty('--bubble-out'); }
+  const pre = BUBBLE_PRESETS.find((b) => b.c === ux.bubble);
+  if (pre) r.style.setProperty('--out-fg', pre.fg); else r.style.removeProperty('--out-fg');
+  if (ux.font) r.style.setProperty('--dc-font', ux.font); else r.style.removeProperty('--dc-font');
+  const inp = document.getElementById('msg-input');
+  if (inp) { inp.spellcheck = !!ux.spell; inp.autocorrect = ux.spell ? 'on' : 'off'; inp.autocapitalize = ux.spell ? 'sentences' : 'none'; }
+  const fx = document.getElementById('dc-focus-exit');
+  if (fx) fx.hidden = !ux.focus;
+}
+function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
+function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
+function setUxBubble(c) {
+  ux.bubble = (ux.bubble === c) ? '' : c; uxSave(); applyUx();
+  toast(ux.bubble ? 'لون الفقاعة اتغير' : 'رجع اللون الافتراضي');
+}
+function openBubbleColors() {
+  const wrap = '<div class="bub-grid">' + BUBBLE_PRESETS.map((b) =>
+    '<button type="button" class="bub-sw" data-c="' + b.c + '" style="background:' + b.c + ';color:' + b.fg + '">' + b.n + '</button>').join('') + '</div>' +
+    '<p class="muted small">اللون ده على جهازك بس، ومش بيغيّر شكل الرسايل عند الطرف التاني.</p>';
+  openModal('لون فقاعتك', wrap, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.bub-sw').forEach((b) => b.addEventListener('click', () => { setUxBubble(b.dataset.c); }));
+}
+/* تأثيرات الرسائل: فقاعة بتطلع، وقلوب أو كونفيتي على المناسبات */
+const FX_WORDS = [
+  { re: /مبروك|ألف مبروك|تهانينا|congrat/i, emo: '🎉' },
+  { re: /عيد ميلاد|كل سنة|birthday/i, emo: '🎂' },
+  { re: /❤️|❤|حبيبي|بحبك|love you/i, emo: '❤️' },
+  { re: /🎉|🥳/, emo: '🎉' },
+];
+function messageFx(text) {
+  if (!ux.effects) return;
+  const hit = FX_WORDS.find((f) => f.re.test(String(text || '')));
+  if (!hit) return;
+  const box = document.getElementById('messages');
+  if (!box) return;
+  for (let i = 0; i < 12; i++) {
+    const s = document.createElement('span');
+    s.className = 'dc-fx';
+    s.textContent = hit.emo;
+    s.style.left = (30 + Math.random() * 40) + '%';
+    s.style.animationDelay = (i * 45) + 'ms';
+    s.style.fontSize = (16 + Math.random() * 14) + 'px';
+    box.appendChild(s);
+    setTimeout(() => s.remove(), 1800);
+  }
+}
+window.__messageFx = messageFx;
 
 /* ------------------------------------------------------------------ state */
 let me = null;             // firebase user
@@ -1852,8 +1921,16 @@ function tgHasContent(m) {
   if (m.type === 'outing' && m.outing) return true;
   return false;
 }
+const fxDone = new Set();
 function wireBubble(node, d, m) {
   const mine = m.from === me.uid;
+  try {
+    const ms = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
+    if (mine && !m.deleted && ms && Date.now() - ms < 8000 && !fxDone.has(d.id)) {
+      fxDone.add(d.id);
+      setTimeout(() => { try { messageFx(m.text); } catch (e) {} }, 120);
+    }
+  } catch (e) {}
   if (activeChat && activeChat.isGroup && !mine) {
     const lbl = el('div', 'sender', senderName(m.from));
     lbl.dataset.uid = m.from || '';
@@ -9925,8 +10002,27 @@ setInterval(tgDropEmptyBubbles, 1500);
       { c: '#e5484d', i: '<path fill="currentColor" d="M3 4h18v2H3zm0 7h18v2H3zm0 7h18v2H3z"/>', t: 'فلتر الكلمات', s: wordFilter.on ? ('شغال على ' + (wordFilter.words || []).length + ' كلمة') : 'مقفول — اخفي الكلمات اللي مش عايز تشوفها', go: () => openWordFilter() },
       { c: '#37b96b', i: '<path fill="currentColor" d="M18 16a3 3 0 0 0-2.2 1l-5.6-3.3a3 3 0 0 0 0-1.4L15.8 9A3 3 0 1 0 15 7c0 .2 0 .5.1.7l-5.6 3.3a3 3 0 1 0 0 4l5.6 3.3c0 .2-.1.4-.1.7a3 3 0 1 0 3-3z"/>', t: 'شارك التطبيق', s: 'ابعت لينك D CHAT لأي حد', go: () => shareApp() }
     ];
-    list.innerHTML = '<div class="settings-card" id="settings-card"></div>';
+    list.innerHTML = '<div class="settings-card" id="settings-card"></div>' +
+      '<div class="settings-card" id="settings-card-ux"></div>';
     const card = document.getElementById('settings-card');
+    const uxCard = document.getElementById('settings-card-ux');
+    const uxRows = [
+      { t: 'لون فقاعتك', s: ux.bubble ? 'متغير' : 'الافتراضي', go: () => openBubbleColors() },
+      { t: 'وضع التركيز', s: ux.focus ? 'مفعّل — الشريط السفلي مخفي' : 'مقفول', go: () => toggleUx('focus', 'وضع التركيز') },
+      { t: 'تباين عالي', s: ux.contrast ? 'مفعّل' : 'مقفول', go: () => toggleUx('contrast', 'التباين العالي') },
+      { t: 'تأثيرات الرسائل', s: ux.effects ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('effects', 'تأثيرات الرسائل') },
+      { t: 'تصحيح إملائي قبل الإرسال', s: ux.spell ? 'مفعّل' : 'مقفول', go: () => toggleUx('spell', 'التصحيح الإملائي') },
+      { t: 'اختصارات لوحة المفاتيح', s: ux.keys ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('keys', 'الاختصارات') },
+      { t: 'تاريخ هجري', s: ux.hijri ? 'مفعّل — الهجري جنب الميلادي' : 'مقفول', go: () => { toggleUx('hijri', 'التاريخ الهجري'); try { rerenderMessages(); } catch (e) {} } },
+    ];
+    uxRows.forEach((r) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'set-row';
+      b.innerHTML = '<span class="set-ico"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7z"/></svg></span>' +
+        '<span class="set-txt"><b>' + esc(r.t) + '</b><span>' + esc(r.s) + '</span></span>';
+      b.addEventListener('click', () => { try { r.go(); tgRenderSettings(); } catch (e) { toast('مش شغال دلوقتي'); } });
+      uxCard.appendChild(b);
+    });
     rows.forEach((r) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'set-row';
@@ -10344,3 +10440,46 @@ setInterval(tgDropEmptyBubbles, 1500);
   if (ds) ds.addEventListener('click', () => { if (typeof addStory === 'function') addStory(); });
   setInterval(() => { try { paintFolders(); } catch (e) {} }, 15000);
 })();
+
+
+/* ---------- تجربة الاستخدام: التطبيق عند الإقلاع، زر الخروج من وضع التركيز، والاختصارات ---------- */
+try {
+  const chip = document.createElement('button');
+  chip.id = 'dc-focus-exit';
+  chip.type = 'button';
+  chip.className = 'dc-focus-exit';
+  chip.textContent = 'خروج من وضع التركيز';
+  chip.hidden = true;
+  chip.addEventListener('click', () => toggleUx('focus', 'وضع التركيز'));
+  document.body.appendChild(chip);
+  applyUx();
+} catch (e) { console.warn('ux boot', String(e)); }
+
+document.addEventListener('keydown', (e) => {
+  try {
+    if (!ux.keys) return;
+    const t2 = e.target;
+    const typing = t2 && (t2.tagName === 'INPUT' || t2.tagName === 'TEXTAREA' || t2.isContentEditable);
+    const k = String(e.key || '');
+    if (k === 'Escape') {
+      const v = document.getElementById('story-view');
+      if (v && !v.hidden) { v.hidden = true; return; }
+      const m = document.getElementById('modal');
+      if (m && !m.hidden) { try { closeModal(); } catch (er) {} return; }
+      const bar = document.getElementById('chat-search-bar');
+      if (bar && !bar.hidden) { bar.hidden = true; chatSearch = ''; try { rerenderMessages(); } catch (er) {} return; }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'k') {
+      e.preventDefault();
+      const i = document.getElementById('search-input');
+      if (i) { i.focus(); i.select(); }
+      return;
+    }
+    if (!typing && k === '/') {
+      e.preventDefault();
+      const i = document.getElementById('search-input');
+      if (i) i.focus();
+    }
+  } catch (err) {}
+});

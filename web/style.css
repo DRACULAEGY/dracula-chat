@@ -1821,3 +1821,36 @@ html[data-skin][data-theme="light"] .invite-link{ background:#f1f3f5; color:#0f1
   transition:background .15s ease, color .15s ease;
 }
 .msg-body .spoiler.on{ background:rgba(127,127,127,.2); color:inherit; }
+
+/* ================= تجربة الاستخدام: وضع التركيز، التباين، ألوان الفقاعات، التأثيرات ================= */
+body.dc-focus .tabbar,
+body.dc-focus .fab-new,
+body.dc-focus #story-strip,
+body.dc-focus .folder-row{ display:none !important; }
+.dc-focus-exit{
+  position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom,0px) + 14px);
+  z-index:60; padding:9px 16px; border-radius:20px; border:1px solid var(--tg-line);
+  background:var(--tg-panel); color:var(--tg-fg); font-size:13px; font-weight:600;
+  box-shadow:0 6px 18px rgba(0,0,0,.25);
+}
+.dc-focus-exit[hidden]{ display:none; }
+
+html.dc-contrast[data-theme="dark"]{ --tg-muted:#cfdbe6; --tg-nav-idle:#cfdbe6; --tg-fg2:#ffffff; --tg-line:rgba(255,255,255,.16); --tg-card-line:rgba(255,255,255,.16); }
+html.dc-contrast[data-theme="light"]{ --tg-muted:#2f363c; --tg-nav-idle:#2f363c; --tg-fg2:#000000; --tg-line:#8b949c; --tg-card-line:#8b949c; }
+html.dc-contrast .msg, html.dc-contrast .row{ border:1px solid var(--tg-card-line); }
+
+.bub-grid{ display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin:6px 0 10px; }
+.bub-sw{ height:52px; border-radius:12px; border:1px solid var(--tg-line); font-size:13px; font-weight:700; }
+
+.dc-fx{
+  position:absolute; bottom:90px; pointer-events:none; z-index:40;
+  animation:dcFx 1.7s ease-out forwards;
+}
+@keyframes dcFx{
+  0%{ opacity:0; transform:translateY(10px) scale(.6); }
+  25%{ opacity:1; }
+  100%{ opacity:0; transform:translateY(-180px) scale(1.15); }
+}
+.msg{ animation:dcPop .16s ease-out; }
+@keyframes dcPop{ from{ transform:scale(.97); } to{ transform:scale(1); } }
+html[style*="--dc-font"] body, body{ font-family:var(--dc-font, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif); }
