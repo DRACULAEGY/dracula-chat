@@ -280,7 +280,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '' };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -291,6 +291,12 @@ const BUBBLE_PRESETS = [
 function applyUx() {
   const r = document.documentElement;
   r.classList.toggle('dc-contrast', !!ux.contrast);
+  r.classList.toggle('dc-senior', !!ux.senior);
+  r.classList.toggle('dc-onehand', !!ux.onehand);
+  r.classList.toggle('dc-nophone', !!ux.nophone);
+  r.classList.toggle('dc-datasaver', !!ux.datasaver);
+  try { applyPrivacy(); } catch (e) {}
+  if (ux.datasaver) { document.querySelectorAll('#messages img').forEach((i) => { i.loading = 'lazy'; i.decoding = 'async'; }); }
   document.body.classList.toggle('dc-focus', !!ux.focus);
   if (ux.bubble) { r.style.setProperty('--tg-out', ux.bubble); r.style.setProperty('--bubble-out', ux.bubble); }
   else { r.style.removeProperty('--tg-out'); r.style.removeProperty('--bubble-out'); }
@@ -302,6 +308,62 @@ function applyUx() {
   const fx = document.getElementById('dc-focus-exit');
   if (fx) fx.hidden = !ux.focus;
 }
+/* خصوصية العرض: رقم الموبايل بيتشال من صفوف البروفايل والعملاء */
+function applyPrivacy() {
+  document.querySelectorAll('.prof-row, .acct-row').forEach((row) => {
+    const txt = row.textContent || '';
+    const hasPhone = /\d{7,}/.test(txt);
+    row.classList.toggle('dc-hide-phone', !!ux.nophone && hasPhone);
+  });
+}
+window.__applyPrivacy = applyPrivacy;
+document.addEventListener('DOMContentLoaded', () => {
+  try {
+    const mo = new MutationObserver(() => { try { applyPrivacy(); } catch (e) {} });
+    mo.observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+});
+
+/* شريط الشبكة: بيبان لما النت يقطع، وبيختفي لوحده لما يرجع */
+function netBanner() {
+  let b = document.getElementById('net-bar');
+  if (!b) { b = document.createElement('div'); b.id = 'net-bar'; document.body.appendChild(b); }
+  b.textContent = 'مفيش نت — بنحاول نرجع لوحدنا';
+  b.classList.toggle('on', !navigator.onLine);
+  return b;
+}
+window.addEventListener('offline', () => { try { netBanner(); toast('النِت قطع — هنحاول نرجع لوحدنا'); } catch (e) {} });
+window.addEventListener('online', () => { try { netBanner(); toast('رجعت الشبكة'); } catch (e) {} });
+
+/* مؤقت استراحة رقمية */
+let breakTimerId = null;
+function breakLeft() { try { return Math.max(0, Number(localStorage.getItem('dchat.breakUntil') || 0) - Date.now()); } catch (e) { return 0; } }
+function startBreakTimer() {
+  clearInterval(breakTimerId);
+  breakTimerId = setInterval(() => {
+    if (!breakLeft()) {
+      clearInterval(breakTimerId); breakTimerId = null;
+      try { localStorage.removeItem('dchat.breakUntil'); } catch (e) {}
+      toast('وقت الاستراحة — ابعد عن الشاشة شوية');
+      try { tgRenderSettings(); } catch (e) {}
+    }
+  }, 5000);
+}
+function openBreakTimer() {
+  const left = breakLeft();
+  openModal('مؤقت استراحة رقمية',
+    '<p class="muted small">' + (left ? ('فاضل ' + Math.ceil(left / 60000) + ' دقيقة على الاستراحة.') : 'اختار مدة، والتطبيق هيفكرك تقوم تاخد استراحة.') + '</p>' +
+    '<div class="hl-grid" style="grid-template-columns:1fr">' + [5, 10, 20, 30].map((m) => '<button type="button" class="hl-sw" data-bm="' + m + '" style="background:#1b2430;color:#e7eef7">' + m + ' دقيقة</button>').join('') + '</div>',
+    'إغلاق', () => closeModal());
+  document.querySelectorAll('.hl-sw[data-bm]').forEach((b) => b.addEventListener('click', () => {
+    const mins = Number(b.dataset.bm);
+    try { localStorage.setItem('dchat.breakUntil', String(Date.now() + mins * 60000)); } catch (e) {}
+    closeModal(); startBreakTimer(); try { tgRenderSettings(); } catch (e) {}
+    toast('المؤقت بدأ — ' + mins + ' دقيقة');
+  }));
+}
+try { startBreakTimer(); } catch (e) {}
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -3142,7 +3204,7 @@ async function openChat(chatId, peerUid, label, meta) {
     }
     const ty = c.typing || {};
     const t = Object.keys(ty).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number(ty[u] || 0)), 0);
-    if (Date.now() - t < 5000) {
+    if (Date.now() - t < 5000 && !ux.notyping) {
       $('#peer-state').textContent = 'بيكتب…';
       clearTimeout(window.__typingHide);
       window.__typingHide = setTimeout(() => {
@@ -10171,6 +10233,12 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'اختصارات لوحة المفاتيح', s: ux.keys ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('keys', 'الاختصارات') },
       { t: 'المحادثات المخفية', s: (() => { const n = hiddenChatList().length; return n ? (n + ' محادثة مخفية — دوس لترجّعها') : 'مفيش محادثات مخفية'; })(), go: () => openHiddenChats() },
       { t: 'تاريخ هجري', s: ux.hijri ? 'مفعّل — الهجري جنب الميلادي' : 'مقفول', go: () => { toggleUx('hijri', 'التاريخ الهجري'); try { rerenderMessages(); } catch (e) {} } },
+      { t: 'واجهة مبسطة لكبار السن', s: ux.senior ? 'مفعّلة — خط أكبر' : 'مقفولة', go: () => toggleUx('senior', 'الواجهة المبسطة') },
+      { t: 'استخدام بيد واحدة', s: ux.onehand ? 'مفعّل — الأزرار فوق' : 'مقفول', go: () => toggleUx('onehand', 'وضع اليد الواحدة') },
+      { t: 'إخفاء مؤشرات الكتابة', s: ux.notyping ? 'مخفي' : 'ظاهر', go: () => toggleUx('notyping', 'إخفاء مؤشر الكتابة') },
+      { t: 'إخفاء رقم الموبايل', s: ux.nophone ? 'مخفي من البروفايل' : 'ظاهر', go: () => toggleUx('nophone', 'إخفاء رقم الموبايل') },
+      { t: 'وضع توفير البيانات', s: ux.datasaver ? 'مفعّل — الصور بالتحميل المتأخر' : 'مقفول', go: () => toggleUx('datasaver', 'توفير البيانات') },
+      { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');

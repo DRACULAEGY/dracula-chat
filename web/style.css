@@ -1863,3 +1863,20 @@ html[style*="--dc-font"] body, body{ font-family:var(--dc-font, system-ui, -appl
   content:''; display:inline-block; width:9px; height:9px; border-radius:50%;
   background:var(--tg-accent); margin-inline-start:6px; vertical-align:middle;
 }
+
+/* كبار السن: خط أكبر وقراءة أوضح */
+html.dc-senior{ font-size:18px; }
+html.dc-senior .msg{ font-size:1.05em; line-height:1.7; }
+html.dc-senior .row .name{ font-size:1.06em; }
+html.dc-senior .set-row b{ font-size:1.02em; }
+/* بيد واحدة: الأزرار العائمة والكومبوزر أعلى شوية */
+html.dc-onehand #composer{ padding-bottom:28px; }
+html.dc-onehand .fab{ bottom:100px; }
+/* إخفاء رقم الموبايل */
+html.dc-nophone .dc-hide-phone{ display:none; }
+/* توفير البيانات */
+html.dc-datasaver #messages video{ display:none; }
+html.dc-datasaver #messages img{ content-visibility:auto; }
+/* شريط الشبكة */
+#net-bar{ position:fixed; top:0; left:0; right:0; z-index:60; background:#8a3b1f; color:#fff; font-size:12px; text-align:center; padding:5px; display:none; }
+#net-bar.on{ display:block; }
