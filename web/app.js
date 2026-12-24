@@ -695,6 +695,49 @@ function openDnd() {
   };
 }
 
+/* عدّاد كلمات وحروف في الكومبوزر + زر النزول لآخر رسالة */
+function ensureComposerExtras() {
+  const inp = document.getElementById('msg-input');
+  if (inp && !document.getElementById('word-count')) {
+    const d = document.createElement('div');
+    d.id = 'word-count';
+    d.className = 'muted small';
+    d.style.cssText = 'padding:2px 14px 4px;font-size:11px;opacity:.75;display:none';
+    inp.parentNode.insertBefore(d, inp.nextSibling);
+    inp.addEventListener('input', () => {
+      const t = String(inp.value || '').trim();
+      if (!t) { d.style.display = 'none'; d.textContent = ''; return; }
+      const words = t.split(/\s+/).filter(Boolean).length;
+      d.style.display = 'block';
+      d.textContent = words + ' كلمة · ' + t.length + ' حرف';
+    });
+  }
+  const box = document.getElementById('messages');
+  if (box && !document.getElementById('jump-bottom')) {
+    const b = document.createElement('button');
+    b.id = 'jump-bottom';
+    b.type = 'button';
+    b.title = 'آخر الرسايل';
+    b.textContent = '↓';
+    b.style.cssText = 'position:absolute;left:12px;bottom:86px;width:38px;height:38px;border-radius:50%;border:0;background:var(--tg-accent);color:#04211a;font-size:18px;display:none;z-index:20;box-shadow:0 6px 16px rgba(0,0,0,.35)';
+    (document.getElementById('screen-chat') || document.body).appendChild(b);
+    b.addEventListener('click', () => { box.scrollTop = box.scrollHeight; b.style.display = 'none'; });
+    box.addEventListener('scroll', () => {
+      const far = box.scrollHeight - box.scrollTop - box.clientHeight > 260;
+      b.style.display = far ? 'block' : 'none';
+    });
+  }
+}
+setInterval(() => { try { ensureComposerExtras(); } catch (e) {} }, 2500);
+
+/* عدد غير المقروء في عنوان التاب */
+function paintTitleUnread(n) {
+  try {
+    const base = 'D CHAT';
+    document.title = n > 0 ? ('(' + n + ') ' + base) : base;
+  } catch (e) {}
+}
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -1462,7 +1505,7 @@ function homeGroups() {
     .filter(c => !queryText || ((c.name || c.title || '') + ' ' + (c.lastMessage || '')).toLocaleLowerCase('ar').includes(queryText));
 }
 async function renderChats() {
-  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} }, 120);
+  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} try { paintTitleUnread(rowStats.unread); } catch (e) {} }, 120);
   const box = $('#chat-list');
   if (!box) return;
   rowStats = { all: 0, unread: 0, media: 0, tags: {} };
@@ -5613,9 +5656,27 @@ $('#archive-btn').addEventListener('click', () => {
 
 $('#saved-btn').addEventListener('click', () => {
   const list = (myProfile && myProfile.starred) || [];
-  openModal('المحفوظات', list.length
-    ? list.map((s) => `<div class="saved-row"><span>${esc(s.text || '')}</span></div>`).join('')
-    : '<p class="muted small">مفيش رسايل محفوظة لسه — دوس على أي رسالة واختار «نجمة لحفظها».</p>', 'تمام', async () => { closeModal(); });
+  if (!list.length) {
+    openModal('المحفوظات', '<p class="muted small">مفيش رسايل محفوظة لسه — دوس على أي رسالة واختار «نجمة لحفظها».</p>', 'تمام', async () => { closeModal(); });
+    return;
+  }
+  const rowsHtml = (arr) => arr.length
+    ? arr.map((s) => `<div class="saved-row"><span>${esc(s.text || '')}</span></div>`).join('')
+    : '<p class="muted small">مفيش نتايج للبحث ده.</p>';
+  openModal('المحفوظات',
+    '<label class="field"><span>دوّر في المحفوظات</span><input id="saved-search" placeholder="كلمة من الرسالة"></label>' +
+    '<div id="saved-list">' + rowsHtml(list) + '</div>' +
+    '<p class="muted small" id="saved-count">' + list.length + ' رسالة محفوظة</p>',
+    'تمام', async () => { closeModal(); });
+  const inp = document.getElementById('saved-search');
+  if (inp) inp.addEventListener('input', () => {
+    const q = String(inp.value || '').trim().toLowerCase();
+    const arr = q ? list.filter((x) => String((x && x.text) || '').toLowerCase().indexOf(q) >= 0) : list;
+    const box = document.getElementById('saved-list');
+    if (box) box.innerHTML = rowsHtml(arr);
+    const cnt = document.getElementById('saved-count');
+    if (cnt) cnt.textContent = arr.length + ' من ' + list.length + ' رسالة';
+  });
 });
 
 /* share my location as a message */
