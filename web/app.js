@@ -9567,6 +9567,16 @@ function openNickname() {
   new MutationObserver(() => { try { applyChatNickname(); } catch (e) {} }).observe(n, { childList: true, characterData: true, subtree: true });
 })();
 
+/* وصلت بالسلامة */
+function sendQuickText(text) {
+  const i = document.getElementById('msg-input');
+  const f = document.getElementById('composer');
+  if (!i || !f) { toast('افتح محادثة الأول'); return; }
+  i.value = text;
+  i.dispatchEvent(new Event('input', { bubbles: true }));
+  if (typeof f.requestSubmit === 'function') f.requestSubmit(); else f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+}
+
 function tgRow(icon, label, value, cls) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -9631,6 +9641,9 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const vcall = tgRow('video', 'مكالمة مرئية'); vcall.onclick = () => { tgClosePanels(); document.getElementById('video-call-btn').click(); }; rows.push(vcall);
   const bg = tgRow('brush', 'تغيير الخلفية'); bg.onclick = () => { tgClosePanels(); tgCycleWallpaper(); }; rows.push(bg);
   rows.push('-');
+  const safeRow = tgRow('reply', 'وصلت بالسلامة');
+  safeRow.onclick = () => { tgClosePanels(); sendQuickText('وصلت بالسلامة ✅'); };
+  rows.push(safeRow);
   const nickRow = tgRow('reply', 'اسم دلع في المحادثة');
   nickRow.onclick = () => { tgClosePanels(); openNickname(); };
   rows.push(nickRow);
