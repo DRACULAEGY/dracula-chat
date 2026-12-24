@@ -6422,6 +6422,8 @@ $('#chat-more-btn').addEventListener('click', async () => {
     <button class="btn ghost" id="opt-archive" type="button" style="margin-top:8px">${archived ? 'رجّعها من الأرشيف' : 'أرشفة المحادثة'}</button>
     <button class="btn ghost" id="opt-pin-chat" type="button" style="margin-top:8px">${pinned ? 'شيلها من فوق القايمة' : 'خلّي المحادثة فوق القايمة'}</button>
     <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const v = Number((c.vanish || {}).seconds || 0); if (v < 0) return 'متتمسحش'; if (v > 0) return vanishLabel(v); const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; })()}</button>
+    <button class="btn ghost" id="opt-activity" type="button" style="margin-top:8px">إحصاءات المحادثة</button>
+    <button class="btn ghost" id="opt-tasks" type="button" style="margin-top:8px">مهام من المحادثة</button>
     <button class="btn ghost" id="opt-select" type="button" style="margin-top:8px">تحديد رسايل</button>
     <button class="btn ghost" id="opt-sub" type="button" style="margin-top:8px" ${channel && !ownerNow ? '' : 'hidden'}>${subbed ? 'إلغاء الاشتراك' : 'اشترك في القناة'}</button>
     <button class="btn ghost" id="opt-sched" type="button" style="margin-top:8px">جدولة رسالة</button>
@@ -6546,6 +6548,10 @@ $('#chat-more-btn').addEventListener('click', async () => {
     const sel = $('#vanish-sel');
     if (sel) sel.value = cur < 0 ? '0' : (cur > 0 ? String(cur) : (dv ? 'def' : '0'));
   });
+  const _oa = document.getElementById('opt-activity');
+  if (_oa) _oa.addEventListener('click', () => { closeModal(); setTimeout(() => { try { openGroupActivity(); } catch (e) {} }, 200); });
+  const _ot = document.getElementById('opt-tasks');
+  if (_ot) _ot.addEventListener('click', () => { closeModal(); setTimeout(() => { try { openTasksFromChat(); } catch (e) {} }, 200); });
   $('#opt-tone').addEventListener('click', () => {
     closeModal();
     openModal('نغمة المحادثة', `
