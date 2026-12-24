@@ -653,6 +653,11 @@ function applyPinnedOrder() {
     const kids = [...box.children].filter((k) => !k.classList.contains('pinned-chat'));
     kids.sort((a, b) => key(a).localeCompare(key(b), 'ar'));
     kids.forEach((k) => box.appendChild(k));
+  } else if (ux.sortMode === 'priority') {
+    const kids = [...box.children].filter((k) => !k.classList.contains('pinned-chat'));
+    const unread = (r) => (r.querySelector('.hg-badge') ? 1 : 0);
+    kids.sort((a, b) => unread(b) - unread(a));
+    kids.forEach((k) => box.appendChild(k));
   } else if (ux.sortOld) { const kids = [...box.children]; kids.reverse().forEach((k) => box.appendChild(k)); }
   const pins = pinnedChats();
   if (!pins.length) return;
@@ -9693,9 +9698,56 @@ function applyRestrict() {
   let t = null;
   new MutationObserver(() => {
     clearTimeout(t);
-    t = setTimeout(() => { try { applyRestrict(); } catch (e) {} }, 120);
+    t = setTimeout(() => { try { applyRestrict(); } catch (e) {} try { applyMaskAll(); } catch (e) {} }, 120);
   }).observe(box, { childList: true });
 })();
+/* طمس المعلومات الحساسة — أرقام وإيميلات بتتبلور لحد ما تدوس عليها */
+const MASK_RE = /(\+?\d[\d\s\-]{7,}\d)|([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})/g;
+function maskSensitiveIn(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+  const jobs = [];
+  let n;
+  while ((n = walker.nextNode())) {
+    const pe = n.parentElement;
+    if (!pe || pe.closest('.masked,button,a,code,pre,.mention,.spoiler,.tick')) continue;
+    const t = n.nodeValue || '';
+    if (t.length < 9) continue;
+    MASK_RE.lastIndex = 0;
+    if (!MASK_RE.test(t)) continue;
+    jobs.push(n);
+  }
+  jobs.forEach((tn) => {
+    const t = tn.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0, m;
+    MASK_RE.lastIndex = 0;
+    while ((m = MASK_RE.exec(t))) {
+      if (m.index > last) frag.appendChild(document.createTextNode(t.slice(last, m.index)));
+      const sp = document.createElement('span');
+      sp.className = 'masked';
+      sp.textContent = m[0];
+      frag.appendChild(sp);
+      last = m.index + m[0].length;
+    }
+    if (last < t.length) frag.appendChild(document.createTextNode(t.slice(last)));
+    if (tn.parentNode) tn.parentNode.replaceChild(frag, tn);
+  });
+}
+function applyMaskAll() {
+  if (!ux.maskSensitive) return;
+  document.querySelectorAll('#messages .msg[data-mid]:not([data-masked])').forEach((n) => {
+    n.dataset.masked = '1';
+    try { maskSensitiveIn(n); } catch (e) {}
+  });
+}
+document.addEventListener('click', (ev) => {
+  const m = ev.target && ev.target.closest ? ev.target.closest('.masked') : null;
+  if (!m) return;
+  ev.stopPropagation();
+  ev.preventDefault();
+  m.classList.toggle('on');
+  toast(m.classList.contains('on') ? 'اتكشفت' : 'اتبلورت تاني');
+}, true);
 document.addEventListener('click', (ev) => {
   const n = ev.target && ev.target.closest ? ev.target.closest('#messages .msg.restricted') : null;
   if (!n) return;
@@ -11109,14 +11161,15 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'خط المحادثة الحالية', s: 'صغير / كبير / افتراضي', go: () => cycleChatFont() },
       { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
       { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
-      { t: 'ترتيب المحادثات', s: ux.sortMode === 'name' ? 'الاسم أ–ي' : (ux.sortOld ? 'الأقدم فوق' : 'الأحدث فوق'), go: () => {
-        const mode = ux.sortMode === 'name' ? 'new' : (ux.sortOld ? 'name' : 'old');
+      { t: 'ترتيب المحادثات', s: ux.sortMode === 'name' ? 'الاسم أ–ي' : (ux.sortMode === 'priority' ? 'الأولوية (غير المقروء فوق)' : (ux.sortOld ? 'الأقدم فوق' : 'الأحدث فوق')), go: () => {
+        const mode = ux.sortMode === 'new' || !ux.sortMode ? 'name' : ux.sortMode === 'name' ? 'priority' : ux.sortMode === 'priority' ? 'old' : 'new';
         ux.sortMode = mode;
         ux.sortOld = (mode === 'old');
         uxSave();
-        toast('الترتيب: ' + (mode === 'name' ? 'الاسم أ–ي' : mode === 'old' ? 'الأقدم فوق' : 'الأحدث فوق'));
+        toast('الترتيب: ' + (mode === 'name' ? 'الاسم أ–ي' : mode === 'priority' ? 'الأولوية — غير المقروء فوق' : mode === 'old' ? 'الأقدم فوق' : 'الأحدث فوق'));
         try { renderChats(); } catch (e) {}
       } },
+      { t: 'طمس المعلومات الحساسة', s: ux.maskSensitive ? 'مفعّل — الأرقام والإيميلات بتتبلور' : 'مقفول', go: () => { toggleUx('maskSensitive', 'طمس المعلومات الحساسة'); try { document.querySelectorAll('#messages .msg[data-masked]').forEach((n) => delete n.dataset.masked); applyMaskAll(); } catch (e) {} } },
       { t: 'كتم كل الإشعارات', s: ux.muteAll ? 'مكتوم' : 'شغال', go: () => toggleUx('muteAll', 'كتم الإشعارات') },
       { t: 'تصدير الرسائل المحفوظة', s: 'ملف نصي', go: () => tgExportStarred() },
       { t: 'تصدير المحادثة', s: 'ملف نصي', go: () => tgExportChat() },

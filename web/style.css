@@ -1911,3 +1911,17 @@ html.dc-wide .msg{ max-width:100%; }
 .msg.restricted.reveal::before { content: '👁'; }
 /* أرشيف الوسائط بالشهر */
 .media-month { font-size: 12px; opacity: .65; margin: 14px 4px 6px; letter-spacing: .2px; }
+
+/* طمس المعلومات الحساسة */
+.masked{background:rgba(255,255,255,.10);border-radius:4px;padding:0 3px;cursor:pointer;filter:blur(3.5px)}
+.masked.on{filter:none;background:rgba(0,229,160,.16)}
+
+/* شاشة أفقية: الهيدر والشريط ياخدوا مساحة أقل عشان الرسايل تبان */
+@media (orientation: landscape) and (max-height: 560px) {
+  #screen-chat .topbar { min-height: 44px; padding-top: 2px; padding-bottom: 2px; }
+  #screen-chat .topbar .avatar, #screen-chat .topbar .icon-btn { width: 32px; height: 32px; }
+  #messages { padding-top: 4px; padding-bottom: 4px; }
+  #composer { padding-top: 4px; padding-bottom: 4px; }
+  #composer .icon-btn { width: 32px; height: 32px; }
+  #screen-chat .msg { margin-top: 3px; }
+}
