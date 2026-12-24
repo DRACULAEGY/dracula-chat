@@ -1886,6 +1886,7 @@ html.dc-datasaver #messages img{ content-visibility:auto; }
 html.dc-fs-s .msg{ font-size:13px; }
 html.dc-fs-l .msg{ font-size:18px; }
 /* إخفاء الأفاتار في القوائم */
+html.dc-noavatar #screen-home .row .pic,
 html.dc-noavatar #screen-home .row .avatar,
 html.dc-noavatar #screen-home .row .av,
 html.dc-noavatar #screen-home .row img.avatar{ display:none; }

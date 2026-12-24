@@ -468,7 +468,8 @@ function bumpDay() {
 }
 /* بطاقات تهنئة */
 function openCards() {
-  if (!activeChat) return toast('افتح محادثة الأول');
+  const cid = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
+  if (!cid) return toast('افتح محادثة الأول');
   const cards = [['🎉🎊', 'مبروك! أحلى التهاني'], ['🌙✨', 'كل عام وأنت بخير'], ['🎂🎈', 'عيد ميلاد سعيد'], ['🤲', 'تقبّل الله']];
   openModal('بطاقات تهنئة', '<p class="muted small">اختار بطاقة وهتتبعت في المحادثة المفتوحة.</p>' +
     cards.map((c, i) => '<button type="button" class="btn ghost card-pick" data-i="' + i + '" style="margin-top:8px;width:100%">' + c[0] + ' ' + esc(c[1]) + '</button>').join(''), 'إغلاق', () => closeModal());
@@ -476,8 +477,8 @@ function openCards() {
     const c = cards[Number(b.dataset.i)];
     closeModal();
     try {
-      await addDoc(collection(db, 'chats', activeChat.id, 'messages'), { from: me.uid, type: 'text', text: c[0] + ' ' + c[1] + ' ' + c[0], ts: serverTimestamp() });
-      await touchChat(activeChat.id, activeChat.peerUid || null, { lastMessage: '🎉 بطاقة تهنئة' });
+      await addDoc(collection(db, 'chats', cid, 'messages'), { from: me.uid, type: 'text', text: c[0] + ' ' + c[1] + ' ' + c[0], ts: serverTimestamp() });
+      await touchChat(cid, (activeChat && activeChat.peerUid) || null, { lastMessage: '🎉 بطاقة تهنئة' });
       toast('اتبعتت البطاقة');
     } catch (e) { toast('البطاقة مابعتتش'); }
   }));
