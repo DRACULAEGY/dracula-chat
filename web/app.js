@@ -576,6 +576,19 @@ function tgExportStarred() {
   } catch (e) { toast('التصدير ماحصلش'); }
 }
 
+/* دردشة مع نفسي — الصف معطّل لحد ما إنشاء محادثة members=[uid] يتأكد على الحي */
+async function tgOpenSelfChat() {
+  try {
+    const id = [me.uid, me.uid].sort().join('_');
+    const ref = doc(db, 'chats', id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) await setDoc(ref, { members: [me.uid], self: true, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
+    await openChat(id);
+    toast('دي محادثتك مع نفسك');
+  } catch (e) { toast('ماحصلش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
+}
+window.__tgSelfChat = tgOpenSelfChat;
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -10461,6 +10474,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
       { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
       { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
+      { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
       { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
       { t: 'تصدير الرسائل المحفوظة', s: 'ملف نصي', go: () => tgExportStarred() },
       { t: 'تصدير المحادثة', s: 'ملف نصي', go: () => tgExportChat() },
@@ -10476,7 +10490,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       b.type = 'button'; b.className = 'set-row';
       b.innerHTML = '<span class="set-ico"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-7-7z"/></svg></span>' +
         '<span class="set-txt"><b>' + esc(r.t) + '</b><span>' + esc(r.s) + '</span></span>';
-      b.addEventListener('click', () => { try { r.go(); tgRenderSettings(); } catch (e) { toast('مش شغال دلوقتي'); } });
+      if (r.off) { b.disabled = true; b.style.opacity = '.55'; b.setAttribute('aria-disabled', 'true'); }
+      else b.addEventListener('click', () => { try { r.go(); tgRenderSettings(); } catch (e) { toast('مش شغال دلوقتي'); } });
       uxCard.appendChild(b);
     });
     rows.forEach((r) => {
