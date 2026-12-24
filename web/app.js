@@ -1084,6 +1084,7 @@ async function renderChats() {
     const peerUid = isGroup ? null : (solo ? me.uid : (c.members || []).find((u) => u !== me.uid));
     if (!peerUid && !isGroup) continue;
     if (!chatIsVisible(c)) continue;                    /* محادثة/جروب تجربة */
+    if (!archivedView && hiddenChatList().indexOf(c.id) >= 0) continue;   /* اتخفت من القايمة */
     const _autoDays = (myProfile && myProfile.autoArchive && Number(myProfile.autoArchive.days)) || 0;
     const _lastMs = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
     const _stale = _autoDays > 0 && _lastMs > 0 && (Date.now() - _lastMs) > _autoDays * 86400000;
@@ -1107,6 +1108,8 @@ async function renderChats() {
     if (filter && !label.includes(filter) && !(c.lastMessage || '').includes(filter)) continue;
     shown++;
     const row = el('div', 'row');
+    row.dataset.chatId = c.id;
+    if (localStorage.getItem('unreadMark:' + c.id)) row.classList.add('marked-unread');
     const pic = el('div', 'pic');
     if (p.photoURL) { const i = el('img'); i.src = p.photoURL; pic.appendChild(i); } else pic.textContent = initial(label);
     const body = el('div', 'body');

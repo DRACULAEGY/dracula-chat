@@ -1857,3 +1857,9 @@ html.dc-contrast .msg, html.dc-contrast .row{ border:1px solid var(--tg-card-lin
 .msg{ animation:dcPop .16s ease-out; }
 @keyframes dcPop{ from{ transform:scale(.97); } to{ transform:scale(1); } }
 html[style*="--dc-font"] body, body{ font-family:var(--dc-font, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif); }
+
+/* محادثة متعلّمة «غير مقروء»: نقطة واضحة على الصف */
+.row.marked-unread .name::after{
+  content:''; display:inline-block; width:9px; height:9px; border-radius:50%;
+  background:var(--tg-accent); margin-inline-start:6px; vertical-align:middle;
+}
