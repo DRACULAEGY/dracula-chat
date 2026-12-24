@@ -10623,6 +10623,11 @@ document.addEventListener('keydown', (e) => {
       if (v && !v.hidden) { v.hidden = true; return; }
       const m = document.getElementById('modal');
       if (m && !m.hidden) { try { closeModal(); } catch (er) {} return; }
+      /* Esc كان بيقفل المودال بس — قايمة الرسالة وقايمة المحادثة كانت بتفضل مفتوحة */
+      const cp = document.getElementById('ctx-panel');
+      if (cp && !cp.hidden) { cp.hidden = true; return; }
+      const cm = document.getElementById('chat-menu');
+      if (cm && !cm.hidden) { cm.hidden = true; return; }
       const bar = document.getElementById('chat-search-bar');
       if (bar && !bar.hidden) { bar.hidden = true; chatSearch = ''; try { rerenderMessages(); } catch (er) {} return; }
       return;
