@@ -3582,7 +3582,7 @@ function paintCalcHint() {
     const host = document.getElementById('screen-chat') || document.body;
     host.appendChild(h);
   }
-  h.textContent = '= ' + r;
+  h.textContent = 'الناتج: ' + r;
 }
 document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg-input') paintCalcHint(); }, true);
 
