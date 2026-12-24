@@ -1011,7 +1011,16 @@ function ensureComposerExtras() {
     } catch (e) {}
     box.addEventListener('scroll', () => {
       const far = box.scrollHeight - box.scrollTop - box.clientHeight > 260;
-      b.style.display = far ? 'block' : 'none';
+      const typing = (() => { try { return document.activeElement && document.activeElement.id === 'msg-input'; } catch (e) { return false; } })();
+      /* السهم بيقعد فوق الشريط بالظبط — ومش بيظهر وانت بتكتب */
+      if (far && !typing) {
+        try {
+          const comp = document.getElementById('composer');
+          const h = comp ? comp.getBoundingClientRect().height : 60;
+          b.style.bottom = Math.round(h + 20) + 'px';
+        } catch (e) {}
+        b.style.display = 'block';
+      } else b.style.display = 'none';
     });
   }
 }
