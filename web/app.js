@@ -793,9 +793,13 @@ function paintSearchTools() {
   }
   const q = (inp.value || '').trim();
   if (!q) { cnt.style.display = 'none'; cnt.textContent = ''; return; }
-  const n = document.querySelectorAll('#chat-list .row').length;
   cnt.style.display = 'block';
-  cnt.textContent = 'نتايج البحث: ' + n;
+  // العدّ يتأخر شوية لحد ما القائمة تترسم مفلترة
+  clearTimeout(window.__dchatCntT);
+  window.__dchatCntT = setTimeout(() => {
+    const n = document.querySelectorAll('#chat-list .row').length;
+    cnt.textContent = n ? ('نتايج البحث: ' + n) : 'مفيش نتايج';
+  }, 350);
 }
 
 /* آخر بحث بيتحفظ ويرجع لوحده */
