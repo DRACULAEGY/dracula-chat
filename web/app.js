@@ -4498,6 +4498,7 @@ function openTempProfile() {
       try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
       closeModal();
       toast('الاسم المؤقت شغال لمدة ' + (h === 1 ? 'ساعة' : h + ' ساعة'));
+      try { tgRenderSettings(); } catch (e) {}
     });
   const off = document.getElementById('tp-off');
   if (off) off.addEventListener('click', async () => {
@@ -4506,7 +4507,7 @@ function openTempProfile() {
     try { localStorage.removeItem('dchat.tempProfile'); } catch (e) {}
     await saveProfile(me.uid, { name: t.origName || '', photoURL: t.origPhoto || '' });
     try { myProfile = Object.assign({}, myProfile || {}, { name: t.origName || '', photoURL: t.origPhoto || '' }); } catch (e) {}
-    closeModal(); toast('رجعت للأصلي');
+    closeModal(); toast('رجعت للأصلي'); try { tgRenderSettings(); } catch (e) {}
   });
 }
 /* ---------- حزم ستيكرات ---------- */
