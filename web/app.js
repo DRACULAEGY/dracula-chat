@@ -598,8 +598,8 @@ function applyChatFont(id) {
   if (box) box.style.fontSize = v === 'l' ? '18px' : (v === 's' ? '13px' : '');
 }
 function cycleChatFont() {
-  if (!activeChat) return toast('افتح محادثة الأول');
-  const id = activeChat.id;
+  const id = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
+  if (!id) return toast('افتح محادثة الأول');
   let v = ''; try { v = localStorage.getItem(chatFontKey(id)) || ''; } catch (e) {}
   const next = v === '' ? 's' : (v === 's' ? 'l' : '');
   try { if (next) localStorage.setItem(chatFontKey(id), next); else localStorage.removeItem(chatFontKey(id)); } catch (e) {}
