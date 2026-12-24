@@ -5667,6 +5667,7 @@ function openSavedModal() {
   openModal('المحفوظات',
     '<label class="field"><span>دوّر في المحفوظات</span><input id="saved-search" placeholder="كلمة من الرسالة"></label>' +
     '<div id="saved-list">' + rowsHtml(list) + '</div>' +
+    '<p class="muted small" id="saved-q" style="display:none"></p>' +
     '<p class="muted small" id="saved-empty" style="display:none">مفيش نتايج للبحث ده.</p>' +
     '<p class="muted small" id="saved-count">' + list.length + ' رسالة محفوظة</p>',
     'تمام', async () => { closeModal(); });
@@ -5684,6 +5685,8 @@ function openSavedModal() {
     if (cnt) cnt.textContent = shown + ' من ' + list.length + ' رسالة';
     const em = document.getElementById('saved-empty');
     if (em) em.style.display = shown ? 'none' : 'block';
+    const qEl = document.getElementById('saved-q');
+    if (qEl) { qEl.style.display = q ? 'block' : 'none'; qEl.textContent = q ? ('بتدوّر على: ' + q) : ''; }
   });
 }
 /* الزر الأصلي بيتبدّل بنسخة في الواجهة، فالليسنر المباشر كان بيضيع — التفويض بيغطي النسختين */
