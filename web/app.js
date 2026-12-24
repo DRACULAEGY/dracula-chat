@@ -4187,9 +4187,19 @@ function sensitiveReason(text) {
   for (const r of SENSITIVE_ASK) if (r.re.test(t)) return r.why;
   return '';
 }
+function syncUnreadJumpOffset() {
+  /* زرار «غير مقروءة ↑» لازم يبقى فوق بانر التحذير مش راكب عليه */
+  try {
+    const jb = document.getElementById('unread-jump');
+    if (!jb) return;
+    const warn = document.getElementById('sens-warn');
+    if (warn && warn.offsetHeight) jb.style.bottom = (86 + warn.offsetHeight + 8) + 'px';
+    else jb.style.bottom = '';
+  } catch (e) {}
+}
 function paintSensitiveWarn(reason) {
   let el2 = document.getElementById('sens-warn');
-  if (!reason) { if (el2) el2.remove(); return; }
+  if (!reason) { if (el2) el2.remove(); try { syncUnreadJumpOffset(); } catch (e) {} return; }
   if (!el2) {
     el2 = document.createElement('div');
     el2.id = 'sens-warn';
@@ -4203,8 +4213,9 @@ function paintSensitiveWarn(reason) {
   const x = document.createElement('button');
   x.type = 'button'; x.textContent = '×';
   x.style.cssText = 'background:none;border:0;color:#ffc9cb;font-size:18px;line-height:1';
-  x.onclick = () => { try { el2.remove(); } catch (e) {} };
+  x.onclick = () => { try { el2.remove(); } catch (e) {} try { syncUnreadJumpOffset(); } catch (e) {} };
   el2.appendChild(x);
+  try { syncUnreadJumpOffset(); } catch (e) {}
 }
 function scanSensitiveAsk(chatId) {
   try {
@@ -6254,6 +6265,7 @@ function paintUnreadJump() {
   if (!b) return;
   b.textContent = firstUnreadN ? (firstUnreadN > 99 ? '99+' : String(firstUnreadN)) + ' غير مقروءة ↑' : '';
   b.hidden = !firstUnreadN;
+  try { syncUnreadJumpOffset(); } catch (e) {}
 }
 window.__paintUnreadJump = paintUnreadJump;
 
