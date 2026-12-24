@@ -282,7 +282,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, muteAll: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -606,6 +606,7 @@ function togglePinChat() {
 function applyPinnedOrder() {
   const box = document.getElementById('chat-list');
   if (!box) return;
+  if (ux.sortOld) { const kids = [...box.children]; kids.reverse().forEach((k) => box.appendChild(k)); }
   const pins = pinnedChats();
   if (!pins.length) return;
   const rows = [...box.children];
@@ -5774,6 +5775,7 @@ async function notifyMessage(chatId, msgId) {
     const u = auth.currentUser;
     if (!u || !chatId || !msgId) return;
     if (inDndWindow()) return;   // quiet hours: the message is in the chat, the phone stays silent
+    try { if (ux && ux.muteAll) return; } catch (e) {}   // كتم الكل
     const idToken = await u.getIdToken();
     fetch(PUSH_WORKER_URL, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -10681,6 +10683,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'خط المحادثة الحالية', s: 'صغير / كبير / افتراضي', go: () => cycleChatFont() },
       { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
       { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
+      { t: 'ترتيب المحادثات', s: ux.sortOld ? 'الأقدم فوق' : 'الأحدث فوق', go: () => { toggleUx('sortOld', 'ترتيب المحادثات'); try { renderChats(); } catch (e) {} } },
+      { t: 'كتم كل الإشعارات', s: ux.muteAll ? 'مكتوم' : 'شغال', go: () => toggleUx('muteAll', 'كتم الإشعارات') },
       { t: 'تصدير الرسائل المحفوظة', s: 'ملف نصي', go: () => tgExportStarred() },
       { t: 'تصدير المحادثة', s: 'ملف نصي', go: () => tgExportChat() },
       { t: 'إحصاءات المحادثة', s: 'عدد الرسايل والوسائط', go: () => tgChatStats() },
