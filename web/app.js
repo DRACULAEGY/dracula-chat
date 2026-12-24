@@ -624,23 +624,6 @@ function openStorageManager() {
     } catch (e) { toast('مش قادر أمسح الكاش'); }
   });
 }
-function openBillSplit() {
-  const html = '<label class="field"><span>المبلغ</span><input id="bill-amount" inputmode="decimal" placeholder="0"></label>'
-    + '<label class="field"><span>عدد الأفراد</span><input id="bill-people" inputmode="numeric" placeholder="2" value="2"></label>'
-    + '<div class="muted small" id="bill-out" style="padding:8px 2px">اكتب المبلغ</div>';
-  openModal('تقسيم الفاتورة', html, 'تمام', () => {});
-  setTimeout(() => {
-    const a = document.getElementById('bill-amount'); const n = document.getElementById('bill-people'); const out = document.getElementById('bill-out');
-    const calc = () => {
-      const amt = parseFloat((a.value || '').replace(/[^0-9.]/g, '')); const ppl = parseInt((n.value || '').replace(/[^0-9]/g, ''), 10);
-      if (!amt || !ppl || ppl < 1) { out.textContent = 'اكتب المبلغ والعدد'; return; }
-      const each = amt / ppl;
-      out.innerHTML = 'على كل واحد: <b>' + (Math.round(each * 100) / 100) + '</b> — الإجمالي ' + amt + ' على ' + ppl;
-    };
-    if (a) a.addEventListener('input', calc); if (n) n.addEventListener('input', calc);
-  }, 120);
-}
-
 function applyPinnedOrder() {
   const box = document.getElementById('chat-list');
   if (!box) return;
@@ -10822,7 +10805,6 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
       { t: 'إدارة التخزين', s: storageKB() + ' كيلوبايت على الجهاز', go: () => openStorageManager() },
       { t: 'المحادثات المخفية', s: (() => { const n = hiddenChats().length; return n ? (n + ' محادثة مخفية') : 'مفيش مخفية'; })(), go: () => openHiddenManager() },
-      { t: 'تقسيم الفاتورة', s: 'احسب نصيب كل واحد', go: () => openBillSplit() },
       { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },
     ];
     uxRows.forEach((r) => {
