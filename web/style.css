@@ -360,7 +360,7 @@ body{
    (القوايم العائمة ليها تعريف واحد فوق — التعريف التاني ده كان بيمسح حوافها السفلية) */
 .chat-top,.top{box-shadow:0 1px 0 rgba(34,48,74,.9)}
 /* tablet and desktop: one column normally, list and conversation side by side once a chat is open */
-@media (min-width:768px){
+@media (min-width:768px) and (min-height:600px){
   body{background:#070d18}
   /* a phone-width column in the middle of the page. The centring is margins, not a transform:
      the section's entrance animation ends on transform:none and used to throw a translated
@@ -652,7 +652,7 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 #attach-menu.sheet-grid{position:fixed;left:8px;right:8px;bottom:66px;margin:0;border-radius:16px}
 
 /* the attach grid lives inside the conversation column, never spilling into the empty desktop */
-@media (min-width:768px){
+@media (min-width:768px) and (min-height:600px){
   body[data-screen="#screen-chat"] #attach-menu.sheet-grid{
     left:calc(50% - 140px);right:calc(50% - 500px);width:auto;bottom:66px;
   }
@@ -1918,10 +1918,18 @@ html.dc-wide .msg{ max-width:100%; }
 
 /* شاشة أفقية: الهيدر والشريط ياخدوا مساحة أقل عشان الرسايل تبان */
 @media (orientation: landscape) and (max-height: 560px) {
+  /* شاشة أفقية على موبايل: عمود واحد، مفيش لوحتين جنب بعض */
+  .screen {
+    left: 0; right: 0; margin: 0; width: 100%; max-width: 100%;
+    transform: none; border: 0; box-shadow: none;
+  }
+  body[data-screen="#screen-chat"] #screen-home { display: none; }
+  #tabbar { left: 0; right: 0; transform: none; width: 100%; }
   #screen-chat .topbar { min-height: 44px; padding-top: 2px; padding-bottom: 2px; }
   #screen-chat .topbar .avatar, #screen-chat .topbar .icon-btn { width: 32px; height: 32px; }
   #messages { padding-top: 4px; padding-bottom: 4px; }
   #composer { padding-top: 4px; padding-bottom: 4px; }
   #composer .icon-btn { width: 32px; height: 32px; }
   #screen-chat .msg { margin-top: 3px; }
+  .messages, #screen-home, #screen-settings { overflow-x: hidden; }
 }
