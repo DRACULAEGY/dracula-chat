@@ -581,8 +581,8 @@ async function tgOpenSelfChat() {
   try {
     const id = [me.uid, me.uid].sort().join('_');
     const ref = doc(db, 'chats', id);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) await setDoc(ref, { members: [me.uid], self: true, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
+    /* قراءة مستند مش موجود بتترفض من القواعد (resource.data.members) — فبنكتب على طول بـmerge */
+    await setDoc(ref, { members: [me.uid], self: true, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
     await openChat(id);
     toast('دي محادثتك مع نفسك');
   } catch (e) { toast('ماحصلش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
