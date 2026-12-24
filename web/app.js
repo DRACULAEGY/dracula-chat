@@ -361,6 +361,12 @@ function openBreakTimer() {
     closeModal(); startBreakTimer();
     try { tgRenderSettings(); } catch (e) {}
     setTimeout(() => { try { tgRenderSettings(); } catch (e) {} }, 150);
+    /* الصف نفسه بيتحدّث فورًا — إعادة رسم الإعدادات مش بتشتغل والتطبيق على شاشة الإعدادات */
+    try {
+      const rw = [...document.querySelectorAll('#settings-card-ux .set-row')].find((x) => x.innerText.includes('استراحة'));
+      const sp = rw && rw.querySelector('.set-txt span');
+      if (sp) sp.textContent = 'فاضل ' + mins + ' دقيقة';
+    } catch (e) {}
     toast('المؤقت بدأ — ' + mins + ' دقيقة');
   }));
 }
