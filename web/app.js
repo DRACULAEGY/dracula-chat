@@ -1905,7 +1905,7 @@ async function renderChats() {
     }
     if (shellUnreadOnly && !((c.unread || {})[me.uid] || 0)) continue;
     if (shellMediaOnly && !chatHasMedia(c)) continue;
-    if (chatTagFilter !== 'all' && ((c.tag || {})[me.uid] || '') !== chatTagFilter) continue;
+    if (chatTagFilter !== 'all' && (((c.tag || {})[me.uid] || autoTagFor(c)) !== chatTagFilter)) continue;
     const p = isGroup ? { name: c.name || 'جروب', photoURL: c.photo || '' } : await loadProfile(peerUid);
     const label = isGroup ? (c.name || 'جروب') : solo ? 'رسالة لنفسك' : (c.title || p.name || prettyPhone(p.phone));
     if (filter && !label.includes(filter) && !(c.lastMessage || '').includes(filter)) continue;
@@ -11837,7 +11837,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       return !_inArchive;
     });
     const tags = new Set();
-    _vis.forEach((c) => { const t = (c.tag || {})[me.uid]; if (t) tags.add(t); });
+    _vis.forEach((c) => { const t = (c.tag || {})[me.uid] || autoTagFor(c); if (t) tags.add(t); });
     const unread = rowStats.unread;
     const pills = [{ k: 'all', label: 'الكل', n: rowStats.all }];
     if (unread) pills.push({ k: 'unread', label: 'غير مقروء', n: unread });
