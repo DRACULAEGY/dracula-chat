@@ -655,7 +655,7 @@ function applyPinnedOrder() {
     kids.forEach((k) => box.appendChild(k));
   } else if (ux.sortMode === 'priority') {
     const kids = [...box.children].filter((k) => !k.classList.contains('pinned-chat'));
-    const unread = (r) => (r.querySelector('.hg-badge') ? 1 : 0);
+    const unread = (r) => (r.querySelector('.badge, .hg-badge') || r.classList.contains('marked-unread') ? 1 : 0);
     kids.sort((a, b) => unread(b) - unread(a));
     kids.forEach((k) => box.appendChild(k));
   } else if (ux.sortOld) { const kids = [...box.children]; kids.reverse().forEach((k) => box.appendChild(k)); }
