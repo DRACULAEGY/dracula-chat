@@ -743,6 +743,7 @@ html[data-skin="whatsapp"] .msg.me .tick{color:#53bdeb}
 #composer #msg-input{
   background:transparent; border:0; box-shadow:none; flex:1; min-width:0;
   font-size:15px; padding:10px 6px; color:var(--tg-fg);
+  resize:none; max-height:132px; overflow-y:auto; line-height:1.45;
 }
 #composer #msg-input::placeholder{ color:var(--tg-muted2); }
 #composer .attach-btn{

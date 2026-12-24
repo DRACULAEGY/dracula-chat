@@ -533,8 +533,9 @@ function openUsageStats() {
 async function openStoryArchive() {
   let rows = [];
   try {
-    const snap = await getDocs(query(collection(db, 'stories'), orderBy('at', 'desc'), limit(80)));
-    rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => s.from === me.uid);
+    const snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), limit(200)));
+    rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => Number(b.at || 0) - Number(a.at || 0)).slice(0, 80);
   } catch (e) { return toast('مش قادر أجيب الأرشيف'); }
   if (!rows.length) return openModal('أرشيف الستوري', '<p class="muted small">لسه مفيش ستوري نشرتها.</p>', 'تمام', async () => closeModal());
   const now = Date.now();
@@ -1026,7 +1027,8 @@ function ensureComposerExtras() {
         } catch (e) { return false; }
       })();
       /* السهم بيقعد فوق الشريط بالظبط — ومش بيظهر وانت بتكتب */
-      if (far && !typing) {
+      const _jn = document.getElementById('jump-new');
+      if (far && !typing && !(_jn && !_jn.hidden)) {
         try {
           const comp = document.getElementById('composer');
           const r = comp ? comp.getBoundingClientRect() : null;
@@ -2032,7 +2034,7 @@ function watchStories() {
     try {
       const seenSet = seenStoryIds();
       const SIX_H = 6 * 60 * 60 * 1000;
-      stories.forEach((s) => { if (s.media && s.at && (now - s.at) > SIX_H && seenSet.has(s.id)) s.media = ''; });
+      stories.forEach((s) => { if (s.media && s.at && (now - s.at) > SIX_H && seenSet.has(s.id)) { s.media = ''; s.__stripped = true; } });
     } catch (e) {}
     notifyNewStories();
     renderStories();
@@ -2227,6 +2229,8 @@ function openStoryViewer(list, idx) {
     photo = '<div class="sv-body" id="sv-media"><img src="' + esc(s.media) + '" alt="" class="sv-img">' + head + '</div>';
   } else if (s.media && s.kind === 'video') {
     photo = '<div class="sv-body" id="sv-media"><video src="' + esc(s.media) + '" controls playsinline autoplay class="sv-video"></video>' + head + '</div>';
+  } else if (s.__stripped) {
+    photo = '<div class="sv-body" id="sv-media"><p class="muted small">الصورة كانت محمّلة قبل كده واتشالت من الذاكرة. اقفل الستوري وافتحه تاني عشان تتحمّل من جديد.</p>' + head + '</div>';
   } else if (s.kind === 'photo' && s.drive) {
     photo = '<div class="sv-body" id="sv-media"><p class="muted small">صورة على درايف</p>' + head + '<button class="btn ghost" id="story-open" type="button">افتح الصورة</button></div>';
   } else {
@@ -4777,15 +4781,15 @@ async function openChat(chatId, peerUid, label, meta) {
         if (st.textContent === 'بيكتب…') st.textContent = lastPeerState;
       }, 5200);
     }
-    /* 0 = مفيش إعداد للمحادثة (يمشي على الافتراضي) · -1 = مقفول صراحة للمحادثة دي */
-    const _rawV = Number((c.vanish || {}).seconds || 0);
-    if (_rawV < 0) vanishSec = 0;
-    else if (_rawV > 0) vanishSec = _rawV;
-    else {
+    /* الوراثة بعلامة صريحة بس (inherit) — القيمة 0 القديمة معناها «متتمسحش» زي الأول */
+    const _vObj = (c.vanish || {});
+    const _rawV = Number(_vObj.seconds || 0);
+    if (_vObj.inherit === true) {
       const _dv = defVanishSec();
       vanishSec = _dv || 0;
       if (_dv) { try { toast('مؤقت الاختفاء الافتراضي شغال — الرسايل الجديدة تتمسح بعد ' + vanishLabel(_dv)); } catch (e) {} }
-    }
+    } else if (_rawV > 0) vanishSec = _rawV;
+    else vanishSec = 0;
     peerReads = (activeChat && activeChat.isGroup)
       ? Object.keys(c.reads || {}).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number((c.reads || {})[u] || 0)), 0)
       : (c.reads || {})[peerUid] || 0;
@@ -4817,6 +4821,7 @@ const msgBox = $('#messages');
     const away = !atBottom() && msgBox.scrollHeight > msgBox.clientHeight + 40;
     const typing = !!(inputEl && (document.activeElement === inputEl || (inputEl.value || '').trim()));
     btn.hidden = !away || typing;
+    if (!btn.hidden) { const _jb = document.getElementById('jump-bottom'); if (_jb) _jb.style.display = 'none'; }
     if (composerEl) btn.style.bottom = (composerEl.offsetHeight + 14) + 'px';
   };
   msgBox.addEventListener('scroll', paint, { passive: true });
@@ -4982,8 +4987,11 @@ $('#msg-input').addEventListener('input', () => {
 $('#msg-input').addEventListener('keydown', (ev) => {
   /* Enter بيبعت، Shift+Enter سطر جديد — والـIME العربي مش بيتأثر */
   if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !ev.ctrlKey && !ev.metaKey) {
-    const b = document.getElementById('send-btn');
-    if (b && !b.hidden) { ev.preventDefault(); b.click(); return; }
+    const _mp = document.getElementById('mention-pop');
+    if (!(_mp && !_mp.hidden)) {
+      const b = document.getElementById('send-btn');
+      if (b && !b.hidden) { ev.preventDefault(); b.click(); return; }
+    }
   }
   const pop = document.getElementById('mention-pop');
   if (!pop || pop.hidden) return;
@@ -5172,7 +5180,8 @@ window.__openScheduledList = openScheduledList;
 /* ---------- تذكير برسالة: بيفضل في وثيقة المستخدم، والتطبيق بينبّهك لما وقتها يجي ---------- */
 function remindList() { return ((myProfile && myProfile.reminders) || []).filter((x) => x && x.at); }
 async function saveRemind(list) {
-  await setDoc(doc(db, 'users', me.uid), { reminders: list }, { merge: true }).catch(() => toast('ماحفظتش'));
+  await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { reminders: list }, { merge: true }).catch(() => toast('ماحفظتش'));
+  try { myProfile = Object.assign({}, myProfile || {}, { reminders: list }); myPrivate = Object.assign({}, myPrivate || {}, { reminders: list }); } catch (e) {}
 }
 function reminderPermission() {
   try {
@@ -6651,7 +6660,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
     <button class="btn ghost" id="opt-hide-pres" type="button" style="margin-top:8px">${((c.presenceHidden || {})[me.uid]) ? 'إظهار آخر ظهوري هنا' : 'إخفاء آخر ظهوري في المحادثة'}</button>
     <button class="btn ghost" id="opt-archive" type="button" style="margin-top:8px">${archived ? 'رجّعها من الأرشيف' : 'أرشفة المحادثة'}</button>
     <button class="btn ghost" id="opt-pin-chat" type="button" style="margin-top:8px">${pinned ? 'شيلها من فوق القايمة' : 'خلّي المحادثة فوق القايمة'}</button>
-    <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const v = Number((c.vanish || {}).seconds || 0); if (v < 0) return 'متتمسحش'; if (v > 0) return vanishLabel(v); const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; })()}</button>
+    <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const vo = (c.vanish || {}); const v = Number(vo.seconds || 0); if (vo.inherit === true) { const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; } if (v > 0) return vanishLabel(v); return 'متتمسحش'; })()}</button>
     <button class="btn ghost" id="opt-stickers" type="button" style="margin-top:8px">حزم ستيكرات</button>
     <button class="btn ghost" id="opt-activity" type="button" style="margin-top:8px">إحصاءات المحادثة</button>
     <button class="btn ghost" id="opt-tasks" type="button" style="margin-top:8px">مهام من المحادثة</button>
@@ -6769,15 +6778,15 @@ $('#chat-more-btn').addEventListener('click', async () => {
       <p class="muted small">ده بيخص المحادثة دي لوحدها.<br>الرسايل القديمة زي ما هي.${dv ? '<br>الافتراضي على جهازك: ' + vanishLabel(dv) + '.' : ''}</p>`, 'احفظ', async () => {
       const sel = $('#vanish-sel');
       const raw = sel ? String(sel.value) : '0';
-      const sec = raw === 'def' ? 0 : (raw === '0' ? -1 : Number(raw));
-      await setDoc(doc(db, 'chats', id), { vanish: { seconds: sec } }, { merge: true });
-      vanishSec = sec < 0 ? 0 : (sec > 0 ? sec : dv);
-      toast(sec < 0 ? 'الرسايل مش هتتمسح في المحادثة دي'
-        : (sec > 0 ? ('الرسايل الجديدة هتتمسح بعد ' + vanishLabel(sec))
-          : (dv ? ('رجع للافتراضي: ' + vanishLabel(dv)) : 'الرسايل مش هتتمسح')));
+      const inherit = raw === 'def';
+      const sec = inherit ? 0 : (raw === '0' ? 0 : Number(raw));
+      await setDoc(doc(db, 'chats', id), { vanish: { seconds: sec, inherit: inherit } }, { merge: true });
+      vanishSec = inherit ? (dv || 0) : (sec > 0 ? sec : 0);
+      toast(inherit ? (dv ? ('رجع للافتراضي: ' + vanishLabel(dv)) : 'الرسايل مش هتتمسح')
+        : (sec > 0 ? ('الرسايل الجديدة هتتمسح بعد ' + vanishLabel(sec)) : 'الرسايل مش هتتمسح في المحادثة دي'));
     });
     const sel = $('#vanish-sel');
-    if (sel) sel.value = cur < 0 ? '0' : (cur > 0 ? String(cur) : (dv ? 'def' : '0'));
+    if (sel) sel.value = (c.vanish && c.vanish.inherit === true) ? 'def' : (cur > 0 ? String(cur) : '0');
   });
   const _os = document.getElementById('opt-stickers');
   if (_os) _os.addEventListener('click', () => { closeModal(); setTimeout(() => { try { openStickerPacks(); } catch (e) {} }, 200); });
@@ -12972,3 +12981,6 @@ document.addEventListener('keydown', (e) => {
 
 /* فحص الملف المؤقت بعد ما الحساب يفتح */
 setTimeout(() => { try { if (typeof applyTempProfile === 'function') applyTempProfile(); } catch (e) {} }, 5000);
+/* ولو التطبيق سايب مفتوح: نعيد الفحص كل دقيقة وعند الرجوع للتطبيق */
+setInterval(() => { try { if (document.visibilityState === 'visible' && typeof applyTempProfile === 'function') applyTempProfile(); } catch (e) {} }, 60000);
+document.addEventListener('visibilitychange', () => { try { if (document.visibilityState === 'visible' && typeof applyTempProfile === 'function') applyTempProfile(); } catch (e) {} });
