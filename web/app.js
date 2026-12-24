@@ -4752,6 +4752,7 @@ async function openChat(chatId, peerUid, label, meta) {
     } else { $('#pinned-bar').hidden = true; }
   });
   try { const d = localStorage.getItem('draft:' + chatId); if (d) $('#msg-input').value = d; else $('#msg-input').value = ''; } catch (e) {}
+  setTimeout(() => { try { autoGrowComposer(); } catch (e) {} }, 80);
   replyTo = null; $('#reply-bar').hidden = true;
   subscribeMessages(chatId);
   setPresence(true);
@@ -4899,6 +4900,15 @@ $('#back-btn').addEventListener('click', () => {
   if (window.__shellTab) window.__shellTab(returnTab); else show('#screen-home');
 });
 
+function autoGrowComposer() {
+  const i = document.getElementById('msg-input');
+  if (!i) return;
+  try {
+    i.style.height = 'auto';
+    const max = 132;
+    i.style.height = Math.min(i.scrollHeight, max) + 'px';
+  } catch (e) {}
+}
 function paintCharCount() {
   const el2 = document.getElementById('char-count');
   const inp = $('#msg-input');
@@ -4909,6 +4919,7 @@ function paintCharCount() {
   el2.classList.toggle('warn', n >= 900);
 }
 $('#msg-input').addEventListener('input', () => {
+  try { autoGrowComposer(); } catch (e) {}
   try { paintCharCount(); } catch (e) {}
   clearTimeout(typingTimer);
   typingTimer = setTimeout(() => { typingSentAt = 0; }, 3000);
@@ -4916,6 +4927,11 @@ $('#msg-input').addEventListener('input', () => {
   try { watchMentionTyping(); } catch (e) {}
 });
 $('#msg-input').addEventListener('keydown', (ev) => {
+  /* Enter بيبعت، Shift+Enter سطر جديد — والـIME العربي مش بيتأثر */
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !ev.ctrlKey && !ev.metaKey) {
+    const b = document.getElementById('send-btn');
+    if (b && !b.hidden) { ev.preventDefault(); b.click(); return; }
+  }
   const pop = document.getElementById('mention-pop');
   if (!pop || pop.hidden) return;
   const rows = [...pop.querySelectorAll('.mention-row')];
@@ -5768,6 +5784,7 @@ $('#composer').addEventListener('submit', async (ev) => {
     /* وضع الطيران: مفيش إرسال — الرسالة بتتحفظ في الطابور وبتتبعت أول ما الوضع يتقفل */
     outboxAdd({ chatId: activeChat.id, peerUid: activeChat.peerUid, text, silent: silentSend(activeChat.id), mentions: [], replyTo: replyTo ? { ...replyTo } : null, expiresAt: vanishSec ? (Date.now() + vanishSec * 1000) : 0 });
     input.value = '';
+    try { autoGrowComposer(); } catch (e) {}
     refreshComposerButtons();
     replyTo = null; const _rb = $('#reply-bar'); if (_rb) _rb.hidden = true;
     try { localStorage.removeItem('draft:' + activeChat.id); } catch (e2) {}
@@ -5775,6 +5792,7 @@ $('#composer').addEventListener('submit', async (ev) => {
     return toast('وضع الطيران شغال — الرسالة استنت في الطابور (' + outboxRead().length + ')');
   }
   input.value = '';
+  try { autoGrowComposer(); } catch (e) {}
   refreshComposerButtons();
   const { id, peerUid } = activeChat;
   const _men = [];

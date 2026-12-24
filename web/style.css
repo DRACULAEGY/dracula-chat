@@ -1937,3 +1937,19 @@ html.dc-wide .msg{ max-width:100%; }
 /* فلاتر البحث في المحادثة */
 .chat-search-filter{flex:0 0 auto;font-size:12px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,.06);color:var(--txt)}
 .chat-search-filter.on{background:rgba(0,229,160,.18);color:#00e5a0}
+
+/* ---- composer textarea: بيكبر مع الكتابة، بيلف النص، ومش بيتقص ---- */
+#composer{ position:relative; }
+#composer #msg-input{
+  resize:none; max-height:132px; min-height:24px; overflow-y:auto;
+  line-height:22px; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere;
+  unicode-bidi:plaintext; flex:1 1 60px; min-width:60px; box-sizing:border-box;
+  font-family:inherit; font-size:15px; padding:8px 6px;
+}
+#composer #msg-input:focus{ outline:none; }
+#composer #char-count{ flex:0 0 auto; }
+@media (max-width:360px){
+  #composer{ padding:4px; }
+  #composer .attach-btn, #composer .send-btn, #composer .mic-circle{ width:32px !important; height:32px !important; }
+  #composer #msg-input{ font-size:14px; }
+}

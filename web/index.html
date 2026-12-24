@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="style.css?v=184">
+<link rel="stylesheet" href="style.css?v=185">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -323,7 +323,7 @@
       <svg viewBox="0 0 24 24" width="22" height="22"><rect x="2" y="6" width="13" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 10.5 21 8v8l-6-2.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
     </button>
     <span id="char-count" class="char-count" hidden></span>
-    <input id="msg-input" type="text" placeholder="الرسالة" autocomplete="off">
+    <textarea id="msg-input" rows="1" placeholder="الرسالة" autocomplete="off" enterkeyhint="send"></textarea>
 <button id="emoji-btn" class="attach-btn" type="button" aria-label="إيموجي">
       <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/><path d="M8 14c1.2 1.8 2.6 2.6 4 2.6s2.8-.8 4-2.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
     </button>
@@ -537,7 +537,7 @@
 
 <div id="toast" class="toast" hidden></div>
 
-<script type="module" src="app.js?v=389"></script>
+<script type="module" src="app.js?v=390"></script>
 <nav id="tabbar" class="tabbar">
   <button class="tab on" data-tab="chats" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg><span class="tab-badge" id="tab-unread" hidden>0</span></span>
