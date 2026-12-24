@@ -1943,11 +1943,16 @@ html.dc-wide .msg{ max-width:100%; }
 #composer #msg-input{
   resize:none; max-height:132px; min-height:24px; overflow-y:auto;
   line-height:22px; white-space:pre-wrap; word-break:break-word; overflow-wrap:anywhere;
-  unicode-bidi:plaintext; flex:1 1 60px; min-width:60px; box-sizing:border-box;
+  unicode-bidi:plaintext; flex:1 1 auto; min-width:110px; box-sizing:border-box;
   font-family:inherit; font-size:15px; padding:8px 6px;
 }
 #composer #msg-input:focus{ outline:none; }
-#composer #char-count{ flex:0 0 auto; }
+#composer #char-count{
+  position:absolute; inset-inline-end:58px; top:-6px; flex:0 0 auto;
+  font-size:11px; line-height:1; padding:2px 6px; border-radius:8px;
+  background:var(--tg-panel,#16233a); color:var(--tg-muted2,#93a4b8);
+  pointer-events:none;
+}
 @media (max-width:360px){
   #composer{ padding:4px; }
   #composer .attach-btn, #composer .send-btn, #composer .mic-circle{ width:32px !important; height:32px !important; }
