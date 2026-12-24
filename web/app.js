@@ -9673,6 +9673,7 @@ document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg
       }
       passNext = false; lastText = v; lastAt = now;
       if (slow) slowTouch(cid);
+      try { hapticTap(); } catch (e) {}
     } catch (e) {}
   }, true);
 })();
@@ -9698,7 +9699,7 @@ function applyRestrict() {
   let t = null;
   new MutationObserver(() => {
     clearTimeout(t);
-    t = setTimeout(() => { try { applyRestrict(); } catch (e) {} try { applyMaskAll(); } catch (e) {} }, 120);
+    t = setTimeout(() => { try { applyRestrict(); } catch (e) {} try { applyMaskAll(); } catch (e) {} try { applyChatTheme(); } catch (e) {} }, 120);
   }).observe(box, { childList: true });
 })();
 /* طمس المعلومات الحساسة — أرقام وإيميلات بتتبلور لحد ما تدوس عليها */
@@ -9756,6 +9757,64 @@ document.addEventListener('click', (ev) => {
   n.classList.add('reveal');
   toast('دي رسالة من شخص مقيّد — اتكشفت');
 }, true);
+
+/* ثيم لكل محادثة — لون الفقاعات بتاعتي في المحادثة دي بس */
+const CHAT_THEMES = [null, '#134e3f', '#2b5278', '#4b3f72', '#5c2b3a'];
+const CHAT_THEME_NAMES = ['افتراضي', 'أخضر', 'أزرق', 'بنفسجي', 'عنابي'];
+function chatThemeGet(cid) { try { return Number(localStorage.getItem('chatTheme:' + cid) || 0) || 0; } catch (e) { return 0; } }
+function applyChatTheme() {
+  const box = document.getElementById('messages');
+  if (!box) return;
+  const cid = activeChat && activeChat.id;
+  const ix = cid ? chatThemeGet(cid) : 0;
+  const col = CHAT_THEMES[ix];
+  if (col) box.style.setProperty('--tg-out', col); else box.style.removeProperty('--tg-out');
+}
+function cycleChatTheme() {
+  if (!activeChat) return;
+  const cid = activeChat.id;
+  const ix = (chatThemeGet(cid) + 1) % CHAT_THEMES.length;
+  try { localStorage.setItem('chatTheme:' + cid, String(ix)); } catch (e) {}
+  applyChatTheme();
+  toast('ثيم المحادثة: ' + CHAT_THEME_NAMES[ix]);
+}
+
+/* إرسال نص الشات كملف */
+async function sendComposerAsFile() {
+  if (!activeChat) return;
+  const inp = document.getElementById('msg-input');
+  const txt = ((inp && inp.value) || '').trim();
+  openModal('إرسال كملف نصي',
+    '<label class="field"><span>النص اللي هيتبعت كملف</span><textarea id="asfile-text" rows="4" style="width:100%">' + esc(txt) + '</textarea></label>' +
+    '<p class="muted small">هيوصل كملف .txt بدل رسالة عادية — مفيد للأكواد واللستات الطويلة.</p>',
+    'ابعت', async () => {
+      const el = document.getElementById('asfile-text');
+      const v = el ? el.value : '';
+      if (!v.trim()) return toast('اكتب حاجة الأول');
+      closeModal();
+      try {
+        const f = new File([v], 'رسالة.txt', { type: 'text/plain' });
+        await sendFileBlob(f, 'ملف نصي');
+        if (inp) { inp.value = ''; refreshComposerButtons(); }
+      } catch (e) { toast('الملف مابعتش'); }
+    });
+}
+
+/* نبضات لمسية عند الإرسال */
+const HAPTIC_MS = [0, 10, 25, 45];
+const HAPTIC_NAMES = ['مقفولة', 'خفيفة', 'متوسطة', 'قوية'];
+function hapticTap() {
+  const lvl = Number(ux.haptic || 0) || 0;
+  if (!lvl) return;
+  try { if (navigator.vibrate) navigator.vibrate(HAPTIC_MS[lvl] || 15); } catch (e) {}
+}
+function cycleHaptic() {
+  const lvl = (Number(ux.haptic || 0) + 1) % HAPTIC_MS.length;
+  ux.haptic = lvl;
+  uxSave();
+  toast('النبضات: ' + HAPTIC_NAMES[lvl]);
+  hapticTap();
+}
 
 /* الوضع البطيء — رسالة واحدة كل مدة، لكل محادثة */
 function slowSecs(cid) { try { return Number(localStorage.getItem('slowMode:' + cid) || 0) || 0; } catch (e) { return 0; } }
@@ -9896,6 +9955,12 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const dateRow = tgRow('top', 'القفز لتاريخ');
   dateRow.onclick = () => { tgClosePanels(); openDateJump(); };
   rows.push(dateRow);
+  const themeRow = tgRow('brush', 'ثيم المحادثة', CHAT_THEME_NAMES[chatThemeGet(activeChat.id)]);
+  themeRow.onclick = () => { tgClosePanels(); cycleChatTheme(); };
+  rows.push(themeRow);
+  const fileRow = tgRow('copy', 'إرسال كملف نصي');
+  fileRow.onclick = () => { tgClosePanels(); sendComposerAsFile(); };
+  rows.push(fileRow);
   const _ruid = activeChat.peerUid;
   if (_ruid && _ruid !== me.uid) {
     const _ron = restrictOn(_ruid);
@@ -11169,6 +11234,7 @@ setInterval(tgDropEmptyBubbles, 1500);
         toast('الترتيب: ' + (mode === 'name' ? 'الاسم أ–ي' : mode === 'priority' ? 'الأولوية — غير المقروء فوق' : mode === 'old' ? 'الأقدم فوق' : 'الأحدث فوق'));
         try { renderChats(); } catch (e) {}
       } },
+      { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
       { t: 'طمس المعلومات الحساسة', s: ux.maskSensitive ? 'مفعّل — الأرقام والإيميلات بتتبلور' : 'مقفول', go: () => { toggleUx('maskSensitive', 'طمس المعلومات الحساسة'); try { document.querySelectorAll('#messages .msg[data-masked]').forEach((n) => delete n.dataset.masked); applyMaskAll(); } catch (e) {} } },
       { t: 'كتم كل الإشعارات', s: ux.muteAll ? 'مكتوم' : 'شغال', go: () => toggleUx('muteAll', 'كتم الإشعارات') },
       { t: 'تصدير الرسائل المحفوظة', s: 'ملف نصي', go: () => tgExportStarred() },
