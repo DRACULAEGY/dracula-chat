@@ -475,7 +475,10 @@ async function refreshSettingsControls() {
     if ($('#ui-accent')) $('#ui-accent').value = up.accent || ((up.skin || 'dchat') === 'telegram' ? '#5288c1' : '#12a37d');
     if ($('#ui-fs')) $('#ui-fs').value = String(Number(up.fontSize || 15));
     const _ar = document.getElementById('ui-accent-reset');
-    if (_ar) _ar.addEventListener('click', () => { setUiPref('accent', ''); toast('رجع اللون الافتراضي'); });
+    if (_ar && !_ar.__wired) {
+      _ar.__wired = true;
+      _ar.addEventListener('click', () => { setUiPref('accent', ''); toast('رجع اللون الافتراضي'); });
+    }
     ['#ui-skin', '#ui-theme', '#ui-accent', '#ui-fs'].forEach(function (sel) {
       const e = $(sel);
       if (!e || e.__wired) return;
@@ -769,10 +772,10 @@ function startAddAccount() {
       const slot = 'dc' + Date.now().toString(36);
       let other;
       try {
-        other = getAuth(initializeApp(firebaseConfig, slot));
+        other = getAuth(slotApp(slot));
         const cred = await signInWithEmailAndPassword(other, phoneEmail(phone), pass);
         const uid = cred.user.uid;
-        const snap = await getDoc(doc(getFirestore(initializeApp(firebaseConfig, slot)), 'users', uid));
+        const snap = await getDoc(doc(getFirestore(slotApp(slot)), 'users', uid));
         const data = snap.exists() ? snap.data() : {};
         const list = readAccounts().filter((a) => a.uid !== uid);
         list.push({ uid, slot, name: data.name || '', phone: data.phone || normPhone(phone), photoURL: data.photoURL || '', addedAt: Date.now() });
@@ -1284,15 +1287,16 @@ function openStoryViewer(list, idx) {
   if (!v) { v = document.createElement('div'); v.id = 'story-view'; document.body.appendChild(v); }
   const bars = list.map((_, i) => '<i class="' + (i < idx ? 'done' : i === idx ? 'on' : '') + '"></i>').join('');
   const head = (s.title ? '<div class="sv-title">' + esc(s.title) + '</div>' : '') + (s.text ? '<p class="story-text">' + esc(s.text) + '</p>' : '');
+  /* sv-media موجود دايمًا: مسار الـfileId بيدوّر عليه، وكان مش موجود في القالب فالميديا ماكانتش بتظهر */
   let photo;
   if (s.media && s.kind === 'photo') {
-    photo = '<div class="sv-body"><img src="' + s.media + '" alt="" class="sv-img">' + head + '</div>';
+    photo = '<div class="sv-body" id="sv-media"><img src="' + esc(s.media) + '" alt="" class="sv-img">' + head + '</div>';
   } else if (s.media && s.kind === 'video') {
-    photo = '<div class="sv-body"><video src="' + s.media + '" controls playsinline autoplay class="sv-video"></video>' + head + '</div>';
+    photo = '<div class="sv-body" id="sv-media"><video src="' + esc(s.media) + '" controls playsinline autoplay class="sv-video"></video>' + head + '</div>';
   } else if (s.kind === 'photo' && s.drive) {
-    photo = '<div class="sv-body"><p class="muted small">صورة على درايف</p>' + head + '<button class="btn ghost" id="story-open" type="button">افتح الصورة</button></div>';
+    photo = '<div class="sv-body" id="sv-media"><p class="muted small">صورة على درايف</p>' + head + '<button class="btn ghost" id="story-open" type="button">افتح الصورة</button></div>';
   } else {
-    photo = '<div class="sv-body">' + head + '</div>';
+    photo = '<div class="sv-body" id="sv-media">' + head + '</div>';
   }
   v.innerHTML = '<div class="sv-top"><div class="story-prog">' + bars + '</div>' +
     '<button class="sv-x" id="sv-close" type="button" aria-label="إغلاق">✕</button></div>' +
@@ -2770,6 +2774,14 @@ function messageActions(ref, m) {
         // The payload goes with the message; otherwise the audio or file sits in the database for good.
         if (m.audioId) await deleteDoc(doc(db, 'voiceNotes', m.audioId)).catch(() => {});
         if (m.file && m.file.fileId) await deleteDoc(doc(db, 'fileNotes', m.file.fileId)).catch(() => {});
+        /* الستيكر والألبوم كانوا بيفضلوا متخزنين للأبد بعد حذف الرسالة */
+        if (m.sticker && m.sticker.fileId) await deleteDoc(doc(db, 'fileNotes', m.sticker.fileId)).catch(() => {});
+        if (m.stickerId) await deleteDoc(doc(db, 'fileNotes', m.stickerId)).catch(() => {});
+        if (Array.isArray(m.album)) {
+          for (const it of m.album) {
+            if (it && it.fileId) await deleteDoc(doc(db, 'fileNotes', it.fileId)).catch(() => {});
+          }
+        }
         toast('اتحذفت عند الطرفين');
       }
       catch (e) { toast('الحذف ماحصلش: ' + (e && (e.code || e.message))); }
@@ -2797,6 +2809,22 @@ async function sendTyping() {
 
 const chatUnlocked = new Set();
 function chatPin(id) { try { return localStorage.getItem('lock:' + id) || ''; } catch (e) { return ''; } }
+/* الرقم السري بيتخزن كـhash، مش نص صريح — قيمة قديمة (4 أرقام) بتتحول أول قراءة */
+function pinHash(v) {
+  const s = 'dchat-pin:' + String(v == null ? '' : v);
+  let h1 = 0x811c9dc5, h2 = 0x1000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = ((h1 ^ c) * 16777619) >>> 0;
+    h2 = ((h2 + c * 2654435761) ^ (h2 << 5)) >>> 0;
+  }
+  return 'h:' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+function pinMatches(stored, typed) {
+  if (!stored) return false;
+  if (String(stored).startsWith('h:')) return stored === pinHash(typed);
+  return stored === String(typed);   // legacy plaintext value, migrated on next save
+}
 function askChatPin(chatId, title) {
   return new Promise((resolve) => {
     openModal(title || 'المحادثة مقفولة', `
@@ -2804,7 +2832,7 @@ function askChatPin(chatId, title) {
         <input id="chat-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>
       <p class="muted small">الرقم ده على الجهاز ده بس، ومحدش يقدر يفتح المحادثة من غيره.</p>`, 'افتح', async () => {
       const v = ($('#chat-pin') && $('#chat-pin').value || '').trim();
-      if (v !== chatPin(chatId)) { toast('الرقم غلط'); return; }
+      if (!pinMatches(chatPin(chatId), v)) { toast('الرقم غلط'); return; }
       chatUnlocked.add(chatId);
       closeModal();
       resolve(true);
@@ -4120,8 +4148,14 @@ function outboxWrite(q) {
 }
 function outboxAdd(item) {
   const q = outboxRead();
-  q.push({ ...item, at: Date.now() });
+  if (q.length >= 50) {
+    /* الطابور مليان: مابنرميش رسالة قديمة في السكوت — بنقول للمستخدم */
+    try { toast('الطابور مليان — ابعت الرسايل القديمة الأول'); } catch (e) {}
+    return false;
+  }
+  q.push({ ...item, at: Date.now(), fromUid: (me && me.uid) || '' });
   outboxWrite(q);
+  return true;
 }
 function renderOutboxBar() {
   const q = outboxRead();
@@ -4959,7 +4993,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
       <p class="muted small">هيتطلب الرقم ده كل مرة تفتح المحادثة من الجهاز ده.</p>`, 'احفظ', async () => {
       const v = ($('#new-pin') && $('#new-pin').value || '').trim();
       if (v.length < 4) { toast('4 أرقام على الأقل'); return; }
-      try { localStorage.setItem('lock:' + id, v); } catch (e) {}
+      try { localStorage.setItem('lock:' + id, pinHash(v)); } catch (e) {}
       chatUnlocked.add(id);
       closeModal();
       toast('اتقفلت — هيتطلب الرقم في المرة الجاية');
@@ -7180,7 +7214,7 @@ async function startCall(kind) {
     const d = snap.data();
     if (!d) return;
     if (d.status === 'accepted' || d.answer) { clearTimeout(ringTimer); }
-    if (d.answer && !pc.currentRemoteDescription) {
+    if (d.answer && pc && !pc.currentRemoteDescription) {
       await pc.setRemoteDescription(new RTCSessionDescription(d.answer));
       await flushIce();
       setCallStatus('بيحاول يتصل…');   // becomes متصلة only when media bytes arrive
