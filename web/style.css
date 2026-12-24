@@ -1958,3 +1958,10 @@ html.dc-wide .msg{ max-width:100%; }
   #composer .attach-btn, #composer .send-btn, #composer .mic-circle{ width:32px !important; height:32px !important; }
   #composer #msg-input{ font-size:14px; }
 }
+
+@media (max-width:430px){
+  #composer{ gap:0; padding:5px; }
+  #composer .attach-btn, #composer .send-btn, #composer .mic-circle{ width:34px !important; height:34px !important; }
+  #composer #msg-input{ min-width:120px; padding:8px 4px; }
+  #composer #char-count{ inset-inline-end:46px; }
+}
