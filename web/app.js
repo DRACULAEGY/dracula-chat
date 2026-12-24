@@ -7911,6 +7911,25 @@ function chatMenuAct(act) {
     return;
   }
 }
+function openHiddenChats() {
+  const list = hiddenChatList();
+  if (!list.length) return modal('المحادثات المخفية', '<p class="muted small">مفيش محادثات مخفية.</p>');
+  const body = list.map((id, i) => {
+    const c = (allChats || []).find((x) => x.id === id) || {};
+    const peer = (c.members || []).find((u) => u !== me.uid);
+    const nm = c.name || (peer && (peerNameCache[peer] || '')) || ('محادثة ' + (i + 1));
+    return '<button type="button" class="btn ghost" data-restore="' + esc(id) + '" style="margin-top:8px">' + esc(nm) + '</button>';
+  }).join('');
+  modal('المحادثات المخفية', '<p class="muted small">دوس على أي محادثة ترجّعها للقايمة.</p>' + body);
+  document.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.restore;
+    saveHiddenChats(hiddenChatList().filter((x) => x !== id));
+    closeModal();
+    toast('رجعت للقايمة');
+    try { window.__rerenderChats?.(); } catch (e) {}
+    setTimeout(() => { try { renderChats(); } catch (e) {} }, 200);
+  }));
+}
 function hiddenChatList() { try { return JSON.parse(localStorage.getItem('hiddenChats') || '[]'); } catch (e) { return []; } }
 function saveHiddenChats(l) { try { localStorage.setItem('hiddenChats', JSON.stringify(l.slice(-200))); } catch (e) {} }
 function paintUnreadMarks() {
@@ -10132,6 +10151,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تأثيرات الرسائل', s: ux.effects ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('effects', 'تأثيرات الرسائل') },
       { t: 'تصحيح إملائي قبل الإرسال', s: ux.spell ? 'مفعّل' : 'مقفول', go: () => toggleUx('spell', 'التصحيح الإملائي') },
       { t: 'اختصارات لوحة المفاتيح', s: ux.keys ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('keys', 'الاختصارات') },
+      { t: 'المحادثات المخفية', s: (() => { const n = hiddenChatList().length; return n ? (n + ' محادثة مخفية — دوس لترجّعها') : 'مفيش محادثات مخفية'; })(), go: () => openHiddenChats() },
       { t: 'تاريخ هجري', s: ux.hijri ? 'مفعّل — الهجري جنب الميلادي' : 'مقفول', go: () => { toggleUx('hijri', 'التاريخ الهجري'); try { rerenderMessages(); } catch (e) {} } },
     ];
     uxRows.forEach((r) => {
