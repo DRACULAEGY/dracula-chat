@@ -607,6 +607,39 @@ function cycleChatFont() {
   toast('خط المحادثة دي: ' + (next === 's' ? 'صغير' : (next === 'l' ? 'كبير' : 'افتراضي')));
 }
 
+/* لا تزعجني: نافذة ساعات بتتخزن على البروفايل والإشعارات بتسكت فيها */
+window.__inDnd = () => { try { return inDndWindow(); } catch (e) { return false; } };
+function dndLabel() {
+  const d = (myProfile && myProfile.dnd) || null;
+  if (!d || !d.on) return 'مقفول';
+  return 'مفعّل ' + (d.from || '23:00') + ' → ' + (d.to || '07:00') + (inDndWindow() ? ' (ساكت دلوقتي)' : '');
+}
+function openDnd() {
+  const d = (myProfile && myProfile.dnd) || {};
+  const from = d.from || '23:00', to = d.to || '07:00';
+  openModal('لا تزعجني',
+    '<p class="muted small">في الساعات دي التطبيق بيسكت عن الإشعارات، والرسالة بتوصل عادي في المحادثة.</p>' +
+    '<label class="field"><span>من</span><input id="dnd-from" type="time" value="' + esc(from) + '"></label>' +
+    '<label class="field" style="margin-top:8px"><span>لحد</span><input id="dnd-to" type="time" value="' + esc(to) + '"></label>',
+    'فعّل', async () => {
+      const f = (document.getElementById('dnd-from') || {}).value || '23:00';
+      const t = (document.getElementById('dnd-to') || {}).value || '07:00';
+      try {
+        await setDoc(doc(db, 'users', me.uid), { dnd: { on: true, from: f, to: t } }, { merge: true });
+        myProfile = Object.assign({}, myProfile || {}, { dnd: { on: true, from: f, to: t } });
+        closeModal(); toast('لا تزعجني اتفعّل'); try { tgRenderSettings(); } catch (e) {}
+      } catch (e) { toast('ماحصلش'); }
+    });
+  const cf = document.getElementById('modal-cancel');
+  if (cf) cf.onclick = async () => {
+    try {
+      await setDoc(doc(db, 'users', me.uid), { dnd: { on: false } }, { merge: true });
+      myProfile = Object.assign({}, myProfile || {}, { dnd: { on: false } });
+    } catch (e) {}
+    closeModal(); try { tgRenderSettings(); } catch (e) {}
+  };
+}
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -10493,6 +10526,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
       { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
       { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
+      { t: 'ثيم الواجهة', s: (() => { let v = ''; try { v = localStorage.getItem('dchat.skin') || ''; } catch (e) {} return ({ '': 'الأخضر (الافتراضي)', telegram: 'أزرق', whatsapp: 'أخضر واتساب', dchat: 'D CHAT' })[v] || 'الأخضر (الافتراضي)'; })(), go: () => openSkins() },
+      { t: 'أيقونة التطبيق', s: '٣ أيقونات', go: () => openIcons() },
+      { t: 'لا تزعجني (نافذة ساعات)', s: dndLabel(), go: () => openDnd() },
       { t: 'خط المحادثة الحالية', s: 'صغير / كبير / افتراضي', go: () => cycleChatFont() },
       { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
       { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
