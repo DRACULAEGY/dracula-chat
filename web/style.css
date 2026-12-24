@@ -1965,3 +1965,7 @@ html.dc-wide .msg{ max-width:100%; }
   #composer #msg-input{ min-width:120px; padding:8px 4px; }
   #composer #char-count{ inset-inline-end:46px; }
 }
+
+/* عدادات الكتابة مش جوه الشريط: الحروف مخفية، والكلمات بقت رسالة عائمة */
+#composer #char-count{ display:none !important; }
+#composer #msg-input{ line-height:24px; }

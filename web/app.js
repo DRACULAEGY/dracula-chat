@@ -975,15 +975,21 @@ function ensureComposerExtras() {
     const d = document.createElement('div');
     d.id = 'word-count';
     d.className = 'muted small';
-    /* عداد الكلمات فوق الشريط، مش جواه — عشان مياكلش مساحة الكتابة */
-    d.style.cssText = 'position:absolute;inset-inline-start:10px;top:-18px;padding:0;font-size:11px;opacity:.75;display:none;pointer-events:none';
-    inp.parentNode.insertBefore(d, inp.nextSibling);
+    /* العداد رسالة عائمة فوق الشريط: تظهر لحظة وتروح، ومش بتلمس نص الكتابة */
+    d.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:104px;z-index:70;padding:5px 12px;border-radius:12px;' +
+      'background:rgba(18,28,44,.95);color:#cfe1ff;font-size:12px;border:1px solid #22304a;display:none;pointer-events:none;' +
+      'box-shadow:0 6px 18px rgba(0,0,0,.35);transition:opacity .25s';
+    document.body.appendChild(d);
+    let _wcTimer = null;
     inp.addEventListener('input', () => {
       const t = String(inp.value || '').trim();
       if (!t) { d.style.display = 'none'; d.textContent = ''; return; }
       const words = t.split(/\s+/).filter(Boolean).length;
-      d.style.display = 'block';
       d.textContent = words + ' كلمة · ' + t.length + ' حرف';
+      d.style.display = 'block';
+      d.style.opacity = '1';
+      clearTimeout(_wcTimer);
+      _wcTimer = setTimeout(() => { d.style.opacity = '0'; setTimeout(() => { d.style.display = 'none'; }, 260); }, 1200);
     });
   }
   const box = document.getElementById('messages');
@@ -996,6 +1002,13 @@ function ensureComposerExtras() {
     b.style.cssText = 'position:absolute;left:12px;bottom:86px;width:38px;height:38px;border-radius:50%;border:0;background:var(--tg-accent);color:#04211a;font-size:18px;display:none;z-index:20;box-shadow:0 6px 16px rgba(0,0,0,.35)';
     (document.getElementById('screen-chat') || document.body).appendChild(b);
     b.addEventListener('click', () => { box.scrollTop = box.scrollHeight; b.style.display = 'none'; });
+    try {
+      const _ci = document.getElementById('msg-input');
+      if (_ci) {
+        _ci.addEventListener('focus', () => { b.style.display = 'none'; });
+        _ci.addEventListener('blur', () => { try { box.dispatchEvent(new Event('scroll')); } catch (e) {} });
+      }
+    } catch (e) {}
     box.addEventListener('scroll', () => {
       const far = box.scrollHeight - box.scrollTop - box.clientHeight > 260;
       b.style.display = far ? 'block' : 'none';
