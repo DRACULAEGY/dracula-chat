@@ -1926,6 +1926,7 @@ async function renderChats() {
     const _muteUntil = Number((c.mutedUntil || {})[me.uid] || 0);
     if ((c.muted || {})[me.uid] && (!_muteUntil || _muteUntil > Date.now())) nameLine.appendChild(el('span', 'muted-ico', ' 🔇'));
     if ((c.pinned || {})[me.uid] || pinnedChats().indexOf(c.id) >= 0) nameLine.appendChild(el('span', 'muted-ico', ' 📌'));
+    try { if (chatIsImportant(c)) { const t2 = el('span', 'imp-tag', 'مهم'); t2.style.cssText = 'background:#7a2a2e;color:#ffd7d9;border-radius:8px;font-size:11px;padding:1px 6px;margin-inline-start:6px'; nameLine.appendChild(t2); } } catch (e) {}
     nameLine.appendChild(el('span', null, c.lastAt ? fmtTime(c.lastAt) : ''));
     const _peer = (c.members || []).length === 2 ? (c.members || []).find((u) => u !== me.uid) : '';
     const _blk = _peer && blockEntry(_peer);
@@ -4255,6 +4256,71 @@ function openEventReminder() {
       closeModal();
       toast('اتضافت الفعالية: ' + title);
     });
+}
+/* ---------- زر ذعر وأزرار طوارئ ---------- */
+function panicNow() {
+  try { closeSheets(); } catch (e) {}
+  try { closeModal(); } catch (e) {}
+  try { document.querySelectorAll('#sens-warn').forEach((n) => n.remove()); } catch (e) {}
+  try { if (window.__shellTab) window.__shellTab('chats'); else show('#screen-home'); } catch (e) {}
+  const locked = !!lockHash();
+  if (locked) { try { showLock(); } catch (e) {} }
+  toast(locked ? 'زر الذعر: رجعت للرئيسية وقفلت التطبيق' : 'زر الذعر: رجعت للرئيسية — ظبط رقم سري من الخصوصية عشان يتقفل فورًا');
+}
+function openPanicCenter() {
+  const locked = !!lockHash();
+  openModal('زر ذعر وأزرار طوارئ',
+    '<p class="muted small" style="margin-top:0">لما تحتاج تسيب الموبايل بسرعة: دوسة واحدة تقفل كل حاجة وترجعك للرئيسية.</p>' +
+    '<p class="muted small">حالة القفل دلوقتي: <b>' + (locked ? 'مفعّل — هيطلب الرقم السري فورًا' : 'مقفول — مفيش رقم سري متظبط') + '</b></p>' +
+    '<button class="btn ghost" id="panic-run" type="button" style="margin-top:8px">جرّب زر الذعر دلوقتي</button>' +
+    '<button class="btn ghost" id="panic-setup" type="button" style="margin-top:8px">إعداد القفل بالرقم السري</button>', 'تمام', async () => { closeModal(); });
+  const run = document.getElementById('panic-run');
+  if (run) run.addEventListener('click', () => { closeModal(); setTimeout(() => { try { panicNow(); } catch (e) {} }, 120); });
+  const setup = document.getElementById('panic-setup');
+  if (setup) setup.addEventListener('click', () => { closeModal(); openProfileModal('privacy'); });
+}
+/* ---------- نموذج استدامة شفاف ---------- */
+function openSustainability() {
+  let kb = 0;
+  try { for (const k in localStorage) if (Object.prototype.hasOwnProperty.call(localStorage, k)) kb += (localStorage[k] || '').length; } catch (e) {}
+  const chats = (allChats || []).length;
+  const facts = [
+    ['فلوس', 'التطبيق مجاني ومفيش إعلانات ولا اشتراك.'],
+    ['رسايلك', 'بتتخزن في قاعدة بيانات التطبيق (Firestore) على حسابك، وبتتشال لما تمسحها أو تمسح الحساب.'],
+    ['على الجهاز', Math.round(kb / 1024) + ' كيلوبايت إعدادات ومكتبة ستيكرات ومسودات — مش نسخة من رسايلك.'],
+    ['المحادثات', chats + ' محادثة/جروب على حسابك دلوقتي.'],
+    ['توفير الباقة', dataSaver ? 'مفعّل — الصور بجودة أقل وبتحميل متأخر.' : 'مقفول — الصور بجودتها الأصلية.'],
+    ['الوسائط', 'الصور والفيديو بتتحفظ مع الرسالة نفسها، عشان تشتغل من غير خدمات خارجية.'],
+    ['المكالمات', 'الصوت والفيديو بيمرّوا على خادم الإشارات بس، مش بيتسجلوا.'],
+  ];
+  openModal('نموذج استدامة شفاف',
+    facts.map(([k, v]) => '<div class="prof-row" style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07)"><b style="flex:0 0 96px">' + esc(k) + '</b><span class="muted small" style="flex:1 1 auto">' + esc(v) + '</span></div>').join(''),
+    'تمام', async () => { closeModal(); });
+}
+/* ---------- تنبيهات ذكية حسب الأهمية ---------- */
+const URGENT_RE = /(عاجل|مهم\s*جدًا|مهم\s*جدا|مهم|بسرعة|ضروري|طوارئ|استعجال|ASAP|urgent)/i;
+function chatIsImportant(c) {
+  if (!c) return false;
+  const last = String(c.lastMessage || '');
+  const fromPeer = c.lastFrom && c.lastFrom !== me.uid;
+  const mentioned = c.mentions && c.mentions[me.uid];
+  if (!fromPeer && !mentioned) return false;
+  return !!mentioned || URGENT_RE.test(last);
+}
+function importantChats() { return (allChats || []).filter((c) => chatIsImportant(c) && !(c.archived || {})[me.uid]); }
+function openImportantList() {
+  const list = importantChats();
+  if (!list.length) return openModal('رسايل مهمة', '<p class="muted small">مفيش رسايل متوسمة كده دلوقتي. أي رسالة فيها «مهم/عاجل/بسرعة» أو فيها منشن ليك بتظهر هنا.</p>', 'تمام', closeModal);
+  const rows = list.map((c) => '<button type="button" class="btn ghost imp-open" data-id="' + esc(c.id) + '" style="margin-top:6px;text-align:start">' +
+    '<b>' + esc(c.type === 'group' ? (c.name || 'جروب') : 'محادثة') + '</b> — ' + esc(String(c.lastMessage || '').slice(0, 60)) + '</button>').join('');
+  openModal('رسايل مهمة', '<p class="muted small" style="margin-top:0">' + list.length + ' محادثة فيها رسالة مهمة.</p>' + rows, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.imp-open').forEach((b) => b.addEventListener('click', () => {
+    const c = (allChats || []).find((x) => x.id === b.dataset.id);
+    closeModal();
+    if (!c) return;
+    const peer = (c.members || []).length === 1 ? me.uid : (c.members || []).find((u) => u !== me.uid);
+    openChat(c.id, peer, c.type === 'group' ? (c.name || 'جروب') : '', c.type === 'group' ? { isGroup: true, members: c.members || [] } : null);
+  }));
 }
 /* ---------- وضع طيران للشات ---------- */
 function toggleChatAirplane() {
@@ -12089,6 +12155,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'مركز تعلم مصغر', s: '٦ نصايح سريعة للاستخدام', go: () => openLearnCenter() },
       { t: 'فعالية بتذكير', s: (() => { const n = remindList().filter((x) => x.kind === 'event').length; return n ? (n + ' فعالية مسجلة') : 'ضيف فعالية وهنبّهك في ميعادها'; })(), go: () => openEventReminder() },
       { t: 'تنبيه المعلومات الحساسة', s: ux.sensOff ? 'مقفول' : 'مفعّل — بيحذّرك لو حد طلب كود أو كلمة سر', go: () => { toggleUx('sensOff', 'تنبيه المعلومات الحساسة'); try { scanSensitiveAsk(activeChat && activeChat.id); } catch (e) {} tgRenderSettings(); } },
+      { t: 'تنبيهات ذكية حسب الأهمية', s: (() => { const n = importantChats().length; return n ? (n + ' محادثة فيها رسالة مهمة') : 'مفيش رسايل مهمة دلوقتي'; })(), go: () => openImportantList() },
+      { t: 'زر ذعر وأزرار طوارئ', s: lockHash() ? 'مفعّل — دوسة واحدة تقفل التطبيق' : 'مقفول — ظبط رقم سري الأول', go: () => openPanicCenter() },
+      { t: 'نموذج استدامة شفاف', s: 'فلوس، بيانات، ومساحة على الجهاز', go: () => openSustainability() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
