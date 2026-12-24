@@ -4790,9 +4790,10 @@ async function openChat(chatId, peerUid, label, meta) {
       }, 5200);
     }
     /* الوراثة بعلامة صريحة بس (inherit) — القيمة 0 القديمة معناها «متتمسحش» زي الأول */
-    const _vObj = (c.vanish || {});
-    const _rawV = Number(_vObj.seconds || 0);
-    if (_vObj.inherit === true) {
+    const _vObj = (c.vanish && typeof c.vanish === 'object') ? c.vanish : null;
+    const _hasSetting = !!_vObj && (('seconds' in _vObj) || _vObj.inherit === true);
+    const _rawV = Number((_vObj && _vObj.seconds) || 0);
+    if (!_hasSetting || _vObj.inherit === true) {
       const _dv = defVanishSec();
       vanishSec = _dv || 0;
       if (_dv) { try { toast('مؤقت الاختفاء الافتراضي شغال — الرسايل الجديدة تتمسح بعد ' + vanishLabel(_dv)); } catch (e) {} }
@@ -6668,7 +6669,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
     <button class="btn ghost" id="opt-hide-pres" type="button" style="margin-top:8px">${((c.presenceHidden || {})[me.uid]) ? 'إظهار آخر ظهوري هنا' : 'إخفاء آخر ظهوري في المحادثة'}</button>
     <button class="btn ghost" id="opt-archive" type="button" style="margin-top:8px">${archived ? 'رجّعها من الأرشيف' : 'أرشفة المحادثة'}</button>
     <button class="btn ghost" id="opt-pin-chat" type="button" style="margin-top:8px">${pinned ? 'شيلها من فوق القايمة' : 'خلّي المحادثة فوق القايمة'}</button>
-    <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const vo = (c.vanish || {}); const v = Number(vo.seconds || 0); if (vo.inherit === true) { const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; } if (v > 0) return vanishLabel(v); return 'متتمسحش'; })()}</button>
+    <button class="btn ghost" id="opt-vanish" type="button" style="margin-top:8px">رسايل بتتمسح لوحدها: ${(() => { const vo = (c.vanish || {}); const v = Number(vo.seconds || 0); const _noSet = !('seconds' in vo) && vo.inherit !== true; if (_noSet || vo.inherit === true) { const dv2 = defVanishSec(); return dv2 ? ('الافتراضي: ' + vanishLabel(dv2)) : 'متتمسحش'; } if (v > 0) return vanishLabel(v); return 'متتمسحش'; })()}</button>
     <button class="btn ghost" id="opt-stickers" type="button" style="margin-top:8px">حزم ستيكرات</button>
     <button class="btn ghost" id="opt-activity" type="button" style="margin-top:8px">إحصاءات المحادثة</button>
     <button class="btn ghost" id="opt-tasks" type="button" style="margin-top:8px">مهام من المحادثة</button>
@@ -6794,7 +6795,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
         : (sec > 0 ? ('الرسايل الجديدة هتتمسح بعد ' + vanishLabel(sec)) : 'الرسايل مش هتتمسح في المحادثة دي'));
     });
     const sel = $('#vanish-sel');
-    if (sel) sel.value = (c.vanish && c.vanish.inherit === true) ? 'def' : (cur > 0 ? String(cur) : '0');
+    if (sel) sel.value = ((!(c.vanish && 'seconds' in c.vanish)) || (c.vanish && c.vanish.inherit === true)) ? 'def' : (cur > 0 ? String(cur) : '0');
   });
   const _os = document.getElementById('opt-stickers');
   if (_os) _os.addEventListener('click', () => { closeModal(); setTimeout(() => { try { openStickerPacks(); } catch (e) {} }, 200); });
