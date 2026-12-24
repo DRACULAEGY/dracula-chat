@@ -739,6 +739,38 @@ function paintTitleUnread(n) {
   } catch (e) {}
 }
 
+/* عدّاد رسايل النهاردة في الرئيسية */
+function paintTodayCount() {
+  const home = document.getElementById('screen-home');
+  if (!home) return;
+  let el = document.getElementById('today-count');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'today-count';
+    el.className = 'muted small';
+    el.style.cssText = 'padding:2px 16px 6px;font-size:11px;opacity:.8';
+    const search = home.querySelector('.search, #search-input');
+    if (search && search.parentNode) search.parentNode.insertBefore(el, search.nextSibling);
+    else home.insertBefore(el, home.firstChild);
+  }
+  const d = dayStats();
+  const n = (d.date === new Date().toDateString() ? (d.n || 0) : 0);
+  el.textContent = 'النهاردة: ' + n + ' رسالة منك';
+}
+
+/* آخر بحث بيتحفظ ويرجع لوحده */
+function rememberSearch() {
+  const inp = document.getElementById('search-input');
+  if (!inp || inp.dataset.remembered) return;
+  inp.dataset.remembered = '1';
+  try {
+    const q = localStorage.getItem('dchat.lastQuery') || '';
+    if (q && !inp.value) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+  } catch (e) {}
+  inp.addEventListener('input', () => { try { localStorage.setItem('dchat.lastQuery', inp.value || ''); } catch (e) {} });
+}
+setInterval(() => { try { paintTodayCount(); rememberSearch(); } catch (e) {} }, 3000);
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -1506,7 +1538,7 @@ function homeGroups() {
     .filter(c => !queryText || ((c.name || c.title || '') + ' ' + (c.lastMessage || '')).toLocaleLowerCase('ar').includes(queryText));
 }
 async function renderChats() {
-  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} try { paintTitleUnread(rowStats.unread); } catch (e) {} }, 120);
+  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} try { paintTitleUnread(rowStats.unread); } catch (e) {} try { paintTodayCount(); } catch (e) {} }, 120);
   const box = $('#chat-list');
   if (!box) return;
   rowStats = { all: 0, unread: 0, media: 0, tags: {} };
