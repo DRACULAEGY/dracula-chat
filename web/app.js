@@ -10263,7 +10263,9 @@ messageActions = function (ref, m) {
     };
     rows.push(hr);
   }
-  if ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || '')))) {
+  /* وصف الصورة (Alt): الواجهة جاهزة، بس الحفظ مستني السماح بحقل alt في قواعد الرسايل.
+     الصف مخفي لحد ما القواعد تتعدّل — زر بيرجّع خطأ أسوأ من ميزة ناقصة. */
+  if (false && ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || ''))))) {
     const altRow = tgRow('info', m.alt ? 'تعديل وصف الصورة' : 'وصف الصورة (Alt)');
     altRow.onclick = () => { tgClosePanels(); openImageAlt(ref, m); };
     rows.push(altRow);
