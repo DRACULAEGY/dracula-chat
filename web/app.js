@@ -589,13 +589,40 @@ async function tgOpenSelfChat() {
 }
 window.__tgSelfChat = tgOpenSelfChat;
 
+/* ثيمات وأيقونات: نسخة مستقلة بتشتغل من الإعدادات */
+function tgOpenSkins() {
+  const opts = [['', 'الأخضر (الافتراضي)'], ['telegram', 'أزرق'], ['whatsapp', 'أخضر واتساب'], ['dchat', 'D CHAT']];
+  let cur = ''; try { cur = localStorage.getItem('dchat.skin') || ''; } catch (e) {}
+  openModal('ثيم الواجهة', '<p class="muted small">الثيم الحالي: ' + esc((opts.find((x) => x[0] === cur) || opts[0])[1]) + '</p>' +
+    opts.map((x) => '<button type="button" class="btn ghost tgskin" data-s="' + x[0] + '" style="margin-top:8px;width:100%">' + esc(x[1]) + '</button>').join(''), 'إغلاق', () => closeModal());
+  document.querySelectorAll('.tgskin').forEach((b) => b.addEventListener('click', () => {
+    const v = b.dataset.s || '';
+    try { if (v) localStorage.setItem('dchat.skin', v); else localStorage.removeItem('dchat.skin'); } catch (e) {}
+    try { applySkin(); } catch (e) {}
+    if (v) document.documentElement.dataset.skin = v; else { try { delete document.documentElement.dataset.skin; } catch (e) {} }
+    closeModal(); toast('الثيم اتغير'); try { tgRenderSettings(); } catch (e) {}
+  }));
+}
+function tgOpenIcons() {
+  const opts = [['/icons/favicon-32.png', 'الافتراضية'], ['/icon-192.png', 'مربعة كبيرة'], ['/icons/icon-192.png', 'مصغّرة']];
+  openModal('أيقونة التطبيق', '<p class="muted small">بتتغير أيقونة التاب في المتصفح.</p>' +
+    opts.map((x) => '<button type="button" class="btn ghost tgicon" data-h="' + x[0] + '" style="margin-top:8px;width:100%">' + esc(x[1]) + '</button>').join(''), 'إغلاق', () => closeModal());
+  document.querySelectorAll('.tgicon').forEach((b) => b.addEventListener('click', () => {
+    try { localStorage.setItem('dchat.icon', b.dataset.h); } catch (e) {}
+    document.querySelectorAll('link[rel="icon"]').forEach((l) => { l.href = b.dataset.h; });
+    closeModal(); toast('الأيقونة اتغيرت');
+  }));
+}
+
 /* حجم خط محادثة معيّنة */
 function chatFontKey(id) { return 'dchat.cfont.' + id; }
 function applyChatFont(id) {
   if (!id) return;
   let v = ''; try { v = localStorage.getItem(chatFontKey(id)) || ''; } catch (e) {}
   const box = document.getElementById('messages');
-  if (box) box.style.fontSize = v === 'l' ? '18px' : (v === 's' ? '13px' : '');
+  if (!box) return;
+  box.classList.toggle('cf-s', v === 's');
+  box.classList.toggle('cf-l', v === 'l');
 }
 function cycleChatFont() {
   const id = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
@@ -10526,8 +10553,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
       { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
       { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
-      { t: 'ثيم الواجهة', s: (() => { let v = ''; try { v = localStorage.getItem('dchat.skin') || ''; } catch (e) {} return ({ '': 'الأخضر (الافتراضي)', telegram: 'أزرق', whatsapp: 'أخضر واتساب', dchat: 'D CHAT' })[v] || 'الأخضر (الافتراضي)'; })(), go: () => openSkins() },
-      { t: 'أيقونة التطبيق', s: '٣ أيقونات', go: () => openIcons() },
+      { t: 'ثيم الواجهة', s: (() => { let v = ''; try { v = localStorage.getItem('dchat.skin') || ''; } catch (e) {} return ({ '': 'الأخضر (الافتراضي)', telegram: 'أزرق', whatsapp: 'أخضر واتساب', dchat: 'D CHAT' })[v] || 'الأخضر (الافتراضي)'; })(), go: () => tgOpenSkins() },
+      { t: 'أيقونة التطبيق', s: '٣ أيقونات', go: () => tgOpenIcons() },
       { t: 'لا تزعجني (نافذة ساعات)', s: dndLabel(), go: () => openDnd() },
       { t: 'خط المحادثة الحالية', s: 'صغير / كبير / افتراضي', go: () => cycleChatFont() },
       { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
