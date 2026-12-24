@@ -922,7 +922,8 @@ function ensureComposerExtras() {
     });
   }
 }
-setInterval(() => { try { ensureComposerExtras(); } catch (e) {} }, 2500);
+/* المؤقت بيسأل الأول: مش شغالين غير واحنا جوه المحادثة */
+setInterval(() => { try { if (document.body.dataset.screen !== '#screen-chat') return; ensureComposerExtras(); } catch (e) {} }, 2500);
 
 /* عدد غير المقروء في عنوان التاب */
 function paintTitleUnread(n) {
@@ -1011,7 +1012,14 @@ function rememberSearch() {
     _lqT = setTimeout(() => { try { localStorage.setItem('dchat.lastQuery', inp.value || ''); } catch (e) {} }, 350);
   });
 }
-setInterval(() => { try { paintTodayCount(); rememberSearch(); paintSearchTools(); } catch (e) {} }, 3000);
+/* ونفس الحكاية: الشغل ده للشاشة الرئيسية بس، مش شغال على شاشة الدخول ولا في المكالمة */
+setInterval(() => {
+  try {
+    const sc = document.body.dataset.screen;
+    if (sc !== '#screen-home' && sc !== '#screen-channels' && sc !== '#screen-contacts' && sc !== '#screen-groups') return;
+    paintTodayCount(); rememberSearch(); paintSearchTools();
+  } catch (e) {}
+}, 3000);
 
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
