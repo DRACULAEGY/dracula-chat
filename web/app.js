@@ -1962,7 +1962,7 @@ function watchStories() {
       .filter((s) => !s.expiresAt || s.expiresAt > now);   // anything older than 24h is gone
     /* الستوري القديمة اللي شفتها مش لازم تفضل شايلة الـbase64 في الذاكرة */
     try {
-      const seenSet = new Set((myProfile && myProfile.seenStories) || []);
+      const seenSet = seenStoryIds();
       const SIX_H = 6 * 60 * 60 * 1000;
       stories.forEach((s) => { if (s.media && s.at && (now - s.at) > SIX_H && seenSet.has(s.id)) s.media = ''; });
     } catch (e) {}
@@ -2012,11 +2012,18 @@ function storiesOf(uid) {
   return (stories || []).filter((s) => s.from === uid && (!s.expiresAt || s.expiresAt > Date.now()))
     .sort((a, b) => (a.at || 0) - (b.at || 0));
 }
+/* اللي اتشاف = اللي على الحساب + اللي على الجهاز (المجهول بيسجل على الجهاز بس) */
+function seenStoryIds() {
+  let local = [];
+  try { const v = JSON.parse(localStorage.getItem('seenStoriesLocal') || '[]'); if (Array.isArray(v)) local = v; } catch (e) {}
+  const remote = (myProfile && myProfile.seenStories) || [];
+  return new Set([...remote, ...local]);
+}
 function renderStories() {
   const strip = $('#story-strip');
   if (!strip) return;
   strip.innerHTML = '';
-  const seen = new Set((myProfile && myProfile.seenStories) || []);
+  const seen = seenStoryIds();
   // one bubble per author, newest first
   const byAuthor = new Map();
   for (const s of stories) {
@@ -2184,8 +2191,12 @@ function openStoryViewer(list, idx) {
       try {
         const token = await driveConnect();
         const r = await fetch('https://www.googleapis.com/drive/v3/files/' + s.drive.id + '?alt=media', { headers: { Authorization: 'Bearer ' + token } });
+        if (!r.ok) { toast('مش قادر أفتح الصورة (' + r.status + ')'); return; }
         const blob = await r.blob();
-        window.open(URL.createObjectURL(blob), '_blank');
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        /* التاب بيفتح بالـblob — نستنى دقيقة قبل ما نفك الرابط عشان الصفحة تلحق تحمّله */
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 60000);
       } catch (e) { toast('مش قادر أفتح الصورة'); }
     });
   }
@@ -2214,7 +2225,7 @@ function openStoryViewer(list, idx) {
     }).catch(() => {});
   }
   // mark seen so the ring goes away
-  const seen = Array.from(new Set([...((myProfile && myProfile.seenStories) || []), s.id])).slice(-200);
+  const seen = Array.from(new Set([...seenStoryIds(), s.id])).slice(-200);
   if (storyAnon) {
     // مجهول: المشاهدة بتتسجل على الجهاز بس، مش على الحساب
     try { localStorage.setItem('seenStoriesLocal', JSON.stringify(seen)); } catch (e) {}
@@ -2561,6 +2572,8 @@ async function openProfileModal(section) {
   const handlePhoto = async (ev) => {
     const f = ev.target.files && ev.target.files[0];
     if (!f) return;
+    /* لازم نصفّر الخانة، وإلا اختيار نفس الصورة تاني مش بيعمل change */
+    try { ev.target.value = ''; } catch (e) {}
     toast('بيرفع الصورة…');
     try {
       const url = await cropSquareData(f, 256);
@@ -3272,9 +3285,12 @@ async function forwardTexts(texts) {
     const peer = solo ? me.uid : ((target && target.members) || []).find((u) => u !== me.uid);
     closeModal();
     try {
+      /* الرسايل كلها في دفعة واحدة بدل await لكل واحدة */
+      const batch = writeBatch(db);
       for (const t of texts) {
-        await addDoc(collection(db, 'chats', cid, 'messages'), { from: me.uid, type: 'text', forwarded: true, text: t, ts: serverTimestamp() });
+        batch.set(doc(collection(db, 'chats', cid, 'messages')), { from: me.uid, type: 'text', forwarded: true, text: t, ts: serverTimestamp() });
       }
+      await batch.commit();
       if (peer) await touchChat(cid, peer, { lastMessage: '↪︎ ' + texts[0].slice(0, 60), unread: { [peer]: increment(1) } });
       toast('اتحوّلت');
       setSelectMode(false);
