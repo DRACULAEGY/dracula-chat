@@ -4464,6 +4464,85 @@ function openGroupTemplates() {
     }, 350);
   }));
 }
+/* ---------- ملف تعريفي مؤقت ---------- */
+function tempProfile() { try { const v = JSON.parse(localStorage.getItem('dchat.tempProfile') || 'null'); return v && v.until ? v : null; } catch (e) { return null; } }
+async function applyTempProfile() {
+  const t = tempProfile();
+  if (!t || !me || !me.uid) return;
+  if (Date.now() < Number(t.until)) return;
+  try {
+    await saveProfile(me.uid, { name: t.origName || '', photoURL: t.origPhoto || '' });
+    localStorage.removeItem('dchat.tempProfile');
+    try { myProfile = Object.assign({}, myProfile || {}, { name: t.origName || '', photoURL: t.origPhoto || '' }); } catch (e) {}
+    try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
+    toast('الملف المؤقت خلص — رجع اسمك وصورتك الأصليين');
+  } catch (e) { console.warn('temp profile revert', String(e)); }
+}
+function openTempProfile() {
+  const cur = tempProfile();
+  const left = cur ? Math.max(0, Math.round((Number(cur.until) - Date.now()) / 60000)) : 0;
+  openModal('ملف تعريفي مؤقت',
+    '<p class="muted small" style="margin-top:0">اسم وصورة مؤقتين لفترة، وبعدها بيرجعوا لوحدهم للأصلي. ' +
+    (cur ? ('<b>شغال دلوقتي — فاضل ' + left + ' دقيقة.</b>') : 'مقفول دلوقتي.') + '</p>' +
+    '<label class="field"><span>الاسم المؤقت</span><input id="tp-name" maxlength="40" placeholder="اسم مؤقت"></label>' +
+    '<label class="field"><span>المدة</span><select id="tp-hours" style="width:100%;box-sizing:border-box;padding:10px;border-radius:12px;background:#0b1220;color:#e6eefc;border:1px solid #22304a">' +
+    '<option value="1">ساعة</option><option value="6">٦ ساعات</option><option value="24">يوم</option></select></label>' +
+    (cur ? '<button class="btn ghost" id="tp-off" type="button" style="margin-top:8px">رجّع الأصلي دلوقتي</button>' : ''), 'احفظ', async () => {
+      const nm = (document.getElementById('tp-name')?.value || '').trim();
+      const h = Number(document.getElementById('tp-hours')?.value || 1);
+      if (!nm) { toast('اكتب الاسم المؤقت'); return; }
+      const orig = { origName: (myProfile && myProfile.name) || '', origPhoto: (myProfile && myProfile.photoURL) || '' };
+      try { localStorage.setItem('dchat.tempProfile', JSON.stringify({ until: Date.now() + h * 3600000, ...orig })); } catch (e) {}
+      await saveProfile(me.uid, { name: nm });
+      try { myProfile = Object.assign({}, myProfile || {}, { name: nm }); } catch (e) {}
+      try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
+      closeModal();
+      toast('الاسم المؤقت شغال لمدة ' + (h === 1 ? 'ساعة' : h + ' ساعة'));
+    });
+  const off = document.getElementById('tp-off');
+  if (off) off.addEventListener('click', async () => {
+    const t = tempProfile();
+    if (!t) return;
+    try { localStorage.removeItem('dchat.tempProfile'); } catch (e) {}
+    await saveProfile(me.uid, { name: t.origName || '', photoURL: t.origPhoto || '' });
+    try { myProfile = Object.assign({}, myProfile || {}, { name: t.origName || '', photoURL: t.origPhoto || '' }); } catch (e) {}
+    closeModal(); toast('رجعت للأصلي');
+  });
+}
+/* ---------- حزم ستيكرات ---------- */
+const STICKER_PACKS = [
+  { name: 'مزاج', items: ['😀', '😂', '😍', '😎', '🥳', '😴', '🤔', '😭'] },
+  { name: 'شغل', items: ['👍', '👏', '🙏', '💪', '✅', '🔥', '⏰', '📌'] },
+  { name: 'مناسبات', items: ['🎉', '🎂', '🌙', '🎈', '💐', '🤝', '☕', '🌟'] },
+];
+function emojiToPng(emoji) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const ctx = c.getContext('2d');
+    if (!ctx) return '';
+    ctx.font = '180px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(emoji, 128, 138);
+    return c.toDataURL('image/png');
+  } catch (e) { return ''; }
+}
+function openStickerPacks() {
+  if (!activeChat) return toast('افتح محادثة الأول');
+  const packs = STICKER_PACKS.map((p, pi) => '<p class="muted small" style="margin:8px 0 2px">' + esc(p.name) + '</p><div style="display:flex;flex-wrap:wrap;gap:6px">' +
+    p.items.map((e, i) => '<button type="button" class="stk-pick" data-p="' + pi + '" data-i="' + i + '" style="width:52px;height:52px;font-size:30px;background:#16233a;border:1px solid #22304a;border-radius:12px">' + e + '</button>').join('') + '</div>').join('');
+  openModal('حزم ستيكرات', '<p class="muted small" style="margin-top:0">دوس على أي ستيكر يتبعت في المحادثة.</p>' + packs, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.stk-pick').forEach((b) => b.addEventListener('click', async () => {
+    const pack = STICKER_PACKS[Number(b.dataset.p)];
+    const emoji = pack && pack.items[Number(b.dataset.i)];
+    if (!emoji) return;
+    closeModal();
+    const data = emojiToPng(emoji);
+    if (!data) return toast('مش قادر أجهّز الستيكر');
+    try { await sendStickerData(data); } catch (e) { toast('الستيكر مابعتش'); }
+  }));
+}
 /* ---------- وضع طيران للشات ---------- */
 function toggleChatAirplane() {
   ux.airplane = !ux.airplane; uxSave(); applyUx();
@@ -6985,6 +7064,7 @@ $('#msg-input').addEventListener('input', () => {
 /* ------------------------------------------------------------------ media hub */
 let mediaItems = [];
 let mediaSection = 'video';
+let mediaAlbum = '';
 let mediaQuery = '';
 let favorites = new Set();
 
@@ -7019,7 +7099,32 @@ function renderMedia() {
   if (!box) return;
   box.innerHTML = '';
   const q = mediaQuery.trim().toLowerCase();
-  const items = mediaItems.filter((it) => it.kind === mediaSection && (!q || String(it.name || '').toLowerCase().includes(q)));
+  const items0 = mediaItems.filter((it) => it.kind === mediaSection && (!q || String(it.name || '').toLowerCase().includes(q)));
+  /* ألبومات ذكية: تقسيم الوسائط حسب الشهر بضغطة واحدة */
+  const monthOf = (it) => {
+    const ms = it.at && it.at.toMillis ? it.at.toMillis() : (it.at && it.at.seconds ? it.at.seconds * 1000 : (typeof it.at === 'number' ? it.at : 0));
+    if (!ms) return 'بدون تاريخ';
+    const d = new Date(ms);
+    return d.getFullYear() + ' · ' + d.toLocaleString('ar-EG', { month: 'long' });
+  };
+  const albumCount = {};
+  items0.forEach((it) => { const k = monthOf(it); albumCount[k] = (albumCount[k] || 0) + 1; });
+  const albums = Object.keys(albumCount);
+  if (albums.length > 1) {
+    const bar = el('div', 'media-albums');
+    bar.style.cssText = 'display:flex;gap:6px;overflow-x:auto;padding:6px 0 8px';
+    const mk = (label, key) => {
+      const b = el('button', 'album-chip' + (mediaAlbum === key ? ' on' : ''), label);
+      b.type = 'button';
+      b.style.cssText = 'white-space:nowrap;border:1px solid ' + (mediaAlbum === key ? '#37b96b' : '#33507c') + ';background:' + (mediaAlbum === key ? '#173a28' : 'transparent') + ';color:#e7eef7;border-radius:14px;padding:5px 11px;font-size:12px';
+      b.onclick = () => { mediaAlbum = (mediaAlbum === key ? '' : key); try { renderMedia(); } catch (e) {} };
+      return b;
+    };
+    bar.appendChild(mk('كل الشهور', ''));
+    albums.forEach((a) => bar.appendChild(mk(a + ' (' + albumCount[a] + ')', a)));
+    box.appendChild(bar);
+  }
+  const items = mediaAlbum ? items0.filter((it) => monthOf(it) === mediaAlbum) : items0;
   empty.hidden = items.length > 0;
   let _lastMonth = null;
   items.forEach((it) => {
@@ -12312,6 +12417,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'فولدرات بقواعد', s: (() => { const n = folderRules().length; return n ? (n + ' قاعدة شغالة') : 'مفيش قواعد — اربط كلمة بفولدر'; })(), go: () => openFolderRules() },
       { t: 'حماية الشاشة من اللقطات', s: ux.shield ? 'مفعّلة — الشات بيتغطى لما تسيب التطبيق' : 'مقفولة', go: () => { toggleUx('shield', 'حماية الشاشة'); try { applyShield(); } catch (e) {} tgRenderSettings(); } },
       { t: 'قوالب جروبات جاهزة', s: GROUP_TEMPLATES.length + ' قوالب', go: () => openGroupTemplates() },
+      { t: 'ملف تعريفي مؤقت', s: (() => { const t = tempProfile(); if (!t) return 'مقفول'; const l = Math.round((Number(t.until) - Date.now()) / 60000); return l > 0 ? ('شغال — فاضل ' + l + ' دقيقة') : 'خلص وهيرجع للأصلي'; })(), go: () => openTempProfile() },
+      { t: 'حزم ستيكرات', s: STICKER_PACKS.length + ' حزم · ' + STICKER_PACKS.reduce((a, p) => a + p.items.length, 0) + ' ستيكر', go: () => openStickerPacks() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
@@ -12787,3 +12894,6 @@ document.addEventListener('keydown', (e) => {
     }
   } catch (err) {}
 });
+
+/* فحص الملف المؤقت بعد ما الحساب يفتح */
+setTimeout(() => { try { if (typeof applyTempProfile === 'function') applyTempProfile(); } catch (e) {} }, 5000);
