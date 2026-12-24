@@ -9639,6 +9639,91 @@ document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg
   }, true);
 })();
 
+/* الوضع البطيء — رسالة واحدة كل مدة، لكل محادثة */
+function slowSecs(cid) { try { return Number(localStorage.getItem('slowMode:' + cid) || 0) || 0; } catch (e) { return 0; } }
+function slowSet(cid, secs) { try { localStorage.setItem('slowMode:' + cid, String(secs || 0)); } catch (e) {} }
+function slowLast(cid) { try { return Number(localStorage.getItem('slowLast:' + cid) || 0) || 0; } catch (e) { return 0; } }
+function slowTouch(cid) { try { localStorage.setItem('slowLast:' + cid, String(Date.now())); } catch (e) {} }
+function slowSecsLabel(s) { return s === 60 ? 'دقيقة' : (s + ' ثانية'); }
+(function slowModeGuard() {
+  const f = document.getElementById('composer');
+  if (!f) return;
+  f.addEventListener('submit', (ev) => {
+    try {
+      const cid = activeChat && activeChat.id;
+      if (!cid) return;
+      const i = document.getElementById('msg-input');
+      const v = ((i && i.value) || '').trim();
+      if (!v) return;
+      const s = slowSecs(cid);
+      if (!s) return;
+      const wait = s * 1000 - (Date.now() - slowLast(cid));
+      if (wait > 0) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        toast('الوضع البطيء: استنى ' + Math.ceil(wait / 1000) + ' ثانية');
+        return;
+      }
+      slowTouch(cid);
+    } catch (e) {}
+  }, true);
+})();
+function openSlowMode() {
+  if (!activeChat) return;
+  const cid = activeChat.id;
+  const cur = slowSecs(cid);
+  const opts = [[0, 'مقفول'], [5, '٥ ثواني'], [10, '١٠ ثواني'], [30, '٣٠ ثانية'], [60, 'دقيقة']];
+  openModal('الوضع البطيء',
+    '<p class="muted small">بيمنع إرسال أكتر من رسالة واحدة في المدة دي. مفيد في الجروبات.</p>' +
+    opts.map(([s, l]) => '<button type="button" class="btn ghost" data-slow="' + s + '" style="margin-top:8px;display:block;width:100%">' + l + (cur === s ? ' ✓' : '') + '</button>').join(''),
+    'تمام', async () => closeModal());
+  document.querySelectorAll('[data-slow]').forEach((b) => b.addEventListener('click', () => {
+    const s = Number(b.dataset.slow);
+    slowSet(cid, s);
+    closeModal();
+    toast(s ? 'الوضع البطيء: رسالة كل ' + slowSecsLabel(s) : 'الوضع البطيء اتقفل');
+  }));
+}
+
+/* القفز لتاريخ — أول رسالة في اليوم المختار أو بعده */
+function msgMsOf(x) {
+  const t = x && x.ts;
+  if (!t) return 0;
+  if (t.toMillis) return t.toMillis();
+  if (t.seconds) return t.seconds * 1000;
+  return typeof t === 'number' ? t : 0;
+}
+function jumpToDate(ms) {
+  const snap = lastMessagesSnap;
+  if (!snap) return toast('افتح محادثة الأول');
+  const docs = snap.docs.filter((d) => { const x = d.data(); return x && !x.deleted; });
+  if (!docs.length) return toast('مفيش رسايل في المحادثة دي');
+  const hit = docs.find((d) => msgMsOf(d.data()) >= ms);
+  if (!hit) return toast('مفيش رسايل في اليوم ده');
+  const go = () => { try { jumpToMessage(hit.id); } catch (e) {} };
+  if (!msgCache.has(hit.id)) {
+    try { msgPage = (msgPage || 300) + 400; rerenderMessages(); } catch (e) {}
+    setTimeout(go, 1100);
+    toast('بحمّل الرسايل الأقدم…');
+    return;
+  }
+  go();
+}
+function openDateJump() {
+  let iso = '';
+  try { iso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); } catch (e) { iso = ''; }
+  openModal('القفز لتاريخ',
+    '<label class="field"><span>التاريخ</span><input id="jd-date" type="date" value="' + iso + '"></label><p class="muted small">هيوديك لأول رسالة في اليوم ده أو اللي بعده.</p>',
+    'روح', async () => {
+      const el = document.getElementById('jd-date');
+      const v = el ? el.value : '';
+      if (!v) return toast('اختار تاريخ');
+      closeModal();
+      const ms = new Date(v + 'T00:00:00').getTime();
+      setTimeout(() => jumpToDate(ms), 150);
+    });
+}
+
 function tgRow(icon, label, value, cls) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -9709,6 +9794,13 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const nickRow = tgRow('reply', 'اسم دلع في المحادثة');
   nickRow.onclick = () => { tgClosePanels(); openNickname(); };
   rows.push(nickRow);
+  const _slow = slowSecs(activeChat.id);
+  const slowRow = tgRow('bell', 'الوضع البطيء', _slow ? (slowSecsLabel(_slow)) : 'مقفول');
+  slowRow.onclick = () => { tgClosePanels(); openSlowMode(); };
+  rows.push(slowRow);
+  const dateRow = tgRow('top', 'القفز لتاريخ');
+  dateRow.onclick = () => { tgClosePanels(); openDateJump(); };
+  rows.push(dateRow);
   const arch = tgRow('archive', archived ? 'إرجاع من الأرشيف' : 'إخفاء المحادثة'); arch.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'chats', activeChat.id), { archived: { [me.uid]: !archived }, archivedManual: { [me.uid]: Date.now() } }, { merge: true }); toast(archived ? 'رجعت للقائمة' : 'اتأرشفت'); show('#screen-home'); renderChats(); }; rows.push(arch);
   const more = tgRow('info', 'كل خيارات المحادثة'); more.onclick = () => { tgClosePanels(); document.getElementById('chat-more-btn').click(); }; rows.push(more);
   tgDropdown(rows, menuBtn);
@@ -9987,7 +10079,10 @@ messageActions = function (ref, m) {
   const inf = tgRow('info', 'تفاصيل الرسالة'); inf.onclick = () => {
     tgClosePanels();
     const when = m.ts && m.ts.toDate ? m.ts.toDate().toLocaleString('ar-EG-u-nu-latn') : '—';
-    openModal('تفاصيل الرسالة', '<div class="prof-card"><div class="prof-row"><b>' + esc(fmtTime(m.ts)) + '</b><span>الوقت</span></div><div class="prof-row"><b>' + esc(when) + '</b><span>التاريخ</span></div><div class="prof-row"><b>' + esc(mine ? 'أنا' : senderName(m.from)) + '</b><span>المرسل</span></div><div class="prof-row"><b>' + esc(m.type || 'text') + '</b><span>النوع</span></div></div>', 'تمام', async () => closeModal());
+    const _wtxt = String(m.text || '').trim();
+    const _words = _wtxt ? _wtxt.split(/\s+/).length : 0;
+    const _read = _words ? Math.max(1, Math.round((_words / 200) * 60)) : 0;
+    openModal('تفاصيل الرسالة', '<div class="prof-card"><div class="prof-row"><b>' + esc(fmtTime(m.ts)) + '</b><span>الوقت</span></div><div class="prof-row"><b>' + esc(when) + '</b><span>التاريخ</span></div><div class="prof-row"><b>' + esc(mine ? 'أنا' : senderName(m.from)) + '</b><span>المرسل</span></div><div class="prof-row"><b>' + esc(m.type || 'text') + '</b><span>النوع</span></div><div class="prof-row"><b>' + _words + ' كلمة · ' + _wtxt.length + ' حرف</b><span>وقت القراءة ~' + _read + ' ثانية</span></div></div>', 'تمام', async () => closeModal());
   }; rows.push(inf);
   tgPanel(rows);
 };
