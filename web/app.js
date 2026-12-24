@@ -603,6 +603,44 @@ function togglePinChat() {
   toast(has ? 'اتشالت من المثبتة' : 'اتثبتت في أعلى القائمة');
   try { applyPinnedOrder(); } catch (e) {}
 }
+/* إدارة تخزين + تقسيم فاتورة */
+function storageKB() {
+  let n = 0;
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += (k || '').length + (localStorage.getItem(k) || '').length; } } catch (e) {}
+  return Math.round((n / 1024) * 10) / 10;
+}
+function openStorageManager() {
+  openModal('إدارة التخزين', '<div class="muted small" style="padding:6px 2px 10px">المساحة المستخدمة على الجهاز: <b>' + storageKB() + ' كيلوبايت</b><br>مسح الكاش بيمسح البحث المحفوظ والصور المؤقتة، وبيسيب إعداداتك ومحادثاتك زي ما هي.</div>', 'امسح الكاش', () => {
+    try {
+      const keep = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.indexOf('dchat.ux') === 0 || k.indexOf('dchat.skin') === 0 || k.indexOf('hiddenChats') === 0 || k.indexOf('dchat.pinnedChats') === 0)) keep[k] = localStorage.getItem(k);
+      }
+      const before = storageKB();
+      localStorage.clear();
+      Object.keys(keep).forEach((k) => localStorage.setItem(k, keep[k]));
+      toast('اتمسح ' + Math.max(0, Math.round((before - storageKB()) * 10) / 10) + ' كيلوبايت');
+    } catch (e) { toast('مش قادر أمسح الكاش'); }
+  });
+}
+function openBillSplit() {
+  const html = '<label class="field"><span>المبلغ</span><input id="bill-amount" inputmode="decimal" placeholder="0"></label>'
+    + '<label class="field"><span>عدد الأفراد</span><input id="bill-people" inputmode="numeric" placeholder="2" value="2"></label>'
+    + '<div class="muted small" id="bill-out" style="padding:8px 2px">اكتب المبلغ</div>';
+  openModal('تقسيم الفاتورة', html, 'تمام', () => {});
+  setTimeout(() => {
+    const a = document.getElementById('bill-amount'); const n = document.getElementById('bill-people'); const out = document.getElementById('bill-out');
+    const calc = () => {
+      const amt = parseFloat((a.value || '').replace(/[^0-9.]/g, '')); const ppl = parseInt((n.value || '').replace(/[^0-9]/g, ''), 10);
+      if (!amt || !ppl || ppl < 1) { out.textContent = 'اكتب المبلغ والعدد'; return; }
+      const each = amt / ppl;
+      out.innerHTML = 'على كل واحد: <b>' + (Math.round(each * 100) / 100) + '</b> — الإجمالي ' + amt + ' على ' + ppl;
+    };
+    if (a) a.addEventListener('input', calc); if (n) n.addEventListener('input', calc);
+  }, 120);
+}
+
 function applyPinnedOrder() {
   const box = document.getElementById('chat-list');
   if (!box) return;
@@ -10744,7 +10782,6 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تأثيرات الرسائل', s: ux.effects ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('effects', 'تأثيرات الرسائل') },
       { t: 'تصحيح إملائي قبل الإرسال', s: ux.spell ? 'مفعّل' : 'مقفول', go: () => toggleUx('spell', 'التصحيح الإملائي') },
       { t: 'اختصارات لوحة المفاتيح', s: ux.keys ? 'مفعّلة' : 'مقفولة', go: () => toggleUx('keys', 'الاختصارات') },
-      { t: 'المحادثات المخفية', s: (() => { const n = hiddenChatList().length; return n ? (n + ' محادثة مخفية — دوس لترجّعها') : 'مفيش محادثات مخفية'; })(), go: () => openHiddenChats() },
       { t: 'تاريخ هجري', s: ux.hijri ? 'مفعّل — الهجري جنب الميلادي' : 'مقفول', go: () => { toggleUx('hijri', 'التاريخ الهجري'); try { rerenderMessages(); } catch (e) {} } },
       { t: 'واجهة مبسطة لكبار السن', s: ux.senior ? 'مفعّلة — خط أكبر' : 'مقفولة', go: () => toggleUx('senior', 'الواجهة المبسطة') },
       { t: 'استخدام بيد واحدة', s: ux.onehand ? 'مفعّل — الأزرار فوق' : 'مقفول', go: () => toggleUx('onehand', 'وضع اليد الواحدة') },
@@ -10783,6 +10820,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
+      { t: 'إدارة التخزين', s: storageKB() + ' كيلوبايت على الجهاز', go: () => openStorageManager() },
+      { t: 'المحادثات المخفية', s: (() => { const n = hiddenChats().length; return n ? (n + ' محادثة مخفية') : 'مفيش مخفية'; })(), go: () => openHiddenManager() },
+      { t: 'تقسيم الفاتورة', s: 'احسب نصيب كل واحد', go: () => openBillSplit() },
       { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },
     ];
     uxRows.forEach((r) => {
