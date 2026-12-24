@@ -9688,6 +9688,8 @@ async function openChatInfo() {
       remove.type = 'button';
       remove.addEventListener('click', async () => {
         if (remove.disabled) return;
+        /* المالك مش بيتشال من الأعضاء ولا من المشرفين — وإلا الجروب يفضل من غير صاحب */
+        if ((c.createdBy || c.owner || '') === uid) { return toast('مش ممكن تشيل المالك — لازم يسلّم الملكية الأول'); }
         if (!confirm('تشيل ' + nameSpan.textContent + ' من ' + kind + '؟')) return;
         remove.disabled = true;
         try {
@@ -9879,7 +9881,9 @@ async function takeShot() {
   const c = document.createElement('canvas');
   const w = video.videoWidth || 720, h = video.videoHeight || 1280;
   c.width = w; c.height = h;
-  c.getContext('2d').drawImage(video, 0, 0, w, h);
+  const ctx2 = c.getContext('2d');
+  if (!ctx2) { closeInAppCamera(); return toast('مش قادر أجهّز الصورة — جرّب تاني'); }
+  ctx2.drawImage(video, 0, 0, w, h);
   const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
   const facing = camState.facing;
   closeInAppCamera();
@@ -10862,11 +10866,16 @@ async function tgOpenAttach() {
     shots.push({ v, isVid, key, t: (v.ts && v.ts.toMillis) ? v.ts.toMillis() : (v.ts || 0) });
   };
   if (lastMessagesSnap) lastMessagesSnap.docs.forEach((d) => push(d.data()));
-  const otherIds = (allChats || []).map((c) => c.id).filter((id) => !(activeChat && id === activeChat.id));
-  for (const cid of otherIds) {
+  /* آخر ٢٠ محادثة بس، وبالتوازي — مش كل المحادثات واحدة ورا التانية */
+  const otherIds = (allChats || [])
+    .filter((c) => !(activeChat && c.id === activeChat.id))
+    .sort((a, b) => ((b.lastAt && b.lastAt.toMillis ? b.lastAt.toMillis() : 0) - (a.lastAt && a.lastAt.toMillis ? a.lastAt.toMillis() : 0)))
+    .slice(0, 20)
+    .map((c) => c.id);
+  await Promise.all(otherIds.map(async (cid) => {
     const s2 = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), limit(30))).catch(() => null);
     if (s2) s2.docs.forEach((d) => push(d.data()));
-  }
+  }));
   shots.sort((a, b) => b.t - a.t);
   if (!shots.length) {
     const line = document.createElement('p');
