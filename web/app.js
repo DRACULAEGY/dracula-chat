@@ -504,6 +504,60 @@ function openUsageStats() {
     'تمام', async () => closeModal());
 }
 
+/* تقرير خصوصية: ملخص كل اختيارات الخصوصية في مكان واحد */
+function openPrivacyReport() {
+  const p = myProfile || {};
+  const blockedN = Object.keys((p && p.blocked) || {}).filter((k) => {
+    const v = Number(((p.blocked || {})[k]) || 0);
+    return v === 0 || v > Date.now();
+  }).length;
+  const rows = [
+    ['مين يقدر يبعتلك', (p.allowFrom === 'contacts') ? 'جهات الاتصال بس' : 'الكل', p.allowFrom === 'contacts'],
+    ['ظهورك في البحث', (p.searchVisibility === 'none') ? 'مخفي' : 'ظاهر', p.searchVisibility === 'none'],
+    ['رقم الموبايل', ux.nophone ? 'مخفي' : 'ظاهر', !!ux.nophone],
+    ['آخر ظهور', ux.nolastseen ? 'مخفي' : 'ظاهر', !!ux.nolastseen],
+    ['مؤشرات الكتابة', ux.notyping ? 'مخفية' : 'ظاهرة', !!ux.notyping],
+    ['علامات القراءة', ux.noticks ? 'مخفية' : 'ظاهرة', !!ux.noticks],
+    ['الصورة الشخصية', ux.noavatar ? 'مخفية' : 'ظاهرة', !!ux.noavatar],
+    ['طمس المعلومات الحساسة', ux.maskSensitive ? 'مفعّل' : 'مقفول', !!ux.maskSensitive],
+  ];
+  const privateCount = rows.filter((r) => r[2]).length;
+  const score = Math.round((privateCount / rows.length) * 100);
+  const body = rows.map(([k, v, on]) =>
+    '<div class="prof-row"><b>' + esc(v) + (on ? ' 🔒' : '') + '</b><span>' + esc(k) + '</span></div>').join('');
+  openModal('تقرير الخصوصية',
+    '<div class="prof-card"><div class="prof-row"><b>' + score + '%</b><span>مستوى الخصوصية — ' + privateCount + ' من ' + rows.length + ' اختيار مقفول</span></div>' + body +
+    '<div class="prof-row"><b>' + blockedN + '</b><span>حسابات محظورة</span></div></div>' +
+    '<p class="muted small">ده ملخص إعداداتك الحالية على الجهاز ده. علامة 🔒 معناها إن الاختيار مقفول لصالحك.</p>',
+    'تمام', async () => closeModal());
+}
+
+/* قوالب رسائل رسمية */
+const FORMAL_TEMPLATES = [
+  ['اعتذار عن تأخير', 'أعتذر عن التأخير في الرد، وكنت مشغول بحاجة عاجلة. هرد على كل النقاط دلوقتي.'],
+  ['تأكيد موعد', 'أؤكد حضور الموعد المتفق عليه في الوقت المحدد، وشكرًا على التنسيق.'],
+  ['طلب مهلة', 'أحتاج مهلة إضافية بسيطة لإنجاز المطلوب بشكل كامل، وهبلغك أول ما يخلص.'],
+  ['شكر رسمي', 'شكرًا جزيلًا على وقتك وجهدك، الموضوع اتظبط بمساعدتك.'],
+];
+function openFormalTemplates() {
+  const list = FORMAL_TEMPLATES.map(([name], i) =>
+    '<button type="button" class="btn ghost" data-tpl="' + i + '" style="margin-top:8px;display:block;width:100%;text-align:right">' + esc(name) + '</button>').join('');
+  openModal('قوالب رسائل رسمية', '<p class="muted small">دوس على القالب يتكتب في شريط الكتابة، وتقدر تعدّله قبل الإرسال.</p>' + list, 'تمام', async () => closeModal());
+  setTimeout(() => {
+    document.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => {
+      const t = FORMAL_TEMPLATES[Number(b.dataset.tpl)];
+      const inp = document.getElementById('msg-input');
+      if (inp && t) {
+        inp.value = t[1];
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.focus();
+      }
+      closeModal();
+      toast('القالب اتكتب — عدّله زي ما تحب');
+    }));
+  }, 60);
+}
+
 /* ردود الرسالة (ثريد مبسط) */
 function openThread(ref, m) {
   const id = (ref && ref.ref && ref.ref.id) || (ref && ref.id) || '';
@@ -10138,6 +10192,9 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const themeRow = tgRow('brush', 'ثيم المحادثة', CHAT_THEME_NAMES[chatThemeGet(activeChat.id)]);
   themeRow.onclick = () => { tgClosePanels(); cycleChatTheme(); };
   rows.push(themeRow);
+  const tplRow = tgRow('copy', 'قوالب رسائل رسمية');
+  tplRow.onclick = () => { tgClosePanels(); openFormalTemplates(); };
+  rows.push(tplRow);
   const usageRow = tgRow('info', 'استهلاك البيانات', 'تقديري');
   usageRow.onclick = () => { tgClosePanels(); openDataUsage(); };
   rows.push(usageRow);
@@ -11435,6 +11492,7 @@ setInterval(tgDropEmptyBubbles, 1500);
         toast('الترتيب: ' + (mode === 'name' ? 'الاسم أ–ي' : mode === 'priority' ? 'الأولوية — غير المقروء فوق' : mode === 'old' ? 'الأقدم فوق' : 'الأحدث فوق'));
         try { renderChats(); } catch (e) {}
       } },
+      { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'إحصائيات استخدام شخصية', s: ((dayStats().n || 0) + ' رسالة النهاردة'), go: () => openUsageStats() },
       { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
       { t: 'طمس المعلومات الحساسة', s: ux.maskSensitive ? 'مفعّل — الأرقام والإيميلات بتتبلور' : 'مقفول', go: () => { toggleUx('maskSensitive', 'طمس المعلومات الحساسة'); try { document.querySelectorAll('#messages .msg[data-masked]').forEach((n) => delete n.dataset.masked); applyMaskAll(); } catch (e) {} } },
