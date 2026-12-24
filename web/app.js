@@ -10138,6 +10138,9 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const themeRow = tgRow('brush', 'ثيم المحادثة', CHAT_THEME_NAMES[chatThemeGet(activeChat.id)]);
   themeRow.onclick = () => { tgClosePanels(); cycleChatTheme(); };
   rows.push(themeRow);
+  const usageRow = tgRow('info', 'استهلاك البيانات', 'تقديري');
+  usageRow.onclick = () => { tgClosePanels(); openDataUsage(); };
+  rows.push(usageRow);
   const fileRow = tgRow('copy', 'إرسال كملف نصي');
   fileRow.onclick = () => { tgClosePanels(); sendComposerAsFile(); };
   rows.push(fileRow);
@@ -11433,7 +11436,6 @@ setInterval(tgDropEmptyBubbles, 1500);
         try { renderChats(); } catch (e) {}
       } },
       { t: 'إحصائيات استخدام شخصية', s: ((dayStats().n || 0) + ' رسالة النهاردة'), go: () => openUsageStats() },
-      { t: 'استهلاك البيانات', s: 'تقديري للمحادثة', go: () => openDataUsage() },
       { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
       { t: 'طمس المعلومات الحساسة', s: ux.maskSensitive ? 'مفعّل — الأرقام والإيميلات بتتبلور' : 'مقفول', go: () => { toggleUx('maskSensitive', 'طمس المعلومات الحساسة'); try { document.querySelectorAll('#messages .msg[data-masked]').forEach((n) => delete n.dataset.masked); applyMaskAll(); } catch (e) {} } },
       { t: 'كتم كل الإشعارات', s: ux.muteAll ? 'مكتوم' : 'شغال', go: () => toggleUx('muteAll', 'كتم الإشعارات') },
