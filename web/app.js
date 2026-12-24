@@ -9602,8 +9602,6 @@ function tgSyncEmpty() {
   const list = document.getElementById('messages');
   if (!box || !list) return;
   const real = Array.from(list.children).some((n) => !n.classList.contains('day') && !n.hidden);
-  box.hidden = real;
-  if (real) return;
   /* الفلتر شغال والنتايج صفر: رسالة مخصوصة + زر يشيل الفلتر. الحالة العامة زي ما هي. */
   const filtered = !!(chatSearchFrom || chatSearchTo);
   const b = box.querySelector('b');
@@ -9629,6 +9627,7 @@ function tgSyncEmpty() {
   } else if (!filtered && btn) {
     btn.remove();
   }
+  box.hidden = real;
 }
 new MutationObserver(tgSyncEmpty).observe(document.getElementById('messages'), { childList: true, subtree: false });
 setInterval(tgSyncEmpty, 900);
