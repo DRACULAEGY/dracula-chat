@@ -251,6 +251,7 @@ function toast(msg) {
 const TOP_LEVEL = ['#screen-home', '#screen-channels', '#screen-contacts', '#screen-settings', '#screen-profile'];
 window.__toast = toast;
 function show(screen, { keepChat = false } = {}) {
+  setTimeout(() => { try { applyShield(); } catch (e) {} }, 60);
   /* تنبيه المنشن مالوش لازمة يغطي شاشات زي البروفايل والإعدادات */
   try {
     const mb = document.getElementById('mention-bar');
@@ -1900,7 +1901,7 @@ async function renderChats() {
       try { _blkStat = (typeof blockEntry === 'function' && peerUid) ? blockEntry(peerUid) : null; } catch (e) {}
       if (!_blkStat && ((c.unread || {})[me.uid] || 0) > 0) rowStats.unread += 1;
       if (chatHasMedia(c)) rowStats.media += 1;
-      const _tg = (c.tag || {})[me.uid];
+      const _tg = (c.tag || {})[me.uid] || autoTagFor(c);
       if (_tg) rowStats.tags[_tg] = (rowStats.tags[_tg] || 0) + 1;
     }
     if (shellUnreadOnly && !((c.unread || {})[me.uid] || 0)) continue;
@@ -4383,6 +4384,85 @@ function openHelpCenter() {
   document.querySelectorAll('.help-go').forEach((b) => b.addEventListener('click', () => {
     const it = HELP_ITEMS[Number(b.dataset.i)];
     if (it && it.go) { try { it.go(); } catch (e) {} }
+  }));
+}
+/* ---------- فولدرات بقواعد ---------- */
+function folderRules() { return localList('dchat.folderRules').filter((r) => r && r.q && r.tag); }
+function autoTagFor(c) {
+  const rules = folderRules();
+  if (!rules.length || !c) return '';
+  const hay = (String(c.name || '') + ' ' + String(c.lastMessage || '')).toLowerCase();
+  for (const r of rules) { if (hay.indexOf(String(r.q).toLowerCase()) >= 0) return String(r.tag); }
+  return '';
+}
+function openFolderRules() {
+  const rules = folderRules();
+  const rows = rules.length
+    ? rules.map((r, i) => '<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07)"><span style="flex:1 1 auto;min-width:0"><b>' + esc(r.tag) + '</b> <span class="muted small">← أي محادثة فيها «' + esc(r.q) + '»</span></span><button type="button" class="fr-del" data-i="' + i + '" style="background:none;border:0;color:#e5484d;font-size:12px">حذف</button></div>').join('')
+    : '<p class="muted small">مفيش قواعد لسه. مثال: كلمة «مراجعة» ⇒ فولدر «عمل».</p>';
+  openModal('فولدرات بقواعد',
+    '<label class="field"><span>لو المحادثة فيها كلمة</span><input id="fr-q" maxlength="30" placeholder="مثال: مراجعة"></label>' +
+    '<label class="field"><span>حطها في فولدر</span><input id="fr-tag" maxlength="20" placeholder="مثال: عمل"></label>' +
+    '<p class="muted small">القاعدة بتتطبق على اللي ظاهر عندك بس (اسم المحادثة أو آخر رسالة) — مش بتغيّر حاجة على السيرفر.</p>' + rows, 'أضف قاعدة', async () => {
+      const q = (document.getElementById('fr-q')?.value || '').trim();
+      const tag = (document.getElementById('fr-tag')?.value || '').trim();
+      if (!q || !tag) { toast('اكتب الكلمة واسم الفولدر'); return; }
+      const list = folderRules().slice();
+      if (list.some((r) => r.q === q && r.tag === tag)) { toast('القاعدة دي موجودة'); return; }
+      list.push({ q, tag });
+      localSaveList('dchat.folderRules', list.slice(0, 30));
+      toast('اتضافت قاعدة: «' + q + '» ⇒ ' + tag);
+      closeModal(); openFolderRules(); try { renderChats(); } catch (e) {}
+    });
+  document.querySelectorAll('.fr-del').forEach((b) => b.addEventListener('click', () => {
+    const list = folderRules().slice(); const i = Number(b.dataset.i);
+    const gone = list.splice(i, 1)[0];
+    localSaveList('dchat.folderRules', list);
+    toast('اتشالت قاعدة: ' + ((gone && gone.tag) || ''));
+    closeModal(); openFolderRules(); try { renderChats(); } catch (e) {}
+  }));
+}
+/* ---------- حماية الشاشة من اللقطات ---------- */
+function shieldOn() { return !!(ux && ux.shield); }
+function applyShield() {
+  let ov = document.getElementById('privacy-shield');
+  const want = shieldOn() && document.body.dataset.screen === '#screen-chat';
+  if (!want) { if (ov) ov.remove(); return; }
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'privacy-shield';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:9998;background:#0b1220;color:#cfe1ff;display:grid;place-items:center;text-align:center;padding:24px;font-size:15px;line-height:1.7';
+    ov.textContent = '🛡 الشاشة محمية — ارجع للتطبيق عشان تشوف المحادثة';
+    document.body.appendChild(ov);
+  }
+}
+function shieldHide() { const ov = document.getElementById('privacy-shield'); if (ov) ov.remove(); }
+window.addEventListener('blur', () => { try { applyShield(); } catch (e) {} });
+window.addEventListener('focus', () => { try { shieldHide(); } catch (e) {} });
+document.addEventListener('visibilitychange', () => { try { if (document.hidden) applyShield(); else shieldHide(); } catch (e) {} });
+/* ---------- قوالب جروبات جاهزة ---------- */
+const GROUP_TEMPLATES = [
+  { n: 'العيلة', d: 'أخبار البيت والمناسبات', w: 'أهلاً بيكم في جروب العيلة 👋' },
+  { n: 'الشغل', d: 'تنسيق المهام اليومية', w: 'الجروب ده لتنسيق الشغل — أي مهمة تتكتب هنا.' },
+  { n: 'الأصحاب', d: 'طلعات وتجمعات', w: 'يلا نتفق على الطلعة الجاية 🎉' },
+  { n: 'دراسة', d: 'ملخصات ومواعيد', w: 'أي ملخص أو موعد مهم يتحط هنا.' },
+  { n: 'مشروع', d: 'متابعة تنفيذ مشروع', w: 'بنبدأ المشروع — أي تحديث اكتبه هنا.' },
+];
+function openGroupTemplates() {
+  const rows = GROUP_TEMPLATES.map((t, i) => '<button type="button" class="gt-use" data-i="' + i + '" style="display:block;width:100%;text-align:start;background:#16233a;border:1px solid #22304a;border-radius:12px;padding:10px 12px;margin:6px 0;color:#e7eef7">' +
+    '<b style="display:block;font-size:14px">' + esc(t.n) + '</b><span class="muted small">' + esc(t.d) + '</span></button>').join('');
+  openModal('قوالب جروبات جاهزة', '<p class="muted small" style="margin-top:0">اختار قالب — الاسم بيتحط في نافذة «جروب جديد» وتكمّل انت.</p>' + rows, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.gt-use').forEach((b) => b.addEventListener('click', () => {
+    const t = GROUP_TEMPLATES[Number(b.dataset.i)];
+    closeModal();
+    if (!t) return;
+    const nb = document.getElementById('new-group-row');
+    if (nb) nb.click();
+    setTimeout(() => {
+      const nm = document.getElementById('group-name');
+      if (nm) { nm.value = t.n; nm.focus(); }
+      toast('القالب اتطبق — ضيف الأعضاء واضغط «اعمل الجروب»');
+    }, 350);
   }));
 }
 /* ---------- وضع طيران للشات ---------- */
@@ -12230,6 +12310,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إحصائيات نشاط المحادثة', s: activeChat ? 'من الرسايل المحمّلة دلوقتي' : 'افتح محادثة الأول', go: () => openGroupActivity() },
       { t: 'مهام من المحادثة', s: 'بندوّر على «لازم/ابعتلي/متنساش»', go: () => openTasksFromChat() },
       { t: 'Q&A وطلب مساعدة', s: '٦ مشاكل شائعة وحلولها', go: () => openHelpCenter() },
+      { t: 'فولدرات بقواعد', s: (() => { const n = folderRules().length; return n ? (n + ' قاعدة شغالة') : 'مفيش قواعد — اربط كلمة بفولدر'; })(), go: () => openFolderRules() },
+      { t: 'حماية الشاشة من اللقطات', s: ux.shield ? 'مفعّلة — الشات بيتغطى لما تسيب التطبيق' : 'مقفولة', go: () => { toggleUx('shield', 'حماية الشاشة'); try { applyShield(); } catch (e) {} tgRenderSettings(); } },
+      { t: 'قوالب جروبات جاهزة', s: GROUP_TEMPLATES.length + ' قوالب', go: () => openGroupTemplates() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
