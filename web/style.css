@@ -1880,3 +1880,5 @@ html.dc-datasaver #messages img{ content-visibility:auto; }
 /* شريط الشبكة */
 #net-bar{ position:fixed; top:0; left:0; right:0; z-index:60; background:#8a3b1f; color:#fff; font-size:12px; text-align:center; padding:5px; display:none; }
 #net-bar.on{ display:block; }
+/* تحميل الصور عند الطلب */
+#messages img.lazy-img{ min-height:80px; background:#1b2430; opacity:.55; }

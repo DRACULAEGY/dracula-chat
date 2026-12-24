@@ -280,7 +280,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -371,6 +371,82 @@ function openBreakTimer() {
   }));
 }
 try { startBreakTimer(); } catch (e) {}
+
+/* استعادة آخر محادثة عند فتح التطبيق */
+let __resumedOnce = false;
+function resumeLastChat() {
+  if (__resumedOnce || !ux.resume) return;
+  let id = null; try { id = localStorage.getItem('dchat.lastChat'); } catch (e) {}
+  if (!id) return;
+  __resumedOnce = true;
+  try { openChat(id); } catch (e) {}
+}
+setInterval(() => {
+  if (__resumedOnce || !ux.resume) return;
+  try { if (document.body.dataset.screen === '#screen-home' && document.querySelectorAll('#screen-home .row').length) resumeLastChat(); } catch (e) {}
+}, 1800);
+
+/* الأذكار */
+const AZKAR = [
+  ['سبحان الله وبحمده', 33], ['لا إله إلا الله وحده لا شريك له', 10], ['اللهم صلِّ على محمد', 10],
+  ['أستغفر الله العظيم', 100], ['لا حول ولا قوة إلا بالله', 33],
+];
+function openAzkar() {
+  const done = (() => { try { return JSON.parse(localStorage.getItem('dchat.azkar') || '{}'); } catch (e) { return {}; } })();
+  const body = '<p class="muted small">دوس على الذكر لما تقوله — العدّاد بيتحفظ عندك.</p>' +
+    AZKAR.map((z, i) => '<button type="button" class="btn ghost azkar-row" data-i="' + i + '" style="margin-top:8px;display:flex;justify-content:space-between;width:100%">' +
+      '<span>' + esc(z[0]) + '</span><b class="azkar-count">' + (done[i] || 0) + '/' + z[1] + '</b></button>').join('');
+  openModal('أذكار وأدعية', body, 'تمام', () => closeModal());
+  document.querySelectorAll('.azkar-row').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.dataset.i);
+    const cur = (() => { try { return JSON.parse(localStorage.getItem('dchat.azkar') || '{}'); } catch (e) { return {}; } })();
+    cur[i] = Math.min(AZKAR[i][1], (cur[i] || 0) + 1);
+    try { localStorage.setItem('dchat.azkar', JSON.stringify(cur)); } catch (e) {}
+    const c = b.querySelector('.azkar-count');
+    if (c) c.textContent = cur[i] + '/' + AZKAR[i][1];
+    if (cur[i] === AZKAR[i][1]) toast('تمّ الذكر — تقبّل الله');
+  }));
+}
+
+/* شارات إنجاز */
+function sentCount() { try { return Number(localStorage.getItem('dchat.sentCount') || 0); } catch (e) { return 0; } }
+function bumpSentCount() { try { localStorage.setItem('dchat.sentCount', String(sentCount() + 1)); } catch (e) {} }
+function badgeList() {
+  const n = sentCount();
+  const out = [];
+  out.push(n >= 1 ? '🌱 أول خطوة' : '🌱 أول خطوة (مقفولة)');
+  if (n >= 25) out.push('💬 25 رسالة');
+  if (n >= 100) out.push('🔥 100 رسالة');
+  if (n >= 500) out.push('🏆 500 رسالة');
+  return out;
+}
+function openBadges() {
+  openModal('شارات الإنجاز', '<p class="muted small">رسايلك المبعوتة: ' + sentCount() + '</p><div class="prof-card">' +
+    badgeList().map((b) => '<div class="prof-row"><b>' + esc(b) + '</b><span>شارة</span></div>').join('') + '</div>', 'تمام', () => closeModal());
+}
+
+/* نسخ رابط البروفايل */
+async function copyProfileLink() {
+  const link = 'https://dracula-chat.web.app/share.html?u=' + encodeURIComponent(String(me.uid || '').slice(0, 12));
+  const ok = await copyText(link);
+  toast(ok ? 'اتنسخ رابط بروفايلك' : 'النسخ ماحصلش');
+}
+
+/* تحميل تلقائي للصور */
+function applyAutoload() {
+  document.querySelectorAll('#messages img').forEach((im) => {
+    if (!ux.autoload) {
+      if (im.src && !im.dataset.src) { im.dataset.src = im.src; im.removeAttribute('src'); im.classList.add('lazy-img'); }
+    } else if (im.dataset.src && !im.src) {
+      im.src = im.dataset.src; im.classList.remove('lazy-img');
+    }
+  });
+}
+window.__applyAutoload = applyAutoload;
+document.addEventListener('click', (ev) => {
+  const im = ev.target && ev.target.closest ? ev.target.closest('#messages img.lazy-img') : null;
+  if (im && im.dataset.src) { im.src = im.dataset.src; im.classList.remove('lazy-img'); }
+}, true);
 
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
@@ -3053,6 +3129,7 @@ function applyChannelMode() {
 
 let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
+  try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
   /* فتح محادثة بسرعة ورا التانية: كل فتحة بتاخد رقم، وأي فتحة قديمة بتسيب الشغل
      بمجرد ما رقمها يبقى قديم — وإلا اشتراكاتها تفضل راكبة والشاشة على محادثة تانية. */
   const gen = ++openChatGen;
@@ -3210,6 +3287,7 @@ async function openChat(chatId, peerUid, label, meta) {
       activeChat.admins = Array.isArray(c.admins) ? c.admins : [];
       if (wasRO !== activeChat.readOnly) { try { applyChannelMode(); } catch (e) {} }
     }
+    if (ux.nolastseen) { const ps = document.getElementById('peer-state'); if (ps) ps.textContent = ''; }
     const ty = c.typing || {};
     const t = Object.keys(ty).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number(ty[u] || 0)), 0);
     if (Date.now() - t < 5000 && !ux.notyping) {
@@ -10246,6 +10324,12 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء مؤشرات الكتابة', s: ux.notyping ? 'مخفي' : 'ظاهر', go: () => toggleUx('notyping', 'إخفاء مؤشر الكتابة') },
       { t: 'إخفاء رقم الموبايل', s: ux.nophone ? 'مخفي من البروفايل' : 'ظاهر', go: () => toggleUx('nophone', 'إخفاء رقم الموبايل') },
       { t: 'وضع توفير البيانات', s: ux.datasaver ? 'مفعّل — الصور بالتحميل المتأخر' : 'مقفول', go: () => toggleUx('datasaver', 'توفير البيانات') },
+      { t: 'استعادة آخر محادثة', s: ux.resume ? 'مفعّلة — بيفتح آخر محادثة لما تفتح التطبيق' : 'مقفولة', go: () => toggleUx('resume', 'استعادة آخر محادثة') },
+      { t: 'إخفاء «آخر ظهور»', s: ux.nolastseen ? 'مخفي' : 'ظاهر', go: () => toggleUx('nolastseen', 'إخفاء آخر ظهور') },
+      { t: 'تحميل الصور تلقائي', s: ux.autoload ? 'مفعّل' : 'مقفول — الصورة بتتحمل لما تدوس عليها', go: () => { toggleUx('autoload', 'تحميل الصور'); try { applyAutoload(); } catch (e) {} } },
+      { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
+      { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
+      { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
       { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },
     ];
     uxRows.forEach((r) => {
