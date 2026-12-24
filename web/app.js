@@ -505,6 +505,54 @@ function openUsageStats() {
     'تمام', async () => closeModal());
 }
 
+/* أرشيف الستوري: كل ستوري نشرتها، حتى اللي خلصت مدتها */
+async function openStoryArchive() {
+  let rows = [];
+  try {
+    const snap = await getDocs(query(collection(db, 'stories'), orderBy('at', 'desc'), limit(80)));
+    rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((s) => s.from === me.uid);
+  } catch (e) { return toast('مش قادر أجيب الأرشيف'); }
+  if (!rows.length) return openModal('أرشيف الستوري', '<p class="muted small">لسه مفيش ستوري نشرتها.</p>', 'تمام', async () => closeModal());
+  const now = Date.now();
+  const body = rows.map((s) => {
+    const d = s.at ? new Date(s.at) : null;
+    const when = d ? (d.toLocaleDateString('ar-EG-u-nu-latn') + ' · ' + d.toLocaleTimeString('ar-EG-u-nu-latn').slice(0, 5)) : '—';
+    const live = s.expiresAt && s.expiresAt > now;
+    const kind = s.kind === 'photo' ? 'صورة' : s.kind === 'video' ? 'فيديو' : 'نص';
+    return '<div class="prof-row"><b>' + esc((s.title || s.text || kind).slice(0, 40)) + '</b><span>' + esc(when) + ' · ' + kind + (live ? ' · شغالة' : ' · خلصت') + '</span></div>';
+  }).join('');
+  openModal('أرشيف الستوري (' + rows.length + ')',
+    '<div class="prof-card">' + body + '</div><p class="muted small">ده كل اللي نشرته، بغض النظر عن إنه خلص من ٢٤ ساعة ولا لأ.</p>',
+    'تمام', async () => closeModal());
+}
+
+/* تنزيل بياناتك: ملف JSON فيه بروفايلك ومحادثاتك والمحفوظات */
+function downloadMyData() {
+  try {
+    const prof = myProfile || {};
+    const data = {
+      exportedAt: new Date().toISOString(),
+      app: 'D CHAT',
+      profile: { name: prof.name || '', username: prof.username || '', phone: prof.phone || '', bio: prof.bio || '' },
+      chats: (allChats || []).map((c) => ({
+        id: c.id, name: c.name || '', type: c.type || 'direct',
+        members: (c.members || []).length,
+        lastAt: c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0,
+        lastMessage: String(c.lastMessage || '').slice(0, 200),
+      })),
+      savedMessages: ((prof.starred) || []).map((x) => ({ text: String(x.text || '').slice(0, 300), at: x.at || 0 })),
+    };
+    const txt = JSON.stringify(data, null, 2);
+    const blob = new Blob([txt], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dchat-data-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 4000);
+    toast('اتنزّل ملف بياناتك (' + Math.max(1, Math.round(blob.size / 1024)) + ' كيلوبايت)');
+  } catch (e) { toast('التنزيل ماحصلش'); }
+}
+
 /* تقرير خصوصية: ملخص كل اختيارات الخصوصية في مكان واحد */
 function openPrivacyReport() {
   const p = myProfile || {};
@@ -11545,6 +11593,8 @@ setInterval(tgDropEmptyBubbles, 1500);
         toast('الترتيب: ' + (mode === 'name' ? 'الاسم أ–ي' : mode === 'priority' ? 'الأولوية — غير المقروء فوق' : mode === 'old' ? 'الأقدم فوق' : 'الأحدث فوق'));
         try { renderChats(); } catch (e) {}
       } },
+      { t: 'أرشيف الستوري', s: 'كل اللي نشرته', go: () => openStoryArchive() },
+      { t: 'تنزيل بياناتك', s: 'ملف JSON', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'إحصائيات استخدام شخصية', s: ((dayStats().n || 0) + ' رسالة النهاردة'), go: () => openUsageStats() },
       { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
