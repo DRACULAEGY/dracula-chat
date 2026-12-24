@@ -1282,6 +1282,15 @@ function chatIsVisible(c) {
   return true;
 }
 async function loadHiddenUids() {
+  /* كاش ٢٤ ساعة: قايمة المخفيين مش بتتغير كل شوية، وكانت بتكلف ٣٠٠ قراءة كل فتح */
+  try {
+    const c = JSON.parse(localStorage.getItem('dchat.hiddenCache') || 'null');
+    if (c && c.at && Date.now() - c.at < 24 * 3600 * 1000 && Array.isArray(c.uids)) {
+      c.uids.forEach((u) => { if (u) HIDDEN_UIDS.add(u); });
+      return;
+    }
+  } catch (e) {}
+  const _saveHidden = () => { try { localStorage.setItem('dchat.hiddenCache', JSON.stringify({ at: Date.now(), uids: [...HIDDEN_UIDS] })); } catch (e) {} };
   /* المصدر الأول: مستند واحد فيه كل الحسابات المخفية — قراءة مستند واحد مسموحة دايماً */
   try {
     const cfg = await getDoc(doc(db, 'config', 'hidden'));
@@ -1293,6 +1302,7 @@ async function loadHiddenUids() {
   try {
     const snap = await getDocs(query(collection(db, 'users'), limit(300)));
     snap.forEach((d) => { const u = d.data() || {}; if (u.hidden === true) HIDDEN_UIDS.add(d.id); });
+    _saveHidden();
     try { renderChats(); } catch (e) {}
   } catch (e) {}
 }
@@ -3472,14 +3482,23 @@ let serverFilledChat = '';
 function subscribeMessages(chatId) {
   if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
   const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(msgPage));
-  messagesUnsub = onSnapshot(q, (snap) => applyMessagesSnap(chatId, snap));
+  messagesUnsub = onSnapshot(q, (snap) => {
+    /* لو الـlistener جايب من السيرفر خلاص، مفيش داعي لقراءة تانية من السيرفر */
+    if (snap && snap.metadata && snap.metadata.fromCache === false) serverFilledChat = chatId;
+    applyMessagesSnap(chatId, snap);
+  });
   /* أول فتح للمحادثة: الكاش المحلي ممكن يكون ناقص، فبنجيب آخر الرسايل من السيرفر
      مرة واحدة ونرسمها — الشاشة ما تفضلش على «Hi!» قديمة وتحس إن رسايل ضاعت. */
   if (serverFilledChat !== chatId) {
-    serverFilledChat = chatId;
-    getDocsFromServer(q)
-      .then((snap) => { if (activeChat && activeChat.id === chatId) applyMessagesSnap(chatId, snap); })
-      .catch(() => {});
+    /* بنستنى لحظة: لو الـlistener جاب من السيرفر في الوقت ده، مفيش داعي لقراءة تانية (٣٠٠ قراءة اتوفرت) */
+    setTimeout(() => {
+      if (serverFilledChat === chatId) return;
+      if (!activeChat || activeChat.id !== chatId) return;
+      serverFilledChat = chatId;
+      getDocsFromServer(q)
+        .then((snap) => { if (activeChat && activeChat.id === chatId) applyMessagesSnap(chatId, snap); })
+        .catch(() => {});
+    }, 800);
   }
 }
 function loadOlderMessages() {
@@ -12138,7 +12157,7 @@ setInterval(tgDropEmptyBubbles, 1500);
     return (allChats || []).some((c) => (c.members || []).indexOf(uid) >= 0);
   }
   async function loadDirectory(force) {
-    if (!force && DIR.rows.length && Date.now() - DIR.at < 60000) return DIR.rows;
+    if (!force && DIR.rows.length && Date.now() - DIR.at < 600000) return DIR.rows;
     let rows = [];
     try {
       const snap = await getDocs(query(collection(db, 'users'), limit(300)));
