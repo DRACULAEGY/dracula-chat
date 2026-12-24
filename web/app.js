@@ -478,6 +478,13 @@ function bumpDay() {
 }
 /* قراءة موثّقة للاختبارات فقط — مفتوحة بس مع ?qa=1 */
 if (typeof location !== 'undefined' && String(location.search || '').indexOf('qa=1') >= 0) {
+  window.__dcDel = async function (path) {
+    try {
+      const t = await me.getIdToken();
+      const r = await fetch('https://firestore.googleapis.com/v1/projects/dracula-chat/databases/(default)/documents/' + path, { method: 'DELETE', headers: { Authorization: 'Bearer ' + t } });
+      return { status: r.status };
+    } catch (e) { return { error: String((e && e.message) || e) }; }
+  };
   window.__dcRead = async function (path) {
     try {
       const t = await me.getIdToken();
@@ -1016,7 +1023,12 @@ function rememberSearch() {
     const q = localStorage.getItem('dchat.lastQuery') || '';
     if (q && !inp.value) { inp.value = q; inp.dispatchEvent(new Event('input', { bubbles: true })); }
   } catch (e) {}
-  inp.addEventListener('input', () => { try { localStorage.setItem('dchat.lastQuery', inp.value || ''); } catch (e) {} try { paintSearchTools(); } catch (e) {} });
+  let _lqT = null;
+  inp.addEventListener('input', () => {
+    try { paintSearchTools(); } catch (e) {}
+    clearTimeout(_lqT);
+    _lqT = setTimeout(() => { try { localStorage.setItem('dchat.lastQuery', inp.value || ''); } catch (e) {} }, 350);
+  });
 }
 setInterval(() => { try { paintTodayCount(); rememberSearch(); paintSearchTools(); } catch (e) {} }, 3000);
 
@@ -1816,7 +1828,9 @@ async function renderChats() {
     if (!archivedView && (c.type === 'group' || (c.members || []).length > 2)) continue;   // groups have their own block
     if (typeof rowStats === 'object') {
       rowStats.all += 1;
-      if (((c.unread || {})[me.uid] || 0) > 0) rowStats.unread += 1;
+      let _blkStat = null;
+      try { _blkStat = (typeof blockEntry === 'function' && peerUid) ? blockEntry(peerUid) : null; } catch (e) {}
+      if (!_blkStat && ((c.unread || {})[me.uid] || 0) > 0) rowStats.unread += 1;
       if (chatHasMedia(c)) rowStats.media += 1;
       const _tg = (c.tag || {})[me.uid];
       if (_tg) rowStats.tags[_tg] = (rowStats.tags[_tg] || 0) + 1;
@@ -3570,7 +3584,8 @@ function messageActions(ref, m) {
         await addDoc(collection(db, 'chats', cid, 'messages'), {
           from: me.uid, type: 'text', forwarded: true, text: String(m.text || '').slice(0, 1000), ts: serverTimestamp(),
         });
-        if (peer) await touchChat(cid, peer, { lastMessage: '↪︎ ' + String(m.text || '').slice(0, 60), unread: { [peer]: increment(1) } });
+        if (peer && peer !== me.uid) await touchChat(cid, peer, { lastMessage: '↪︎ ' + String(m.text || '').slice(0, 60), unread: { [peer]: increment(1) } });
+        else if (peer === me.uid) { try { await touchChat(cid, null, { lastMessage: '↪︎ ' + String(m.text || '').slice(0, 60) }); } catch (e3) {} }
         toast('اتحوّلت');
       } catch (e) { console.error('forward', e); toast('التحويل ماحصلش'); }
     }));
@@ -3601,7 +3616,7 @@ function messageActions(ref, m) {
           if (activeChat && m.text && m.text !== v) {
             try {
               await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('editLog', ref.id),
-                arrayUnion({ text: m.text, at: Date.now(), by: me.uid }));
+                arrayUnion({ text: String(m.text || '').slice(0, 200), at: Date.now(), by: me.uid }));
             } catch (e2) {}
           }
           closeModal();
@@ -4040,7 +4055,7 @@ async function hideMessages(ids) {
   try { rerenderMessages(); } catch (e) {}
   setSelectMode(false);
   try {
-    for (const id of ids) await saveProfile(me.uid, { hiddenMsgs: arrayUnion(id) });
+    await saveProfile(me.uid, { hiddenMsgs: arrayUnion(...ids) });
     openModal('اتشالت عندك',
       '<p class="muted small">' + (ids.length > 1 ? ids.length + ' رسالة اتشالت' : 'الرسالة اتشالت') + ' من عندك انت بس.</p>' +
       '<p class="muted small">لو ده حصل بالغلط، اضغط «تراجع» وترجع في مكانها.</p>',
@@ -4979,7 +4994,12 @@ $('#composer').addEventListener('submit', async (ev) => {
   refreshComposerButtons();
   const { id, peerUid } = activeChat;
   const _men = [];
-  mentionPick.forEach((uid, name) => { if (text.indexOf('@' + name) >= 0) _men.push({ uid, name }); });
+  mentionPick.forEach((uid, name) => {
+    try {
+      const re = new RegExp('@' + String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=\\s|$|[،.,!؟])');
+      if (re.test(text)) _men.push({ uid, name });
+    } catch (e) { if (text.indexOf('@' + name) >= 0) _men.push({ uid, name }); }
+  });
   const _sig = signatureText();
   const _outText = _sig ? (text + '\n— ' + _sig) : text;
   const payload = { from: me.uid, text: _outText, ts: serverTimestamp(), type: 'text' };
@@ -5226,15 +5246,17 @@ function startDeleteSweeper() {
     if (!activeChat) return;
     const map = (chatMeta || {}).scheduledDeletes || {};
     const now = Date.now();
+    let _sweepN = 0;
     for (const mid of Object.keys(map)) {
       const v = map[mid];
       if (!v || !v.at || v.at > now) continue;
       try {
         await updateDoc(doc(db, 'chats', activeChat.id, 'messages', mid), { deleted: true, text: '', editedAt: Date.now() });
         await updateDoc(doc(db, 'chats', activeChat.id), new FieldPath('scheduledDeletes', mid), null);
-        toast('اتحذفت رسالة كانت مجدولة');
+        _sweepN += 1;
       } catch (e) {}
     }
+    if (_sweepN) toast(_sweepN > 1 ? ('اتحذفت ' + _sweepN + ' رسالة كانت مجدولة') : 'اتحذفت رسالة كانت مجدولة');
   }, 15000);
 }
 
@@ -6028,7 +6050,7 @@ $('#chat-more-btn').addEventListener('click', async () => {
           await addDoc(collection(db, 'chats', id, 'messages'), {
             from: me.uid, type: 'poll', text: q, poll: { q, opts }, ts: serverTimestamp(),
           });
-          await touchChat(id, activeChat && activeChat.peerUid, { lastMessage: '📊 ' + q.slice(0, 60), unread: {} });
+          await touchChat(id, activeChat && activeChat.peerUid, { lastMessage: '📊 ' + q.slice(0, 60), unread: (activeChat && activeChat.peerUid) ? { [activeChat.peerUid]: increment(1) } : {} });
           toast('الاستفتاء اتبعت');
         } catch (e) { toast('الاستفتاء مابعتش'); }
       });
@@ -7006,6 +7028,7 @@ function stickerEditor(file) {
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
+    try { URL.revokeObjectURL(url); } catch (e) {}
     openModal('ستيكر جديد', `
       <canvas id="stk-canvas" width="512" height="512" class="stk-canvas"></canvas>
       <label class="field"><span>اكتب على الصورة</span><input id="stk-text" placeholder="نص على الستيكر"></label>
@@ -7248,13 +7271,16 @@ async function startLiveLocation(minutes) {
           try { await push(p2); renderLiveLocBar(); } catch (e) {}
         }, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
       }, 20000);
-      setTimeout(stopLiveLocation, minutes * 60000);
+      if (liveLocStopTimer) clearTimeout(liveLocStopTimer);
+      liveLocStopTimer = setTimeout(stopLiveLocation, minutes * 60000);
     } catch (e) { toast('مش قادر أشارك الموقع'); }
   }, () => { toast('محتاج إذن الموقع — افتحه من إعدادات المتصفح'); }, { enableHighAccuracy: true, timeout: 15000 });
 }
 
+let liveLocStopTimer = null;
 async function stopLiveLocation() {
   if (liveLocTimer) { clearInterval(liveLocTimer); liveLocTimer = null; }
+  if (liveLocStopTimer) { clearTimeout(liveLocStopTimer); liveLocStopTimer = null; }
   /* الإيقاف بيمسح الإحداثيات من الوثيقة. زمان كان بيحطها صفر ويسيب lat/lon،
      فأي حد يقدر يقرا الوثيقة كان لسه شايف آخر موقع. */
   try { await setDoc(doc(db, 'users', me.uid), { liveLoc: deleteField() }, { merge: true }); } catch (e) {}
