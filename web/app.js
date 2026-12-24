@@ -390,6 +390,7 @@ function resumeLastChat() {
   try { if (typeof openChatById === 'function') openChatById(id); else openChat(id); } catch (e) {}
 }
 setInterval(() => {
+  if (!appActive()) return;
   if (__resumedOnce || !ux.resume) return;
   try { if (document.body.dataset.screen === '#screen-home' && document.querySelectorAll('#screen-home .row').length) resumeLastChat(); } catch (e) {}
 }, 1800);
@@ -890,6 +891,14 @@ function openDnd() {
 }
 
 /* عدّاد كلمات وحروف في الكومبوزر + زر النزول لآخر رسالة */
+/* بوابة واحدة للمؤقتات: مش شغالين على شاشة الدخول ولا والتطبيق في الخلفية */
+function appActive() {
+  try {
+    if (document.hidden) return false;
+    const sc = document.body && document.body.dataset ? document.body.dataset.screen : '';
+    return !!sc && sc !== '#screen-auth' && sc !== '#screen-perms';
+  } catch (e) { return false; }
+}
 function ensureComposerExtras() {
   const inp = document.getElementById('msg-input');
   if (inp && !document.getElementById('word-count')) {
@@ -4560,7 +4569,7 @@ function maybeShareTarget() {
   shareTargetDone = true;
   shareTargetPicker();
 }
-setInterval(maybeShareTarget, 2000);
+setInterval(() => { if (appActive()) { try { maybeShareTarget(); } catch (e) {} } }, 2000);
 setTimeout(maybeShareTarget, 1500);
 
 /* ---------- الردود السريعة: جُمل جاهزة تتكتب في الشات بضغطة ---------- */
@@ -5124,7 +5133,7 @@ async function flushOutbox(manual) {
 }
 window.addEventListener('online', () => { renderOutboxBar(); flushOutbox(); });
 window.addEventListener('offline', () => renderOutboxBar());
-setInterval(renderOutboxBar, 5000);
+setInterval(() => { if (appActive()) { try { renderOutboxBar(); } catch (e) {} } }, 5000);
 setInterval(() => { if (outboxRead().length) flushOutbox(); }, 15000);
 setTimeout(() => renderOutboxBar(), 1500);
 
@@ -7342,6 +7351,7 @@ function renderLiveLocBar() {
 
 /* الشريط بيتحدث كل ٥ ثواني عشان «آخر تحديث قبل N» يتحسب صح ويتحول لـ«آخر موقع معروف» */
 setInterval(() => {
+  if (!appActive()) return;
   try { if (document.getElementById('liveloc-bar')) renderLiveLocBar(); } catch (e) {}
 }, 5000);
 
