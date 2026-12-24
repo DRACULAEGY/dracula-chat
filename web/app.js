@@ -609,6 +609,23 @@ function storageKB() {
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += (k || '').length + (localStorage.getItem(k) || '').length; } } catch (e) {}
   return Math.round((n / 1024) * 10) / 10;
 }
+function openHiddenManager() {
+  const list = hiddenChatList();
+  const html = list.length
+    ? '<div class="pick-list">' + list.map((x, i) => '<div class="pick-item" data-unhide="' + i + '" style="padding:10px 12px">' + ((x && x.name) || String(x).slice(0, 10)) + ' <b style="font-size:12px;opacity:.75">— دوس لإرجاعها</b></div>').join('') + '</div>'
+    : '<div class="muted small" style="padding:10px 2px">مفيش محادثات مخفية</div>';
+  openModal('المحادثات المخفية', html, 'تمام', () => {});
+  setTimeout(() => {
+    document.querySelectorAll('[data-unhide]').forEach((el) => el.addEventListener('click', () => {
+      const i = +el.dataset.unhide;
+      const l = hiddenChatList().filter((_, j) => j !== i);
+      saveHiddenChats(l);
+      el.style.opacity = '.4';
+      try { renderChats(); } catch (e) {}
+      toast('رجعت للقائمة');
+    }));
+  }, 120);
+}
 function openStorageManager() {
   openModal('إدارة التخزين', '<div class="muted small" style="padding:6px 2px 10px">المساحة المستخدمة على الجهاز: <b>' + storageKB() + ' كيلوبايت</b><br>مسح الكاش بيمسح البحث المحفوظ والصور المؤقتة، وبيسيب إعداداتك ومحادثاتك زي ما هي.</div>', 'امسح الكاش', () => {
     try {
@@ -10804,7 +10821,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
       { t: 'إدارة التخزين', s: storageKB() + ' كيلوبايت على الجهاز', go: () => openStorageManager() },
-      { t: 'المحادثات المخفية', s: (() => { const n = hiddenChats().length; return n ? (n + ' محادثة مخفية') : 'مفيش مخفية'; })(), go: () => openHiddenManager() },
+      { t: 'المحادثات المخفية', s: (() => { const n = hiddenChatList().length; return n ? (n + ' محادثة مخفية') : 'مفيش مخفية'; })(), go: () => openHiddenManager() },
       { t: 'مؤقت استراحة رقمية', s: (() => { const l = breakLeft(); return l ? ('فاضل ' + Math.ceil(l / 60000) + ' دقيقة') : 'مقفول'; })(), go: () => openBreakTimer() },
     ];
     uxRows.forEach((r) => {
