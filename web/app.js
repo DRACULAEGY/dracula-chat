@@ -4051,12 +4051,22 @@ function openSkillsGuide() {
       const list = skillPicked();
       if (!list.length) { toast('اختار حاجة الأول'); return; }
       closeModal();
-      const inp = document.getElementById('msg-input');
-      if (!inp) { toast('افتح محادثة الأول'); return; }
-      inp.value = 'مهاراتي واهتماماتي: ' + list.join(' · ');
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
-      inp.focus();
-      toast('النص اتحط في شريط الكتابة — دوس إرسال');
+      const put = () => {
+        const inp = document.getElementById('msg-input');
+        if (!inp) { toast('افتح محادثة الأول'); return false; }
+        inp.value = 'مهاراتي واهتماماتي: ' + list.join(' · ');
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.focus();
+        toast('النص اتحط في شريط الكتابة — دوس إرسال');
+        return true;
+      };
+      if (put()) return;
+      /* مش في محادثة: نفتح آخر محادثة كانت مفتوحة ونحط النص فيها */
+      let last = '';
+      try { last = localStorage.getItem('dchat.lastChat') || ''; } catch (e) {}
+      if (!last) return;
+      try { openChatById(last); } catch (e) { return; }
+      setTimeout(() => { put(); }, 1200);
     });
   document.querySelectorAll('#sk-chips .sk-chip').forEach((b) => b.addEventListener('click', () => {
     const t = b.dataset.t;
