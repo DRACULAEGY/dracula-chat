@@ -381,7 +381,7 @@ function resumeLastChat() {
   let id = null; try { id = localStorage.getItem('dchat.lastChat'); } catch (e) {}
   if (!id) return;
   __resumedOnce = true;
-  try { openChat(id); } catch (e) {}
+  try { if (typeof openChatById === 'function') openChatById(id); else openChat(id); } catch (e) {}
 }
 setInterval(() => {
   if (__resumedOnce || !ux.resume) return;
