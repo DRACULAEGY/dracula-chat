@@ -474,6 +474,84 @@ function bumpDay() {
   if (d.date !== today) { d.prev = d.date; d.date = today; d.n = 0; }
   d.n = (d.n || 0) + 1;
   try { localStorage.setItem('dchat.day', JSON.stringify(d)); } catch (e) {}
+  try { bumpUsageDay(); } catch (e) {}
+}
+/* إحصائيات استخدام شخصية: عدّاد لكل يوم على الجهاز */
+function usageDays() { try { return JSON.parse(localStorage.getItem('dchat.days') || '{}'); } catch (e) { return {}; } }
+function bumpUsageDay() {
+  const k = new Date().toISOString().slice(0, 10);
+  const m = usageDays();
+  m[k] = (m[k] || 0) + 1;
+  const keys = Object.keys(m).sort();
+  if (keys.length > 120) keys.slice(0, keys.length - 120).forEach((x) => delete m[x]);
+  try { localStorage.setItem('dchat.days', JSON.stringify(m)); } catch (e) {}
+}
+function openUsageStats() {
+  const m = usageDays();
+  const today = new Date().toISOString().slice(0, 10);
+  const keys = Object.keys(m).sort().slice(-7);
+  const week = keys.reduce((sum, k) => sum + (m[k] || 0), 0);
+  const bestKey = Object.keys(m).sort((a, b) => (m[b] || 0) - (m[a] || 0))[0];
+  const rows = [
+    ['النهاردة', m[today] || 0],
+    ['آخر ٧ أيام', week],
+    ['إجمالي اللي بعتّه', sentCount()],
+    ['أكثر يوم', bestKey ? (bestKey + ' · ' + (m[bestKey] || 0) + ' رسالة') : '—'],
+    ['أيام فيها نشاط', Object.keys(m).length],
+  ].map(([k, v]) => '<div class="prof-row"><b>' + v + '</b><span>' + k + '</span></div>').join('');
+  openModal('إحصائيات استخدامك',
+    '<div class="prof-card">' + rows + '</div><p class="muted small">أرقام محفوظة على الجهاز من عدّاد رسايلك — مش بتتبعت لحد.</p>',
+    'تمام', async () => closeModal());
+}
+
+/* ردود الرسالة (ثريد مبسط) */
+function openThread(ref, m) {
+  const id = (ref && ref.ref && ref.ref.id) || (ref && ref.id) || '';
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || [];
+  const reps = docs.filter((d) => {
+    const x = d.data();
+    return x && !x.deleted && x.replyTo && x.replyTo.id === id;
+  });
+  const head = '<div class="prof-card"><div class="prof-row"><b>' + esc(String(m.text || '').slice(0, 60) || 'رسالة') + '</b><span>الأصل</span></div></div>';
+  if (!reps.length) {
+    return openModal('ردود الرسالة', head + '<p class="muted small">مفيش ردود على الرسالة دي لحد دلوقتي.</p>', 'تمام', async () => closeModal());
+  }
+  const list = reps.map((d, i) => {
+    const x = d.data();
+    return '<button type="button" class="btn ghost" data-rep="' + esc(d.id) + '" style="margin-top:8px;display:block;width:100%;text-align:right">' +
+      (i + 1) + '. ' + esc((x.from === me.uid ? 'أنا' : senderName(x.from)) + ': ' + String(x.text || '').slice(0, 70)) + '</button>';
+  }).join('');
+  openModal('ردود الرسالة (' + reps.length + ')', head + '<p class="muted small">دوس على أي رد يوديك للرسالة.</p>' + list, 'تمام', async () => closeModal());
+  setTimeout(() => {
+    document.querySelectorAll('[data-rep]').forEach((b) => b.addEventListener('click', () => {
+      closeModal();
+      jumpToMessage(b.dataset.rep);
+    }));
+  }, 60);
+}
+
+/* مؤشر استهلاك البيانات (تقديري للمحادثة الحالية) */
+function openDataUsage() {
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || [];
+  let bytes = 0, files = 0, today = 0;
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  docs.forEach((d) => {
+    const x = d.data() || {};
+    const f = x.file || null;
+    const size = Number((f && f.size) || 0) + (x.audio && x.audio.size ? Number(x.audio.size) : 0);
+    if (!size) return;
+    bytes += size; files += 1;
+    const ms = msgMsOf(x);
+    if (ms && ms >= dayStart.getTime()) today += size;
+  });
+  const rows = [
+    [fmtSize(bytes) || '0', 'حجم الوسائط المحمّلة في المحادثة'],
+    [fmtSize(today) || '0', 'منها النهاردة'],
+    [String(files), 'عدد الملفات/الصور/الصوت'],
+  ].map(([k, v]) => '<div class="prof-row"><b>' + k + '</b><span>' + v + '</span></div>').join('');
+  openModal('استهلاك البيانات',
+    '<div class="prof-card">' + rows + '</div><p class="muted small">تقدير من أحجام الملفات المحمّلة في المحادثة الحالية — مش عدّاد شبكة دقيق.</p>',
+    'تمام', async () => closeModal());
 }
 /* بطاقات تهنئة */
 function openCards() {
@@ -10350,6 +10428,16 @@ messageActions = function (ref, m) {
   }
   /* وصف الصورة (Alt): الواجهة جاهزة، بس الحفظ مستني السماح بحقل alt في قواعد الرسايل.
      الصف مخفي لحد ما القواعد تتعدّل — زر بيرجّع خطأ أسوأ من ميزة ناقصة. */
+  {
+    const _tid = (ref && ref.ref && ref.ref.id) || (ref && ref.id) || '';
+    const _reps = ((lastMessagesSnap && lastMessagesSnap.docs) || []).filter((d) => {
+      const x = d.data();
+      return x && !x.deleted && x.replyTo && x.replyTo.id === _tid;
+    }).length;
+    const thRow = tgRow('reply', _reps ? ('الردود (' + _reps + ')') : 'الردود');
+    thRow.onclick = () => { tgClosePanels(); openThread(ref, m); };
+    rows.push(thRow);
+  }
   if (false && ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || ''))))) {
     const altRow = tgRow('info', m.alt ? 'تعديل وصف الصورة' : 'وصف الصورة (Alt)');
     altRow.onclick = () => { tgClosePanels(); openImageAlt(ref, m); };
@@ -11344,6 +11432,8 @@ setInterval(tgDropEmptyBubbles, 1500);
         toast('الترتيب: ' + (mode === 'name' ? 'الاسم أ–ي' : mode === 'priority' ? 'الأولوية — غير المقروء فوق' : mode === 'old' ? 'الأقدم فوق' : 'الأحدث فوق'));
         try { renderChats(); } catch (e) {}
       } },
+      { t: 'إحصائيات استخدام شخصية', s: ((dayStats().n || 0) + ' رسالة النهاردة'), go: () => openUsageStats() },
+      { t: 'استهلاك البيانات', s: 'تقديري للمحادثة', go: () => openDataUsage() },
       { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
       { t: 'طمس المعلومات الحساسة', s: ux.maskSensitive ? 'مفعّل — الأرقام والإيميلات بتتبلور' : 'مقفول', go: () => { toggleUx('maskSensitive', 'طمس المعلومات الحساسة'); try { document.querySelectorAll('#messages .msg[data-masked]').forEach((n) => delete n.dataset.masked); applyMaskAll(); } catch (e) {} } },
       { t: 'كتم كل الإشعارات', s: ux.muteAll ? 'مكتوم' : 'شغال', go: () => toggleUx('muteAll', 'كتم الإشعارات') },
