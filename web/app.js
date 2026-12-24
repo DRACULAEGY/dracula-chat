@@ -988,6 +988,9 @@ function ensureComposerExtras() {
       if (!t) { d.style.display = 'none'; d.textContent = ''; return; }
       const words = t.split(/\s+/).filter(Boolean).length;
       d.textContent = words + ' كلمة · ' + t.length + ' حرف';
+      /* العداد يقع فوق الكومبوزر مهما كبر، مش فوق نص الكتابة */
+      const comp = document.getElementById('composer');
+      if (comp) d.style.bottom = Math.round(comp.getBoundingClientRect().height + 12) + 'px';
       d.style.display = 'block';
       d.style.opacity = '1';
       clearTimeout(_wcTimer);
