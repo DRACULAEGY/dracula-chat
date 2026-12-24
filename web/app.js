@@ -4322,6 +4322,69 @@ function openImportantList() {
     openChat(c.id, peer, c.type === 'group' ? (c.name || 'جروب') : '', c.type === 'group' ? { isGroup: true, members: c.members || [] } : null);
   }));
 }
+/* ---------- إحصائيات نشاط الجروب ---------- */
+function loadedMsgsList() {
+  return (((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => ({ id: d.id, ...(d.data() || {}) }))).filter((m) => !m.deleted);
+}
+function openGroupActivity() {
+  if (!activeChat) return toast('افتح محادثة أو جروب الأول');
+  const msgs = loadedMsgsList();
+  if (!msgs.length) return toast('مفيش رسايل محمّلة في المحادثة دي');
+  const by = {};
+  let media = 0; const hours = new Array(24).fill(0);
+  msgs.forEach((m) => {
+    const k = m.from || '—';
+    by[k] = (by[k] || 0) + 1;
+    if (m.type === 'image' || m.type === 'video' || m.type === 'voice' || m.type === 'file' || m.file || m.drive) media++;
+    const t = m.ts && m.ts.toMillis ? m.ts.toMillis() : Number(m.ts || 0);
+    if (t) hours[new Date(t).getHours()]++;
+  });
+  const top = Object.keys(by).sort((a, b) => by[b] - by[a]).slice(0, 5);
+  const busiest = hours.indexOf(Math.max.apply(null, hours));
+  const nameOf = (uid) => (uid === me.uid ? 'أنا' : ((profileCache.get(uid) || {}).name || 'عضو'));
+  const rows = top.map((uid) => '<div class="prof-row" style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.07)"><span>' + esc(nameOf(uid)) + '</span><b>' + by[uid] + '</b></div>').join('');
+  openModal('إحصاءات نشاط المحادثة',
+    '<p class="muted small" style="margin-top:0">من الرسايل المحمّلة في الشاشة (' + msgs.length + ' رسالة) — مش كل تاريخ المحادثة.</p>' +
+    '<div class="prof-row" style="display:flex;justify-content:space-between;padding:7px 0"><span>إجمالي الرسايل</span><b>' + msgs.length + '</b></div>' +
+    '<div class="prof-row" style="display:flex;justify-content:space-between;padding:7px 0"><span>رسايل فيها وسائط</span><b>' + media + '</b></div>' +
+    '<div class="prof-row" style="display:flex;justify-content:space-between;padding:7px 0"><span>أكتر ساعة نشاط</span><b>' + (busiest >= 0 ? (String(busiest).padStart(2, '0') + ':00') : '—') + '</b></div>' +
+    '<p class="muted small" style="margin-bottom:4px">أكتر اللي بيكتبوا:</p>' + rows, 'تمام', async () => { closeModal(); });
+}
+/* ---------- استخراج مهام من المحادثات ---------- */
+const TASK_RE = /(لازم|مطلوب|اعمل|متنساش|متنسوش|فكرني|فكّرني|ابعتلي|راجع|جهّز|حضّر|نفّذ|سلّم|deadline|todo|task)/i;
+function openTasksFromChat() {
+  if (!activeChat) return toast('افتح محادثة الأول');
+  const msgs = loadedMsgsList().filter((m) => m.type === 'text' || (!m.type && m.text)).filter((m) => TASK_RE.test(String(m.text || ''))).slice(-15).reverse();
+  if (!msgs.length) return openModal('مهام من المحادثة', '<p class="muted small">مفيش رسايل شكلها مهمة في اللي محمّل دلوقتي. (بندوّر على كلمات زي «لازم/ابعتلي/متنساش/راجع».)</p>', 'تمام', closeModal);
+  const rows = msgs.map((m) => '<button type="button" class="task-open" data-mid="' + esc(m.id) + '" style="display:block;width:100%;text-align:start;background:#16233a;border:1px solid #22304a;border-radius:12px;padding:9px 11px;margin:6px 0;color:#e7eef7">' +
+    '<span class="muted small">' + esc(m.from === me.uid ? 'أنا' : 'الطرف التاني') + '</span><br>' + esc(String(m.text || '').slice(0, 110)) + '</button>').join('');
+  openModal('مهام من المحادثة', '<p class="muted small" style="margin-top:0">' + msgs.length + ' رسالة شكلها مهمة — دوس عليها تروح لها.</p>' + rows, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.task-open').forEach((b) => b.addEventListener('click', () => {
+    const mid = b.dataset.mid;
+    closeModal();
+    setTimeout(() => { try { jumpToMessage(mid); } catch (e) {} }, 200);
+  }));
+}
+/* ---------- Q&A وطلب مساعدة ---------- */
+const HELP_ITEMS = [
+  { q: 'الإشعارات مش بتوصل', a: 'من الإعدادات ⇒ الإشعارات: اتأكد إن إذن المتصفح مفتوح، وإن «كتم كل الإشعارات» مقفول، وإن مفيش نافذة «عدم الإزعاج» شغالة.', go: () => { closeModal(); openProfileModal('notifications'); } },
+  { q: 'مش لاقي رسايل قديمة', a: 'لو المحادثة مؤرشفة هتلاقيها في «الأرشيف». ولو الرسالة اتخفت عندك، «الرسائل المخفية» في الإعدادات بترجّعها.', go: () => { closeModal(); const b = document.getElementById('archive-btn'); if (b) b.click(); } },
+  { q: 'الصور مش بتحمّل', a: 'غالبًا «توفير الباقة» شغال — الصور بتتحمّل لما تدوس عليها. اقفله من صف «توفير الباقة».', go: () => { closeModal(); dataSaver = false; try { localStorage.setItem('dataSaver', '0'); } catch (e) {} toast('توفير الباقة اتقفل'); } },
+  { q: 'المكالمة مش بتوصل', a: 'المكالمات محتاجة إذن الميكروفون/الكاميرا. لو الإذن مرفوض من المتصفح، افتح إعدادات الموقع واسمح، وبعدها جرّب تاني.', go: () => { closeModal(); toast('اسمح بالميكروفون والكاميرا من إعدادات المتصفح'); } },
+  { q: 'مش قادر أدخل الحساب', a: 'لو نسيت الرقم السري للتطبيق: شاشة القفل فيها «نسيت الرقم؟» — الخروج والدخول تاني بيفتحه. ولو نسيت كلمة سر الحساب، محتاج مساعدة من الدعم.', go: () => { closeModal(); } },
+  { q: 'الرسايل بتتمسح لوحدها', a: 'لو «مؤقت الاختفاء» شغال (افتراضي أو للمحادثة)، الرسايل الجديدة بتختفي بعد المدة. تقدر تقفله من خيارات المحادثة.', go: () => { closeModal(); cycleDefVanish(); } },
+];
+function openHelpCenter() {
+  const rows = HELP_ITEMS.map((h, i) => '<div style="background:#16233a;border:1px solid #22304a;border-radius:12px;padding:10px 12px;margin:6px 0">' +
+    '<b style="display:block;font-size:14px">' + esc(h.q) + '</b>' +
+    '<span class="muted small" style="display:block;margin:4px 0 8px">' + esc(h.a) + '</span>' +
+    '<button type="button" class="help-go" data-i="' + i + '" style="background:none;border:1px solid #33507c;color:#cfe1ff;border-radius:10px;padding:4px 10px;font-size:12px">وريني فين</button></div>').join('');
+  openModal('Q&A وطلب مساعدة', '<p class="muted small" style="margin-top:0">أكتر ٦ حاجات بتتسأل — كل واحدة فيها خطوة عملية.</p>' + rows, 'تمام', async () => { closeModal(); });
+  document.querySelectorAll('.help-go').forEach((b) => b.addEventListener('click', () => {
+    const it = HELP_ITEMS[Number(b.dataset.i)];
+    if (it && it.go) { try { it.go(); } catch (e) {} }
+  }));
+}
 /* ---------- وضع طيران للشات ---------- */
 function toggleChatAirplane() {
   ux.airplane = !ux.airplane; uxSave(); applyUx();
@@ -12158,6 +12221,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تنبيهات ذكية حسب الأهمية', s: (() => { const n = importantChats().length; return n ? (n + ' محادثة فيها رسالة مهمة') : 'مفيش رسايل مهمة دلوقتي'; })(), go: () => openImportantList() },
       { t: 'زر ذعر وأزرار طوارئ', s: lockHash() ? 'مفعّل — دوسة واحدة تقفل التطبيق' : 'مقفول — ظبط رقم سري الأول', go: () => openPanicCenter() },
       { t: 'نموذج استدامة شفاف', s: 'فلوس، بيانات، ومساحة على الجهاز', go: () => openSustainability() },
+      { t: 'إحصائيات نشاط المحادثة', s: activeChat ? 'من الرسايل المحمّلة دلوقتي' : 'افتح محادثة الأول', go: () => openGroupActivity() },
+      { t: 'مهام من المحادثة', s: 'بندوّر على «لازم/ابعتلي/متنساش»', go: () => openTasksFromChat() },
+      { t: 'Q&A وطلب مساعدة', s: '٦ مشاكل شائعة وحلولها', go: () => openHelpCenter() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
