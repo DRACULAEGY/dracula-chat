@@ -2501,6 +2501,7 @@ function wireBubble(node, d, m) {
     node.insertBefore(lbl, node.firstChild);
   }
   node.dataset.mid = d.id;
+  if (!mine && m.from && restrictOn(m.from)) node.classList.add('restricted');
   if (mine && !m.deleted) {
     const tick = el('span', 'tick', '');
     tick.dataset.ts = String(m.ts && m.ts.toMillis ? m.ts.toMillis() : 0);
@@ -2979,6 +2980,22 @@ function tgEnterSelect(id) {
   if (bar) bar.scrollIntoView({ block: 'nearest' });
 }
 window.tgEnterSelect = tgEnterSelect;
+/* تحديد الكل — بيحدد كل الرسايل المحمّلة، وضغطة تانية بتلغي */
+(function wireSelectAll() {
+  const b = document.getElementById('sel-all');
+  if (!b) return;
+  b.addEventListener('click', () => {
+    const nodes = Array.prototype.slice.call(document.querySelectorAll('#messages .msg[data-mid]'));
+    if (!nodes.length) return toast('مفيش رسايل');
+    const all = nodes.every((n) => selectedIds.has(n.dataset.mid));
+    nodes.forEach((n) => {
+      if (all) { selectedIds.delete(n.dataset.mid); n.classList.remove('selected'); }
+      else { selectedIds.add(n.dataset.mid); n.classList.add('selected'); }
+    });
+    updateSelectBar();
+    toast(all ? 'اتلغى التحديد' : 'اتحدد ' + selectedIds.size + ' رسالة');
+  });
+})();
 
 function setSelectMode(on) {
   selectMode = !!on;
@@ -6039,7 +6056,11 @@ function renderMedia() {
   const q = mediaQuery.trim().toLowerCase();
   const items = mediaItems.filter((it) => it.kind === mediaSection && (!q || String(it.name || '').toLowerCase().includes(q)));
   empty.hidden = items.length > 0;
+  let _lastMonth = null;
   items.forEach((it) => {
+    const _d = it.at ? new Date(it.at) : null;
+    const _lbl = _d && !isNaN(_d) ? (_d.getFullYear() + ' · ' + _d.toLocaleString('ar-EG', { month: 'long' })) : 'بدون تاريخ';
+    if (_lbl !== _lastMonth) { _lastMonth = _lbl; box.appendChild(el('div', 'media-month', _lbl)); }
     const row = el('div', 'media-item');
     const thumb = el('div', 'media-thumb');
     thumb.appendChild(el('span', '', it.kind === 'link' ? 'LINK' : fileExt(it.name)));
@@ -9650,6 +9671,18 @@ document.addEventListener('input', (e) => { if (e.target && e.target.id === 'msg
   }, true);
 })();
 
+/* تقييد شخص بدون حظر — رسايله بتتبلور وبتتكشف بضغطة */
+function restrictOn(uid) { try { return localStorage.getItem('restrict:' + uid) === '1'; } catch (e) { return false; } }
+function restrictSet(uid, on) { try { if (on) localStorage.setItem('restrict:' + uid, '1'); else localStorage.removeItem('restrict:' + uid); } catch (e) {} }
+document.addEventListener('click', (ev) => {
+  const n = ev.target && ev.target.closest ? ev.target.closest('#messages .msg.restricted') : null;
+  if (!n) return;
+  ev.stopPropagation();
+  ev.preventDefault();
+  n.classList.add('reveal');
+  toast('دي رسالة من شخص مقيّد — اتكشفت');
+}, true);
+
 /* الوضع البطيء — رسالة واحدة كل مدة، لكل محادثة */
 function slowSecs(cid) { try { return Number(localStorage.getItem('slowMode:' + cid) || 0) || 0; } catch (e) { return 0; } }
 function slowSet(cid, secs) { try { localStorage.setItem('slowMode:' + cid, String(secs || 0)); } catch (e) {} }
@@ -9789,6 +9822,18 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
   const dateRow = tgRow('top', 'القفز لتاريخ');
   dateRow.onclick = () => { tgClosePanels(); openDateJump(); };
   rows.push(dateRow);
+  const _ruid = activeChat.peerUid;
+  if (_ruid && _ruid !== me.uid) {
+    const _ron = restrictOn(_ruid);
+    const restrictRow = tgRow('eye', _ron ? 'إلغاء تقييد الشخص' : 'تقييد الشخص', _ron ? 'مقيّد' : '');
+    restrictRow.onclick = () => {
+      tgClosePanels();
+      restrictSet(_ruid, !_ron);
+      toast(_ron ? 'اتفك التقييد' : 'اتقيّد — رسايله هتتبلور لحد ما تدوس عليها');
+      try { rerenderMessages(); } catch (e) {}
+    };
+    rows.push(restrictRow);
+  }
   const arch = tgRow('archive', archived ? 'إرجاع من الأرشيف' : 'إخفاء المحادثة'); arch.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'chats', activeChat.id), { archived: { [me.uid]: !archived }, archivedManual: { [me.uid]: Date.now() } }, { merge: true }); toast(archived ? 'رجعت للقائمة' : 'اتأرشفت'); show('#screen-home'); renderChats(); }; rows.push(arch);
   const more = tgRow('info', 'كل خيارات المحادثة'); more.onclick = () => { tgClosePanels(); document.getElementById('chat-more-btn').click(); }; rows.push(more);
   tgDropdown(rows, menuBtn);

@@ -1901,3 +1901,12 @@ html.dc-wide .msg{ max-width:100%; }
 .row.pinned-chat .name::before{ content:'📌'; margin-inline-end:5px; font-size:12px; }
 
 .reduce-motion *{animation:none!important;transition:none!important}
+
+/* تقييد شخص بدون حظر */
+.msg.restricted > *:not(.tick) { filter: blur(5px); transition: filter .15s; }
+.msg.restricted { position: relative; cursor: pointer; }
+.msg.restricted::before { content: '🔒'; position: absolute; inset-inline-end: 8px; top: 6px; font-size: 13px; opacity: .9; z-index: 2; }
+.msg.restricted.reveal > *:not(.tick) { filter: none; }
+.msg.restricted.reveal::before { content: '👁'; }
+/* أرشيف الوسائط بالشهر */
+.media-month { font-size: 12px; opacity: .65; margin: 14px 4px 6px; letter-spacing: .2px; }
