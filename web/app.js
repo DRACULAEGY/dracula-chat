@@ -4340,7 +4340,13 @@ async function openChat(chatId, peerUid, label, meta) {
     }
     vanishSec = Number((c.vanish || {}).seconds || 0);
     /* مفيش مؤقت للمحادثة دي؟ نستخدم الافتراضي اللي المستخدم ظبطه */
-    if (!vanishSec) { const _dv = defVanishSec(); if (_dv) vanishSec = _dv; }
+    if (!vanishSec) {
+      const _dv = defVanishSec();
+      if (_dv) {
+        vanishSec = _dv;
+        try { toast('مؤقت الاختفاء الافتراضي شغال — الرسايل الجديدة تتمسح بعد ' + vanishLabel(_dv)); } catch (e) {}
+      }
+    }
     peerReads = (activeChat && activeChat.isGroup)
       ? Object.keys(c.reads || {}).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number((c.reads || {})[u] || 0)), 0)
       : (c.reads || {})[peerUid] || 0;
