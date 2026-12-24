@@ -199,8 +199,26 @@ function openGlobalSearch() {
     if (q.length < 2) { box.innerHTML = '<p class="muted small">اكتب حرفين على الأقل.</p>'; return; }
     box.innerHTML = '<p class="muted small">بيدوّر…</p>';
     const rows = await globalSearch(q);
-    if (!rows.length) { box.innerHTML = '<p class="muted small">مفيش نتايج.</p>'; return; }
-    box.innerHTML = '';
+    gsRows = rows;
+    paintGs();
+  };
+  let gsRows = [];
+  let gsFilter = 'all';
+  const matchFilter = (r) => {
+    const t = String(r.text || '');
+    if (gsFilter === 'links') return /https?:\/\//i.test(t);
+    if (gsFilter === 'nums') return /\d{3,}/.test(t);
+    if (gsFilter === 'mail') return /[\w.+-]+@[\w-]+\.[\w.]+/.test(t);
+    return true;
+  };
+  const paintGs = () => {
+    const rows = gsRows.filter(matchFilter);
+    const chips = [['all', 'الكل'], ['links', 'روابط'], ['nums', 'أرقام'], ['mail', 'إيميلات']]
+      .map(([k, t]) => '<button type="button" class="gs-chip" data-f="' + k + '" style="border:1px solid ' + (gsFilter === k ? '#37b96b' : '#33507c') + ';background:' + (gsFilter === k ? '#173a28' : 'transparent') + ';color:#e7eef7;border-radius:14px;padding:5px 11px;margin:2px;font-size:12px">' + t + '</button>').join('');
+    const head = '<div id="gs-chips" style="margin:6px 0 8px">' + chips + '</div>';
+    if (!gsRows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج.</p>'; wireGs(); return; }
+    if (!rows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج بالفلتر ده — جرّب «الكل».</p>'; wireGs(); return; }
+    box.innerHTML = head;
     rows.forEach((r) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -216,6 +234,10 @@ function openGlobalSearch() {
       });
       box.appendChild(b);
     });
+    wireGs();
+  };
+  const wireGs = () => {
+    document.querySelectorAll('#gs-chips .gs-chip').forEach((b) => b.addEventListener('click', () => { gsFilter = b.dataset.f; paintGs(); }));
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 350); });
   setTimeout(() => input.focus(), 150);
@@ -3386,6 +3408,7 @@ function applyMessagesSnap(chatId, snap) {
   }
   lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
   renderMessageList(lastMessagesSnap);
+  try { scanSensitiveAsk(chatId); } catch (e) {}
 }
 let serverFilledChat = '';
 function subscribeMessages(chatId) {
@@ -4149,6 +4172,78 @@ function openLearnCenter() {
     const tip = LEARN_TIPS[Number(b.dataset.i)];
     if (tip && tip.go) { try { tip.go(); } catch (e) {} }
   }));
+}
+/* ---------- تنبيه المعلومات الحساسة (تصيّد/انتحال) ---------- */
+const SENSITIVE_ASK = [
+  { re: /(كود|رمز|رقم)\s*(التحقق|التأكيد|السري|المرور)|OTP|one[\s-]?time|verification code/i, why: 'بتطلب كود تحقق' },
+  { re: /(كلمة\s*(ال)?(سر|مرور)|password|باسورد)/i, why: 'بتطلب كلمة سر' },
+  { re: /(رقم\s*(ال)?(كارت|بطاقة)|CVV|CVC|card number|كود\s*(ال)?كارت)/i, why: 'بتطلب بيانات كارت' },
+  { re: /(الرقم\s*(ال)?سري|PIN|pin code)/i, why: 'بتطلب رقم سري' },
+  { re: /(حسابك\s*(ه)?يتقفل|سيتم\s*إغلاق|verify your account|ادخل\s*من\s*الرابط)/i, why: 'بتهدد بإغلاق الحساب وتطلب تدخل' },
+];
+function sensitiveReason(text) {
+  const t = String(text || '');
+  if (t.length > 400) return '';
+  for (const r of SENSITIVE_ASK) if (r.re.test(t)) return r.why;
+  return '';
+}
+function paintSensitiveWarn(reason) {
+  let el2 = document.getElementById('sens-warn');
+  if (!reason) { if (el2) el2.remove(); return; }
+  if (!el2) {
+    el2 = document.createElement('div');
+    el2.id = 'sens-warn';
+    el2.style.cssText = 'margin:8px 12px;background:#3a1d1f;color:#ffc9cb;border:1px solid #7a2a2e;border-radius:12px;padding:10px 12px;font-size:13px;display:flex;gap:8px;align-items:flex-start';
+    const host = document.getElementById('screen-chat') || document.body;
+    const comp = document.getElementById('composer');
+    if (comp && comp.parentElement) comp.parentElement.insertBefore(el2, comp);
+    else host.appendChild(el2);
+  }
+  el2.innerHTML = '<span style="flex:1 1 auto">⚠️ الرسالة الأخيرة ' + esc(reason) + '. متبعتش أكواد أو كلمات سر أو بيانات كارت لأي حد — حتى لو قال إنه من الدعم.</span>';
+  const x = document.createElement('button');
+  x.type = 'button'; x.textContent = '×';
+  x.style.cssText = 'background:none;border:0;color:#ffc9cb;font-size:18px;line-height:1';
+  x.onclick = () => { try { el2.remove(); } catch (e) {} };
+  el2.appendChild(x);
+}
+function scanSensitiveAsk(chatId) {
+  try {
+    if (ux && ux.sensOff) { paintSensitiveWarn(''); return; }
+    const docs = (lastMessagesSnap && lastMessagesSnap.docs) || [];
+    let found = '';
+    for (let i = docs.length - 1; i >= 0 && i >= docs.length - 8; i--) {
+      const m = docs[i].data() || {};
+      if (m.deleted || !m.from || m.from === me.uid) continue;
+      found = sensitiveReason(m.text);
+      if (found) break;
+    }
+    if (document.body.dataset.screen !== '#screen-chat') return;
+    paintSensitiveWarn(found);
+  } catch (e) {}
+}
+/* ---------- فعالية بتذكير ---------- */
+function openEventReminder() {
+  const now = new Date(Date.now() + 3600000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const local = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + 'T' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+  openModal('فعالية بتذكير',
+    '<label class="field"><span>اسم الفعالية</span><input id="ev-title" maxlength="80" placeholder="مثال: اجتماع الجروب الأسبوعي"></label>' +
+    '<label class="field"><span>الميعاد</span><input id="ev-when" type="datetime-local" value="' + local + '"></label>' +
+    '<label class="field"><span>تفاصيل (اختياري)</span><input id="ev-note" maxlength="120" placeholder="المكان أو اللينك"></label>' +
+    '<p class="muted small">التذكير بيتحفظ على حسابك، والتطبيق ينبّهك في الميعاد.</p>', 'أضف التذكير', async () => {
+      const title = (document.getElementById('ev-title')?.value || '').trim();
+      const when = document.getElementById('ev-when')?.value || '';
+      const note = (document.getElementById('ev-note')?.value || '').trim();
+      if (!title) { toast('اكتب اسم الفعالية'); return; }
+      const at = when ? new Date(when).getTime() : 0;
+      if (!at || at < Date.now() - 60000) { toast('اختار ميعاد جاي'); return; }
+      const list = remindList().slice();
+      list.push({ note: title, text: title, label: 'فعالية' + (note ? ' · ' + note : ''), at, kind: 'event' });
+      await saveRemind(list);
+      try { reminderPermission(); } catch (e) {}
+      closeModal();
+      toast('اتضافت الفعالية: ' + title);
+    });
 }
 /* ---------- وضع طيران للشات ---------- */
 function toggleChatAirplane() {
@@ -11980,6 +12075,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'مؤقت الاختفاء الافتراضي', s: defVanishSec() ? ('الرسايل الجديدة تتمسح بعد ' + vanishLabel(defVanishSec())) : 'مقفول', go: () => { cycleDefVanish(); tgRenderSettings(); } },
       { t: 'تحذير الروابط المشبوهة', s: ux.linkWarnOff ? 'مقفول' : 'مفعّل — تنبيه قبل فتح رابط مختصر أو مموّه', go: () => { toggleUx('linkWarnOff', 'تحذير الروابط المشبوهة'); tgRenderSettings(); } },
       { t: 'مركز تعلم مصغر', s: '٦ نصايح سريعة للاستخدام', go: () => openLearnCenter() },
+      { t: 'فعالية بتذكير', s: (() => { const n = remindList().filter((x) => x.kind === 'event').length; return n ? (n + ' فعالية مسجلة') : 'ضيف فعالية وهنبّهك في ميعادها'; })(), go: () => openEventReminder() },
+      { t: 'تنبيه المعلومات الحساسة', s: ux.sensOff ? 'مقفول' : 'مفعّل — بيحذّرك لو حد طلب كود أو كلمة سر', go: () => { toggleUx('sensOff', 'تنبيه المعلومات الحساسة'); try { scanSensitiveAsk(activeChat && activeChat.id); } catch (e) {} tgRenderSettings(); } },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
