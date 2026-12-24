@@ -4338,14 +4338,14 @@ async function openChat(chatId, peerUid, label, meta) {
         if (st.textContent === 'بيكتب…') st.textContent = lastPeerState;
       }, 5200);
     }
-    vanishSec = Number((c.vanish || {}).seconds || 0);
-    /* مفيش مؤقت للمحادثة دي؟ نستخدم الافتراضي اللي المستخدم ظبطه */
-    if (!vanishSec) {
+    /* 0 = مفيش إعداد للمحادثة (يمشي على الافتراضي) · -1 = مقفول صراحة للمحادثة دي */
+    const _rawV = Number((c.vanish || {}).seconds || 0);
+    if (_rawV < 0) vanishSec = 0;
+    else if (_rawV > 0) vanishSec = _rawV;
+    else {
       const _dv = defVanishSec();
-      if (_dv) {
-        vanishSec = _dv;
-        try { toast('مؤقت الاختفاء الافتراضي شغال — الرسايل الجديدة تتمسح بعد ' + vanishLabel(_dv)); } catch (e) {}
-      }
+      vanishSec = _dv || 0;
+      if (_dv) { try { toast('مؤقت الاختفاء الافتراضي شغال — الرسايل الجديدة تتمسح بعد ' + vanishLabel(_dv)); } catch (e) {} }
     }
     peerReads = (activeChat && activeChat.isGroup)
       ? Object.keys(c.reads || {}).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number((c.reads || {})[u] || 0)), 0)
@@ -6285,23 +6285,30 @@ $('#chat-more-btn').addEventListener('click', async () => {
   });
   $('#opt-vanish').addEventListener('click', async () => {
     closeModal();
-    const cur = Number((c.vanish || {}).seconds || 0);
+    const cur = Number((c.vanish || {}).seconds || 0);   // 0 = مفيش إعداد للمحادثة · -1 = مقفول صراحة
+    const dv = defVanishSec();
+    /* النافذة بتعرض القيمة الفعلية: الافتراضي لو مفيش إعداد للمحادثة */
     openModal('الرسايل اللي بتتمسح لوحدها', `
       <label class="field"><span>الرسايل الجديدة تتمسح بعد قد إيه؟</span>
         <select id="vanish-sel" style="width:100%;box-sizing:border-box;padding:10px;border-radius:12px;background:#0b1220;color:#e6eefc;border:1px solid #22304a">
-          <option value="0">متتمسحش</option>
+          ${dv ? '<option value="def">الافتراضي: ' + vanishLabel(dv) + '</option>' : ''}
+          <option value="0">متتمسحش في المحادثة دي</option>
           <option value="60">دقيقة</option>
           <option value="3600">ساعة</option>
           <option value="86400">24 ساعة</option>
         </select></label>
-      <p class="muted small">ده بيخص المحادثة دي لوحدها.<br>الرسايل القديمة زي ما هي.</p>`, 'احفظ', async () => {
+      <p class="muted small">ده بيخص المحادثة دي لوحدها.<br>الرسايل القديمة زي ما هي.${dv ? '<br>الافتراضي على جهازك: ' + vanishLabel(dv) + '.' : ''}</p>`, 'احفظ', async () => {
       const sel = $('#vanish-sel');
-      const sec = Number(sel ? sel.value : 0);
+      const raw = sel ? String(sel.value) : '0';
+      const sec = raw === 'def' ? 0 : (raw === '0' ? -1 : Number(raw));
       await setDoc(doc(db, 'chats', id), { vanish: { seconds: sec } }, { merge: true });
-      vanishSec = sec;
-      toast(sec ? 'الرسايل الجديدة هتتمسح لوحدها' : 'الرسايل مش هتتمسح');
+      vanishSec = sec < 0 ? 0 : (sec > 0 ? sec : dv);
+      toast(sec < 0 ? 'الرسايل مش هتتمسح في المحادثة دي'
+        : (sec > 0 ? ('الرسايل الجديدة هتتمسح بعد ' + vanishLabel(sec))
+          : (dv ? ('رجع للافتراضي: ' + vanishLabel(dv)) : 'الرسايل مش هتتمسح')));
     });
-    const sel = $('#vanish-sel'); if (sel) sel.value = String(cur);
+    const sel = $('#vanish-sel');
+    if (sel) sel.value = cur < 0 ? '0' : (cur > 0 ? String(cur) : (dv ? 'def' : '0'));
   });
   $('#opt-tone').addEventListener('click', () => {
     closeModal();
