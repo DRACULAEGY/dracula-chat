@@ -9603,6 +9603,32 @@ function tgSyncEmpty() {
   if (!box || !list) return;
   const real = Array.from(list.children).some((n) => !n.classList.contains('day') && !n.hidden);
   box.hidden = real;
+  if (real) return;
+  /* الفلتر شغال والنتايج صفر: رسالة مخصوصة + زر يشيل الفلتر. الحالة العامة زي ما هي. */
+  const filtered = !!(chatSearchFrom || chatSearchTo);
+  const b = box.querySelector('b');
+  const sp = box.querySelector('span');
+  if (b) b.textContent = filtered ? 'مفيش نتايج في المدى ده' : 'ما من رسائل هنا بعد…';
+  if (sp) sp.textContent = filtered ? 'جرّب توسّع المدى أو اشيل الفلتر.' : 'يمكنك كتابة رسالة أو الضغط على المرفق لإرساله.';
+  let btn = document.getElementById('ce-clear-filter');
+  if (filtered && !btn) {
+    btn = document.createElement('button');
+    btn.id = 'ce-clear-filter';
+    btn.type = 'button';
+    btn.className = 'btn ghost';
+    btn.textContent = 'شيل الفلتر';
+    btn.style.marginTop = '10px';
+    btn.addEventListener('click', () => {
+      chatSearchFrom = 0; chatSearchTo = 0;
+      try { rerenderMessages(); } catch (e) {}
+      try { paintSearchFilterState(); } catch (e) {}
+      try { tgSyncEmpty(); } catch (e) {}
+      toast('الفلتر اتشال');
+    });
+    box.appendChild(btn);
+  } else if (!filtered && btn) {
+    btn.remove();
+  }
 }
 new MutationObserver(tgSyncEmpty).observe(document.getElementById('messages'), { childList: true, subtree: false });
 setInterval(tgSyncEmpty, 900);
