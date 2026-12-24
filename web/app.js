@@ -7,7 +7,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
   getFirestore, doc, getDoc, getDocFromServer, getDocsFromServer, setDoc, updateDoc, collection, query, where, onSnapshot,
-  addDoc, orderBy, limit, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch
+  addDoc, orderBy, limit, startAfter, endBefore, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 import {
   getStorage, ref as storageRef, uploadBytes, getDownloadURL
@@ -703,12 +703,28 @@ function openCards() {
   }));
 }
 
+/* يجيب رسايل محادثة على صفحات (٢٠٠ للصفحة) — بدل limit(2000) مرة واحدة */
+async function fetchChatMessages(cid, max) {
+  const out = [];
+  let cursor = null;
+  const cap = max || 5000;
+  while (out.length < cap) {
+    const parts = [collection(db, 'chats', cid, 'messages'), orderBy('ts', 'asc'), limit(200)];
+    if (cursor) parts.push(startAfter(cursor));
+    const snap = await getDocs(query(...parts));
+    if (!snap.docs.length) break;
+    snap.forEach((d) => out.push(d));
+    cursor = snap.docs[snap.docs.length - 1];
+    if (snap.docs.length < 200) break;
+  }
+  return out;
+}
 /* تصدير المحادثة كملف نصي */
 async function tgExportChat() {
   const cid = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
   if (!cid) return toast('افتح محادثة الأول');
   try {
-    const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'asc'), limit(2000)));
+    const snap = await fetchChatMessages(cid, 5000);
     const lines = [];
     snap.forEach((d) => {
       const m = d.data();
@@ -731,7 +747,7 @@ async function tgChatStats() {
   const cid = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
   if (!cid) return toast('افتح محادثة الأول');
   try {
-    const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'asc'), limit(2000)));
+    const snap = await fetchChatMessages(cid, 5000);
     let mine = 0, theirs = 0, media = 0, first = null, last = null;
     snap.forEach((d) => {
       const m = d.data();
@@ -1317,12 +1333,17 @@ const profileCache = new Map();
 
 async function loadProfile(uid) {
   if (profileCache.has(uid)) return profileCache.get(uid);
+  try {
+    const c = JSON.parse(localStorage.getItem('dcprof:' + uid) || 'null');
+    if (c && c.at && Date.now() - c.at < 15 * 60 * 1000 && c.p) { profileCache.set(uid, c.p); return c.p; }
+  } catch (e) {}
   const snap = await getDoc(doc(db, 'users', uid));
   if (!snap.exists()) { HIDDEN_UIDS.add(uid); profileCache.set(uid, { name: 'مستخدم', phone: '' }); return profileCache.get(uid); }
   const p = snap.data();
   if (p && p.hidden === true) HIDDEN_UIDS.add(uid);
   else if (p && p.hidden === false) HIDDEN_UIDS.delete(uid);   /* إلغاء الإخفاء من غير نشر جديد */
   profileCache.set(uid, p);
+  try { localStorage.setItem('dcprof:' + uid, JSON.stringify({ at: Date.now(), p })); } catch (e) {}
   return p;
 }
 
@@ -1874,7 +1895,7 @@ function renderMe() {
 /* ------------------------------------------------------------------ home list */
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
-  const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid));
+  const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
   chatsUnsub = onSnapshot(q, (snap) => {
     chatsLoaded = true;
     allChats = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -2042,7 +2063,7 @@ let storiesUnsub = null;
 
 function watchStories() {
   if (storiesUnsub) storiesUnsub();
-  const q = query(collection(db, 'stories'), orderBy('at', 'desc'), limit(60));
+  const q = query(collection(db, 'stories'), orderBy('at', 'desc'), limit(40));
   storiesUnsub = onSnapshot(q, (snap) => {
     const now = Date.now();
     stories = snap.docs
@@ -3432,7 +3453,7 @@ function jumpToMessage(id) {
 
 // Newest first, and older ones on demand — a long conversation opens at its recent end
 // and nothing is unreachable behind a fixed cap.
-let msgPage = 300;
+let msgPage = 100;
 
 /* ===== نغمة لكل محادثة ===== */
 const TONE_PRESETS = { a: [660, 880], b: [523, 659, 784], c: [880, 0, 880], d: [392, 523] };
@@ -3464,10 +3485,13 @@ function playChatTone(chatId) {
 const TONE_LABELS = { default: 'الافتراضي', a: 'نغمة ١', b: 'نغمة ٢', c: 'نغمة ٣', d: 'نغمة ٤', off: 'صامت' };
 
 let lastSeenMsgId = null;
+let olderDocs = [];      /* رسايل أقدم اتحمّلت بصفحات (endBefore) — الأحدث لسه في الـlistener */
+let liveDocs = [];       /* آخر لقطة من الـlistener */
 function applyMessagesSnap(chatId, snap) {
   // read the hidden list at render time, straight from the private record as well as memory
   const hiddenNow = new Set(Array.from(hiddenMsgs).concat(((myPrivate && myPrivate.hiddenMsgs) || [])));
-  const docs = snap.docs.slice().reverse().filter((d) => !hiddenNow.has(d.id));
+  liveDocs = snap.docs.slice();
+  const docs = olderDocs.concat(snap.docs.slice().reverse()).filter((d) => !hiddenNow.has(d.id));
   const newest = docs[docs.length - 1];
   if (newest) {
     const nm = newest.data();
@@ -3482,6 +3506,7 @@ let serverFilledChat = '';
 function subscribeMessages(chatId) {
   if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
   const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(msgPage));
+  olderDocs = [];
   messagesUnsub = onSnapshot(q, (snap) => {
     /* لو الـlistener جايب من السيرفر خلاص، مفيش داعي لقراءة تانية من السيرفر */
     if (snap && snap.metadata && snap.metadata.fromCache === false) serverFilledChat = chatId;
@@ -3501,10 +3526,29 @@ function subscribeMessages(chatId) {
     }, 800);
   }
 }
-function loadOlderMessages() {
+async function loadOlderMessages() {
   if (!activeChat) return;
-  msgPage += 300;
-  subscribeMessages(activeChat.id);
+  const cid = activeChat.id;
+  const cur = (lastMessagesSnap && lastMessagesSnap.docs) || [];
+  const oldest = cur[0];
+  if (!oldest) return;
+  try {
+    /* صفحة واحدة أقدم بس (١٠٠ قراءة) بدل ما نعيد قراءة النافذة كلها */
+    const qOld = query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), endBefore(oldest), limit(100));
+    const snap = await getDocs(qOld);
+    if (!snap.docs.length) {
+      toast('مفيش رسايل أقدم');
+      const b = document.getElementById('load-older');
+      if (b) { b.disabled = false; b.textContent = 'مفيش رسايل أقدم'; }
+      return;
+    }
+    olderDocs = snap.docs.slice().reverse().concat(olderDocs);
+    if (activeChat && activeChat.id === cid) applyMessagesSnap(cid, { docs: liveDocs });
+  } catch (e) {
+    toast('مش قادر أجيب الأقدم');
+    const b = document.getElementById('load-older');
+    if (b) { b.disabled = false; b.textContent = 'تحميل الرسايل الأقدم'; }
+  }
 }
 
 /* a message that expires while the chat is open must go by itself, not on the next render */
@@ -4727,7 +4771,7 @@ async function openChat(chatId, peerUid, label, meta) {
   show('#screen-chat');
   $('#messages').innerHTML = '';
   resetMessageCache();
-  msgPage = 300;
+  msgPage = 100;
   // fetch the hidden list fresh for this chat instead of trusting whatever arrived first
   try {
     const pv = await getDoc(doc(db, 'users', me.uid, 'private', 'me'));
@@ -7205,6 +7249,17 @@ async function toggleFavorite(key) {
   try { await saveProfile(me.uid, { favorites: [...favorites] }); } catch (e) { toast('المفضلة ماتحفظتش'); }
 }
 
+let mediaCursor = null;
+async function loadMoreMedia() {
+  if (!mediaCursor || !activeChat) return;
+  const cid = activeChat.id;
+  try {
+    const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), endBefore(mediaCursor), limit(200)));
+    mediaCursor = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
+    snap.forEach((d) => { mediaItems = mediaItems.concat(classifyMessage(d.data())); });
+    if (activeChat && activeChat.id === cid) renderMedia();
+  } catch (e) { toast('مش قادر أجيب أكتر'); }
+}
 function renderMedia() {
   const box = $('#media-list');
   const empty = $('#media-empty');
@@ -7238,6 +7293,13 @@ function renderMedia() {
   }
   const items = mediaAlbum ? items0.filter((it) => monthOf(it) === mediaAlbum) : items0;
   empty.hidden = items.length > 0;
+  if (mediaCursor) {
+    const mb = el('button', 'btn ghost', 'حمّل أكتر');
+    mb.type = 'button'; mb.id = 'media-more';
+    mb.style.cssText = 'width:100%;margin-top:10px';
+    mb.addEventListener('click', () => { mb.disabled = true; mb.textContent = 'بجيب…'; loadMoreMedia(); });
+    box.appendChild(mb);
+  }
   let _lastMonth = null;
   items.forEach((it) => {
     const _ms = it.at && it.at.toMillis ? it.at.toMillis() : (it.at && it.at.seconds ? it.at.seconds * 1000 : (typeof it.at === 'number' ? it.at : 0));
@@ -7281,8 +7343,9 @@ async function openMediaHub() {
   renderMedia();
   await loadFavorites();
   try {
-    const q = query(collection(db, 'chats', activeChat.id, 'messages'), orderBy('ts', 'desc'), limit(500));
+    const q = query(collection(db, 'chats', activeChat.id, 'messages'), orderBy('ts', 'desc'), limit(200));
     const snap = await getDocs(q);
+    mediaCursor = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
     snap.forEach((d) => { mediaItems = mediaItems.concat(classifyMessage(d.data())); });
   } catch (e) { console.error('media hub', e); }
   renderMedia();
