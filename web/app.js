@@ -589,6 +589,24 @@ async function tgOpenSelfChat() {
 }
 window.__tgSelfChat = tgOpenSelfChat;
 
+/* حجم خط محادثة معيّنة */
+function chatFontKey(id) { return 'dchat.cfont.' + id; }
+function applyChatFont(id) {
+  if (!id) return;
+  let v = ''; try { v = localStorage.getItem(chatFontKey(id)) || ''; } catch (e) {}
+  const box = document.getElementById('messages');
+  if (box) box.style.fontSize = v === 'l' ? '18px' : (v === 's' ? '13px' : '');
+}
+function cycleChatFont() {
+  if (!activeChat) return toast('افتح محادثة الأول');
+  const id = activeChat.id;
+  let v = ''; try { v = localStorage.getItem(chatFontKey(id)) || ''; } catch (e) {}
+  const next = v === '' ? 's' : (v === 's' ? 'l' : '');
+  try { if (next) localStorage.setItem(chatFontKey(id), next); else localStorage.removeItem(chatFontKey(id)); } catch (e) {}
+  applyChatFont(id);
+  toast('خط المحادثة دي: ' + (next === 's' ? 'صغير' : (next === 'l' ? 'كبير' : 'افتراضي')));
+}
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -3272,6 +3290,7 @@ function applyChannelMode() {
 let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
   try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
+  setTimeout(() => { try { applyChatFont(chatId); } catch (e) {} }, 60);
   /* فتح محادثة بسرعة ورا التانية: كل فتحة بتاخد رقم، وأي فتحة قديمة بتسيب الشغل
      بمجرد ما رقمها يبقى قديم — وإلا اشتراكاتها تفضل راكبة والشاشة على محادثة تانية. */
   const gen = ++openChatGen;
@@ -10474,6 +10493,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
       { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
       { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
+      { t: 'خط المحادثة الحالية', s: 'صغير / كبير / افتراضي', go: () => cycleChatFont() },
       { t: 'دردشة مع نفسي', s: 'محتاج تفعيل', go: null, off: true },
       { t: 'الوضع الليلي التلقائي', s: ux.autotheme ? 'مفعّل — ليلاً لوحده' : 'مقفول', go: () => toggleUx('autotheme', 'الوضع الليلي التلقائي') },
       { t: 'تصدير الرسائل المحفوظة', s: 'ملف نصي', go: () => tgExportStarred() },
