@@ -1828,12 +1828,15 @@ body.dc-focus .fab-new,
 body.dc-focus #story-strip,
 body.dc-focus .folder-row{ display:none !important; }
 .dc-focus-exit{
-  position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom,0px) + 14px);
+  position:fixed; left:50%; transform:translateX(-50%);
+  bottom:calc(env(safe-area-inset-bottom,0px) + 76px);
   z-index:60; padding:9px 16px; border-radius:20px; border:1px solid var(--tg-line);
   background:var(--tg-panel); color:var(--tg-fg); font-size:13px; font-weight:600;
   box-shadow:0 6px 18px rgba(0,0,0,.25);
+  display:none;
 }
-.dc-focus-exit[hidden]{ display:none; }
+/* الزر ده مالوش وجود غير ووضع التركيز شغال */
+body.dc-focus .dc-focus-exit{ display:block; }
 
 html.dc-contrast[data-theme="dark"]{ --tg-muted:#cfdbe6; --tg-nav-idle:#cfdbe6; --tg-fg2:#ffffff; --tg-line:rgba(255,255,255,.16); --tg-card-line:rgba(255,255,255,.16); }
 html.dc-contrast[data-theme="light"]{ --tg-muted:#2f363c; --tg-nav-idle:#2f363c; --tg-fg2:#000000; --tg-line:#8b949c; --tg-card-line:#8b949c; }

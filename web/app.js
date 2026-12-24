@@ -2046,8 +2046,9 @@ async function fillLinkCard(card, url) {
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
-    const r = await fetch('https://api.microlink.io/?url=' + encodeURIComponent(url), { signal: ctl.signal });
-    clearTimeout(timer);
+    let r;
+    try { r = await fetch('https://api.microlink.io/?url=' + encodeURIComponent(url), { signal: ctl.signal }); }
+    finally { clearTimeout(timer); }
     const j = await r.json();
     const d = (j && j.data) || {};
     const img = d.image ? (typeof d.image === 'string' ? d.image : (d.image.url || '')) : '';
@@ -2073,8 +2074,9 @@ async function translateText(text) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 6000);
   const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(String(text).slice(0, 1200));
-  const r = await fetch(u, { signal: ctl.signal });
-  clearTimeout(timer);
+  let r;
+  try { r = await fetch(u, { signal: ctl.signal }); }
+  finally { clearTimeout(timer); }
   const j = await r.json();
   const out = (j && j[0] && j[0].map) ? j[0].map((x) => (x && x[0]) || '').join('') : '';
   if (out) { try { localStorage.setItem(trKey(text), out); } catch (e) {} }
@@ -2141,7 +2143,7 @@ function buildMessageNodes(d, m) {
       const opts = Array.isArray(m.poll.opts) ? m.poll.opts : [];
       const serverVotes = (chatMeta && chatMeta.polls && chatMeta.polls[d.id]) || {};
       const votesMap = { ...serverVotes, ...(pollLocal[d.id] || {}) };
-      const counts = opts.map((_, i) => Object.keys(votesMap).filter((u) => Number(votesMap[u]) === i).length);
+      const counts = opts.map((_, i) => Object.keys(votesMap).filter((u) => votesMap[u] !== null && votesMap[u] !== undefined && votesMap[u] !== '' && Number(votesMap[u]) === i).length);
       const total = counts.reduce((a, b) => a + b, 0);
       const myVote = votesMap[me.uid] === undefined || votesMap[me.uid] === null ? -1 : Number(votesMap[me.uid]);
       opts.forEach((o, i) => {
@@ -2709,7 +2711,7 @@ function messageActions(ref, m) {
   const q = (s) => esc(s);
   openModal('الرسالة', `
     <p class="muted small" style="margin-top:0">${q((m.text || '').slice(0, 90))}</p>
-    <div class="reacting" id="react-row">
+    <div class="reacting" id="react-row"><button type="button" id="react-more" title="إيموجي تاني">＋</button>
       ${['👍', '❤️', '😂', '😮', '😢'].map((e) => `<button type="button" data-emoji="${e}">${e}</button>`).join('')}
     </div>
     <button class="btn ghost" id="act-reply" type="button">رد على الرسالة</button>
@@ -2742,6 +2744,19 @@ function messageActions(ref, m) {
     }));
   });
 
+  const reactMore = document.getElementById('react-more');
+  if (reactMore) reactMore.addEventListener('click', () => {
+    openModal('رد فعل تاني', '<label class="field"><span>اكتب إيموجي</span><input id="react-custom" maxlength="4" placeholder="🙂"></label>', 'حطّه', async () => {
+      const v = (document.getElementById('react-custom')?.value || '').trim();
+      if (!v) return;
+      try {
+        const cur = (m.reactions && Array.isArray(m.reactions[v]) && m.reactions[v].indexOf(me.uid) >= 0);
+        await updateDoc(ref.ref, new FieldPath('reactions', v), cur ? arrayRemove(me.uid) : arrayUnion(me.uid));
+        closeModal();
+        toast('اتحط الرد');
+      } catch (e) { toast('الرد ماحصلش'); }
+    });
+  });
   document.querySelectorAll('#react-row button').forEach((b) => {
     b.addEventListener('click', async () => {
       closeModal();
@@ -3458,13 +3473,18 @@ function startSchedulerTicker() {
     const due = schedList().filter((x) => x.at <= Date.now());
     if (!due.length) return;
     for (const it of due) {
+      /* نشيلها من الجدول الأول: لو التطبيق اتقفل في نص الإرسال، التيك اللي بعده مايبعتهاش تاني */
+      await saveSched(schedList().filter((x) => !(x.chatId === it.chatId && x.at === it.at && x.text === it.text)));
       try {
         await addDoc(collection(db, 'chats', it.chatId, 'messages'), { from: me.uid, text: it.text, ts: serverTimestamp(), type: 'text', scheduled: true });
         await touchChat(it.chatId, null, { lastMessage: it.text.slice(0, 80), lastAt: serverTimestamp() });
         toast('اتبعتت الرسالة المجدولة');
-      } catch (e) { toast('الرسالة المجدولة مابعتتش'); }
+      } catch (e) {
+        /* الإرسال فشل: رجّعها للجدول بدقيقة كمان بدل ما تضيع */
+        try { await saveSched(schedList().concat([{ ...it, at: Date.now() + 60000 }])); } catch (e2) {}
+        toast('الرسالة المجدولة مابعتتش — هتحاول تاني');
+      }
     }
-    await saveSched(schedList().filter((x) => x.at > Date.now()));
   }, 15000);
 }
 function openScheduledList() {
@@ -7823,6 +7843,90 @@ if ($('#home-more-btn')) $('#home-more-btn').addEventListener('click', (ev) => {
   tgDropdown(rows, ev.currentTarget);
 });
 if ($('#chat-menu-btn')) $('#chat-menu-btn').addEventListener('click', (ev) => { ev.stopPropagation(); toggleSheet('chat-menu'); });
+/* ---------- أدوات المحادثة: تقسيم الفاتورة، الرسايل المثبتة، غير مقروء، إخفاء ---------- */
+function chatMenuAct(act) {
+  if (!activeChat) return;
+  const cid = activeChat.id;
+  if (act === 'bill-split') {
+    openModal('تقسيم الفاتورة', `
+      <label class="field"><span>المبلغ</span><input id="bill-amount" inputmode="decimal" placeholder="0"></label>
+      <label class="field"><span>عدد الأفراد</span><input id="bill-people" inputmode="numeric" value="2"></label>
+      <p class="muted small" id="bill-out">النصيب: —</p>`, 'ابعت التقسيم', async () => {
+      const amt = Number((document.getElementById('bill-amount')?.value || '').replace(/[^0-9.]/g, ''));
+      const n = Math.max(1, Number(document.getElementById('bill-people')?.value || 1));
+      if (!amt) return toast('اكتب المبلغ');
+      const share = (amt / n).toFixed(2);
+      closeModal();
+      try {
+        await addDoc(collection(db, 'chats', cid, 'messages'), {
+          from: me.uid, type: 'text', ts: serverTimestamp(),
+          text: 'تقسيم الفاتورة: ' + amt + ' على ' + n + ' = ' + share + ' للفرد',
+        });
+        await touchChat(cid, activeChat.peerUid || null, { lastMessage: 'تقسيم فاتورة' });
+        toast('اتبعت التقسيم');
+      } catch (e) { toast('التقسيم مابعتش'); }
+    });
+    const upd = () => {
+      const amt = Number((document.getElementById('bill-amount')?.value || '').replace(/[^0-9.]/g, ''));
+      const n = Math.max(1, Number(document.getElementById('bill-people')?.value || 1));
+      const out = document.getElementById('bill-out');
+      if (out) out.textContent = amt ? ('النصيب: ' + (amt / n).toFixed(2) + ' للفرد') : 'النصيب: —';
+    };
+    setTimeout(() => { ['bill-amount', 'bill-people'].forEach((i) => document.getElementById(i)?.addEventListener('input', upd)); }, 60);
+    return;
+  }
+  if (act === 'pins') {
+    const pins = (myPrivate && myPrivate.pins && myPrivate.pins[cid]) || [];
+    const body = pins.length
+      ? pins.map((p, i) => '<p class="muted small">' + (i + 1) + '. ' + esc((p.text || '').slice(0, 80)) + '</p>').join('')
+      : '<p class="muted small">مفيش رسايل مثبتة في المحادثة دي. من ضغطة طويلة على أي رسالة اختار «تثبيت».</p>';
+    openModal('الرسايل المثبتة', body, pins.length ? 'شيل الكل' : 'تمام', async () => {
+      closeModal();
+      if (!pins.length) return;
+      try {
+        await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { pins: { [cid]: [] } }, { merge: true });
+        myPrivate.pins = Object.assign({}, myPrivate.pins, { [cid]: [] });
+        toast('اتشالت');
+      } catch (e) { toast('مش قادر أشيلها'); }
+    });
+    return;
+  }
+  if (act === 'mark-unread') {
+    try { localStorage.setItem('unreadMark:' + cid, '1'); } catch (e) {}
+    toast('اتعلمت كغير مقروءة');
+    if (window.__shellTab) window.__shellTab(activeChat.returnTab || 'chats'); else show('#screen-home');
+    setTimeout(() => { try { paintUnreadMarks(); } catch (e) {} }, 500);
+    return;
+  }
+  if (act === 'hide-chat') {
+    const list = hiddenChatList();
+    if (list.indexOf(cid) < 0) list.push(cid);
+    saveHiddenChats(list);
+    toast('المحادثة اتخفت — ترجّعها من الإعدادات');
+    if (window.__shellTab) window.__shellTab(activeChat.returnTab || 'chats'); else show('#screen-home');
+    setTimeout(() => { try { window.__rerenderChats?.(); } catch (e) {} }, 400);
+    return;
+  }
+}
+function hiddenChatList() { try { return JSON.parse(localStorage.getItem('hiddenChats') || '[]'); } catch (e) { return []; } }
+function saveHiddenChats(l) { try { localStorage.setItem('hiddenChats', JSON.stringify(l.slice(-200))); } catch (e) {} }
+function paintUnreadMarks() {
+  document.querySelectorAll('#screen-home .row').forEach((r) => {
+    const id = r.dataset.chatId || r.getAttribute('data-id');
+    if (!id) return;
+    const on = !!localStorage.getItem('unreadMark:' + id);
+    r.classList.toggle('marked-unread', on);
+  });
+}
+window.__paintUnreadMarks = paintUnreadMarks;
+document.querySelectorAll('.sheet-row[data-act]').forEach((row) => {
+  row.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const menu = document.getElementById('chat-menu');
+    if (menu) menu.hidden = true;
+    try { chatMenuAct(row.dataset.act); } catch (e) { toast('مش شغال دلوقتي'); }
+  });
+});
 document.querySelectorAll('.sheet-row[data-for]').forEach((row) => {
   row.addEventListener('click', () => {
     const target = document.getElementById(row.dataset.for);
@@ -8970,7 +9074,19 @@ messageActions = function (ref, m) {
   const sel = tgRow('select', 'تحديد ونسخ'); sel.onclick = () => { tgClosePanels(); tgEnterSelect(ref.id); }; rows.push(sel);
   const hasMedia = !!(m.file || m.audioId || m.image || m.video || (m.type && m.type !== 'text'));
   const fw = tgRow('forward', hasMedia ? 'تحويل النص فقط' : 'تحويل'); fw.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-forward'); if (b) b.click(); }, 60); }; rows.push(fw);
-  const pin = tgRow('pin', 'تثبيت'); pin.onclick = async () => { tgClosePanels(); try { await setDoc(doc(db, 'chats', activeChat.id), { pinnedMessage: { id: ref.id, text: (m.text || 'رسالة').slice(0, 80), by: me.uid } }, { merge: true }); toast('اتثبتت فوق'); } catch (e) { toast('التثبيت ماحصلش'); } }; rows.push(pin);
+  const pin = tgRow('pin', 'تثبيت'); pin.onclick = async () => {
+    tgClosePanels();
+    try {
+      await setDoc(doc(db, 'chats', activeChat.id), { pinnedMessage: { id: ref.id, text: (m.text || 'رسالة').slice(0, 80), by: me.uid } }, { merge: true });
+      /* قايمة مثبتات خاصة بكل محادثة على المستند الخاص — أكتر من رسالة، ومحدش غيري بيشوفها */
+      const cur = ((myPrivate && myPrivate.pins && myPrivate.pins[activeChat.id]) || []).filter((x) => x && x.id !== ref.id);
+      cur.push({ id: ref.id, text: (m.text || 'رسالة').slice(0, 80), at: Date.now() });
+      const next = Object.assign({}, (myPrivate && myPrivate.pins) || {}, { [activeChat.id]: cur.slice(-50) });
+      await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { pins: next }, { merge: true });
+      myPrivate = Object.assign({}, myPrivate || {}, { pins: next });
+      toast('اتثبتت — ' + cur.length + ' مثبتة');
+    } catch (e) { toast('التثبيت ماحصلش'); }
+  }; rows.push(pin);
   if (m.type === 'sticker' && m.sticker && m.sticker.fileId) {
     const fav = tgRow('save', 'نجمة — احفظ في استيكراتي');
     fav.onclick = async () => {
