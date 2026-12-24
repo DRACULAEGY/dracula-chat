@@ -9771,7 +9771,7 @@ function openImageAlt(ref, m) {
       try {
         await updateDoc(ref, { alt: v });
         toast(v ? 'الوصف اتحفظ' : 'الوصف اتشال');
-      } catch (e) { toast('الوصف ماحفظش'); }
+      } catch (e) { toast('الوصف ماحفظش: ' + ((e && (e.code || e.message)) || 'خطأ')); }
     });
 }
 
