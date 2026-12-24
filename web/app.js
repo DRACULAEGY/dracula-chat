@@ -4053,7 +4053,7 @@ function openSkillsGuide() {
       closeModal();
       const put = () => {
         const inp = document.getElementById('msg-input');
-        if (!inp) { toast('افتح محادثة الأول'); return false; }
+        if (!inp || document.body.dataset.screen !== '#screen-chat') { toast('افتح محادثة الأول'); return false; }
         inp.value = 'مهاراتي واهتماماتي: ' + list.join(' · ');
         inp.dispatchEvent(new Event('input', { bubbles: true }));
         inp.focus();
