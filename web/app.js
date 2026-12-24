@@ -289,17 +289,19 @@ function fmtDay(ts) {
   const d = ts.toDate ? ts.toDate() : new Date(ts);
   const today = new Date();
   const same = d.toDateString() === today.toDateString();
-  if (same) return 'النهاردة';
   const y = new Date(today.getTime() - 864e5);
-  if (d.toDateString() === y.toDateString()) return 'امبارح';
-  const greg = d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
-  if (typeof ux !== 'undefined' && ux.hijri) {
+  const hijriOn = typeof ux !== 'undefined' && ux.hijri;
+  const withHijri = (label) => {
+    if (!hijriOn) return label;
     try {
       const h = d.toLocaleDateString('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' });
-      return greg + ' · ' + h;
-    } catch (e) { return greg; }
-  }
-  return greg;
+      return label + ' · ' + h;
+    } catch (e) { return label; }
+  };
+  if (same) return withHijri('النهاردة');
+  if (d.toDateString() === y.toDateString()) return withHijri('امبارح');
+  const greg = d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' });
+  return withHijri(greg);
 }
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
