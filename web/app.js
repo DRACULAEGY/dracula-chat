@@ -445,6 +445,10 @@ function applyAutoload() {
   });
 }
 window.__applyAutoload = applyAutoload;
+try {
+  const mo3 = new MutationObserver(() => { if (!ux.autoload) { try { applyAutoload(); } catch (e) {} } });
+  mo3.observe(document.body, { childList: true, subtree: true });
+} catch (e) {}
 document.addEventListener('click', (ev) => {
   const im = ev.target && ev.target.closest ? ev.target.closest('#messages img.lazy-img') : null;
   if (im && im.dataset.src) { im.src = im.dataset.src; im.classList.remove('lazy-img'); }
