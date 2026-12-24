@@ -484,6 +484,88 @@ function openCards() {
   }));
 }
 
+/* تصدير المحادثة كملف نصي */
+async function tgExportChat() {
+  const cid = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
+  if (!cid) return toast('افتح محادثة الأول');
+  try {
+    const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'asc'), limit(2000)));
+    const lines = [];
+    snap.forEach((d) => {
+      const m = d.data();
+      const who = m.from === me.uid ? 'أنا' : 'الطرف التاني';
+      const t = m.ts && m.ts.toDate ? m.ts.toDate().toLocaleString('ar-EG-u-nu-latn') : '';
+      lines.push('[' + t + '] ' + who + ': ' + (m.text || ('[' + (m.type || 'رسالة') + ']')));
+    });
+    if (!lines.length) return toast('المحادثة فاضية');
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dchat-' + String(cid).slice(0, 10) + '.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('اتصدّرت ' + lines.length + ' رسالة');
+  } catch (e) { toast('التصدير ماحصلش'); }
+}
+
+/* إحصاءات المحادثة */
+async function tgChatStats() {
+  const cid = (activeChat && activeChat.id) || (() => { try { return localStorage.getItem('dchat.lastChat'); } catch (e) { return null; } })();
+  if (!cid) return toast('افتح محادثة الأول');
+  try {
+    const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'asc'), limit(2000)));
+    let mine = 0, theirs = 0, media = 0, first = null, last = null;
+    snap.forEach((d) => {
+      const m = d.data();
+      if (m.from === me.uid) mine++; else theirs++;
+      if (m.type && m.type !== 'text') media++;
+      const ms = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
+      if (ms) { if (!first) first = ms; last = ms; }
+    });
+    const days = first ? Math.max(1, Math.ceil((last - first) / 86400000)) : 0;
+    const fmt = (t) => t ? new Date(t).toLocaleDateString('ar-EG-u-nu-latn') : '—';
+    openModal('إحصاءات المحادثة',
+      '<div class="prof-card">' +
+      '<div class="prof-row"><b>' + (mine + theirs) + '</b><span>إجمالي الرسايل</span></div>' +
+      '<div class="prof-row"><b>' + mine + '</b><span>منك</span></div>' +
+      '<div class="prof-row"><b>' + theirs + '</b><span>من الطرف التاني</span></div>' +
+      '<div class="prof-row"><b>' + media + '</b><span>وسائط</span></div>' +
+      '<div class="prof-row"><b>' + days + ' يوم</b><span>من ' + fmt(first) + ' لـ ' + fmt(last) + '</span></div>' +
+      '</div>', 'تمام', () => closeModal());
+  } catch (e) { toast('الإحصاء ماحصلش'); }
+}
+
+/* أرشفة تلقائية للمحادثات الخاملة */
+async function tgAutoArchiveIdle(days) {
+  try {
+    const cutoff = Date.now() - (days || 30) * 86400000;
+    const snap = await getDocs(query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(200)));
+    let n = 0;
+    for (const d of snap.docs) {
+      const c = d.data();
+      const last = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
+      const arch = (c.archived && c.archived[me.uid]) || false;
+      if (!arch && last && last < cutoff) {
+        await setDoc(doc(db, 'chats', d.id), { archived: { [me.uid]: true }, archivedManual: { [me.uid]: Date.now() } }, { merge: true });
+        n++;
+      }
+    }
+    toast(n ? ('اتأرشف ' + n + ' محادثة خاملة') : 'مفيش محادثات خاملة');
+    try { renderChats(); } catch (e) {}
+  } catch (e) { toast('الأرشفة ماحصلتش'); }
+}
+
+/* دردشة مع نفسي */
+async function tgOpenSelfChat() {
+  try {
+    const id = [me.uid, me.uid].sort().join('_');
+    const ref = doc(db, 'chats', id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) await setDoc(ref, { members: [me.uid], self: true, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
+    await openChat(id);
+    toast('دي محادثتك مع نفسك');
+  } catch (e) { toast('ماحصلش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
+}
+
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
 function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
 function setUxBubble(c) {
@@ -10369,6 +10451,10 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء صور الأفاتار', s: ux.noavatar ? 'مخفية في القائمة' : 'ظاهرة', go: () => toggleUx('noavatar', 'صور الأفاتار') },
       { t: 'بطاقات تهنئة', s: '٤ بطاقات جاهزة', go: () => openCards() },
       { t: 'تحدي التواصل اليومي', s: (() => { const d = dayStats(); const t = new Date().toDateString(); return ((d.date === t ? d.n : 0) || 0) + ' رسالة النهاردة'; })(), go: () => toast('النهاردة: ' + ((dayStats().date === new Date().toDateString() ? dayStats().n : 0) || 0) + ' رسالة') },
+      { t: 'تصدير المحادثة', s: 'ملف نصي', go: () => tgExportChat() },
+      { t: 'إحصاءات المحادثة', s: 'عدد الرسايل والوسائط', go: () => tgChatStats() },
+      { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
+      { t: 'دردشة مع نفسي', s: 'مساحة خاصة', go: () => tgOpenSelfChat() },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
