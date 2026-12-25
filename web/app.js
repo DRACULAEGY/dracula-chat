@@ -6044,11 +6044,12 @@ $('#composer').addEventListener('submit', async (ev) => {
     return toast('الطابور مليان — مش قادر أحفظ الرسالة. جرّب تبعت الرسايل المستنية الأول');
   }
   rerenderMessages();
+  /* التأكيد والمهلة بيبدأوا قبل انتظار الكتابة: setDoc ممكن يعلّق من غير ما يرجّع ولا يرمي */
+  armMsgAck(id, clientId, pending);
   let sentRef = null;
   try {
     await setDoc(msgRef, payload);
     sentRef = msgRef;
-    armMsgAck(id, clientId, pending);
   } catch (e) {
     pending.state = 'failed';
     rerenderMessages();
