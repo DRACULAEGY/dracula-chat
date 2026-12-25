@@ -309,7 +309,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false, dataAlert: 0 };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -3567,6 +3567,7 @@ function applyMessagesSnap(chatId, snap) {
   lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
   renderMessageList(lastMessagesSnap);
   try { scanSensitiveAsk(chatId); } catch (e) {}
+  try { usageScanChat(chatId, docs); } catch (e) {}
 }
 let serverFilledChat = '';
 function subscribeMessages(chatId) {
@@ -12799,6 +12800,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
       { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
+      { t: 'تنبيه استهلاك البيانات', s: (() => { const mb = usageLimitMb(); return (mb ? ('تنبيه عند ' + mb + ' م.ب — استهلكت ' + usageTotalMb() + ' م.ب النهاردة') : ('مقفول — استهلكت ' + usageTotalMb() + ' م.ب النهاردة')); })(), go: () => openDataAlert() },
       { t: 'مساحة شخصية', s: ((DCL.get('notes', []).length) + ' ملاحظة على الجهاز'), go: () => openNotesSpace() },
       { t: 'تسجيل نظيف (كتم ضوضاء/صدى)', s: 'بيتطبق على الرسايل الصوتية والمكالمات', go: () => openMicProcessing() },
       { t: 'قناة التحديثات', s: 'آخر اللي نزل فعلًا', go: () => openUpdatesChannel() },
@@ -13848,4 +13850,76 @@ function applyNoSave(on) {
       if (sel && document.querySelector('#messages')) { ev.preventDefault(); try { toast('النسخ مقفول — «منع حفظ المحتوى» مفعّل'); } catch (e) {} }
     }, true);
   }
+}
+
+/* ---------- تنبيه استهلاك البيانات ---------- */
+/* تقدير من أحجام الوسائط اللي التطبيق نزّلها فعلاً (نفس مصدر «استهلاك البيانات»)،
+   متجمّع لكل محادثة ولكل يوم. التنبيه بيطلع مرة واحدة في اليوم لما يعدّي الحد. */
+const USAGE_KEY = 'dchat.usage.v1';
+function usageTodayKey(now) {
+  const d = now ? new Date(now) : new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function usageLoad(now) {
+  const day = usageTodayKey(now);
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) { st = null; }
+  if (!st || st.day !== day) st = { day, chats: {}, alerted: 0 };
+  if (!st.chats) st.chats = {};
+  return st;
+}
+function usageSave(st) { try { localStorage.setItem(USAGE_KEY, JSON.stringify(st)); } catch (e) {} }
+function usageSetChat(st, chatId, bytes) {
+  const b = Math.max(0, Number(bytes) || 0);
+  const prev = Number(st.chats[chatId] || 0);
+  if (b > prev) { st.chats[chatId] = b; return true; }
+  return false;
+}
+function usageTotalBytes(st) { return Object.keys(st.chats || {}).reduce((a, k) => a + (Number(st.chats[k]) || 0), 0); }
+function usageTotalMb(st) { return Math.round((usageTotalBytes(st || usageLoad()) / 1048576) * 10) / 10; }
+function usageLimitMb() { return Number(ux.dataAlert || 0); }
+function usageCrossed(st, limitMb) {
+  const lim = Number(limitMb) || 0;
+  if (!lim) return false;
+  if (usageTotalBytes(st) < lim * 1048576) return false;
+  if (st.alerted) return false;
+  st.alerted = 1;
+  return true;
+}
+function usageScanChat(chatId, docs) {
+  let bytes = 0;
+  (docs || []).forEach((d) => {
+    const x = (d && d.data) ? d.data() : (d || {});
+    const f = x.file || null;
+    bytes += Number((f && f.size) || 0);
+    if (x.audio && x.audio.size) bytes += Number(x.audio.size);
+    if (x.media && x.media.size) bytes += Number(x.media.size);
+  });
+  if (!bytes) return;
+  const st = usageLoad();
+  if (!usageSetChat(st, chatId, bytes)) return;
+  usageSave(st);
+  if (usageCrossed(st, usageLimitMb())) {
+    usageSave(st);
+    const mb = usageTotalMb(st);
+    try { toast('تنبيه: استهلكت ' + mb + ' م.ب النهاردة (الحد ' + usageLimitMb() + ' م.ب)'); } catch (e) {}
+    try { if (window.Notification && Notification.permission === 'granted') new Notification('D CHAT — استهلاك بيانات', { body: 'وصلت ' + mb + ' م.ب النهاردة' }); } catch (e) {}
+  }
+}
+function openDataAlert() {
+  const st = usageLoad();
+  const opts = [0, 20, 50, 100, 250];
+  const body = '<div class="prof-card"><div class="prof-row"><b>' + usageTotalMb(st) + ' م.ب</b><span>استهلاك النهاردة (تقديري)</span></div>' +
+    '<div class="prof-row"><b>' + (usageLimitMb() ? (usageLimitMb() + ' م.ب') : 'مقفول') + '</b><span>حد التنبيه</span></div></div>' +
+    '<p class="muted small">التنبيه بيطلع مرة واحدة في اليوم لما الاستهلاك يعدّي الحد. الأرقام تقديرية من أحجام الوسائط المنزّلة، مش عدّاد شبكة.</p>' +
+    '<button class="btn" id="dua-cycle" type="button">غيّر الحد</button>';
+  openModal('تنبيه استهلاك البيانات', body, 'تمام', async () => closeModal());
+  const b = document.getElementById('dua-cycle');
+  if (b) b.addEventListener('click', () => {
+    const i = opts.indexOf(usageLimitMb());
+    ux.dataAlert = opts[(i + 1) % opts.length] || 0;
+    uxSave();
+    toast(ux.dataAlert ? ('التنبيه عند ' + ux.dataAlert + ' م.ب') : 'التنبيه اتقفل');
+    closeModal();
+  });
 }
