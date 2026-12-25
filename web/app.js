@@ -3353,7 +3353,8 @@ function renderMessageList(snap) {
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
       /* التأكيد الحقيقي = snapshot من السيرفر. الإيكو المحلي (hasPendingWrites) مش تأكيد */
-      const _acked = !(d.metadata && d.metadata.hasPendingWrites);
+      /* لازم metadata موجود وبيقول false صريح — أي غياب للمعلومة مش تأكيد */
+      const _acked = !!(d.metadata && d.metadata.hasPendingWrites === false);
       const i = _acked ? pendingMsgs.findIndex((p) => p && !p.matched && p.text === m.text) : -1;
       if (i >= 0) {
         const done = pendingMsgs[i];
@@ -6203,7 +6204,7 @@ function armMsgAck(chatId, clientId, pm) {
   };
   try {
     un = onSnapshot(doc(db, 'chats', chatId, 'messages', clientId), { includeMetadataChanges: true }, (snap) => {
-      if (snap.exists() && !snap.metadata.hasPendingWrites) finish(true);
+      if (snap.exists() && snap.metadata && snap.metadata.hasPendingWrites === false) finish(true);
     }, () => {});
   } catch (e) {}
   setTimeout(() => finish(false), 20000);
