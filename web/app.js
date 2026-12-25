@@ -3352,10 +3352,19 @@ function renderMessageList(snap) {
   });
   // what you just sent appears immediately, with a clock, until the server echoes it back
   pendingMsgs.forEach((pm) => {
-    const node = el('div', 'msg me pending', '');
+    const failed = pm && pm.state === 'failed';
+    const node = el('div', 'msg me pending' + (failed ? ' failed' : ''), '');
     node.appendChild(document.createTextNode(pm.text));
     node.appendChild(el('span', 't', fmtTime(pm.tsLocal)));
-    node.appendChild(el('span', 'tick', '🕘'));
+    if (failed) {
+      const again = el('button', 'retry-btn', 'فشلت — اضغط للإعادة');
+      again.type = 'button';
+      again.style.cssText = 'border:0;background:transparent;color:#ff9a9a;font-size:11px;padding:2px 0;cursor:pointer;display:block;margin-top:2px';
+      again.addEventListener('click', () => { retrySend(pm); });
+      node.appendChild(again);
+    } else {
+      node.appendChild(el('span', 'tick', '🕘'));
+    }
     desired.push(node);
   });
   Array.from(msgCache.keys()).forEach((id) => { if (!keep.has(id)) msgCache.delete(id); });
@@ -3571,7 +3580,7 @@ function subscribeMessages(chatId) {
   if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
   const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(msgPage));
   olderDocs = [];
-  messagesUnsub = onSnapshot(q, (snap) => {
+  messagesUnsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
     /* لو الـlistener جايب من السيرفر خلاص، مفيش داعي لقراءة تانية من السيرفر */
     if (snap && snap.metadata && snap.metadata.fromCache === false) serverFilledChat = chatId;
     applyMessagesSnap(chatId, snap);
@@ -6023,15 +6032,25 @@ $('#composer').addEventListener('submit', async (ev) => {
   rememberContact(peerUid);
   /* الطابور الدايم بيتكتب قبل المحاولة: لو التطبيق اتقفل في النفق، الرسالة لسه محفوظة */
   const _localId = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const pending = { text: _outText, tsLocal: Date.now(), chatId: id, state: 'sending', localId: _localId };
+  /* هوية الرسالة ثابتة من الأول: الإعادة بتكتب على نفس المستند، فمفيش تكرار */
+  const msgRef = doc(collection(db, 'chats', id, 'messages'));
+  const clientId = msgRef.id;
+  const pending = { text: _outText, tsLocal: Date.now(), chatId: id, state: 'sending', localId: _localId, clientId, msgRef, payload };
   pendingMsgs.push(pending);
-  try { outboxAdd({ localId: _localId, chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || null }); } catch (e) {}
+  const queued = await outboxAddLocked({ localId: _localId, clientId, chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || null });
+  if (!queued) {
+    pending.state = 'failed';
+    try { rerenderMessages(); } catch (e) {}
+    return toast('الطابور مليان — مش قادر أحفظ الرسالة. جرّب تبعت الرسايل المستنية الأول');
+  }
   rerenderMessages();
   let sentRef = null;
   try {
-    sentRef = await addDoc(collection(db, 'chats', id, 'messages'), payload);
+    await setDoc(msgRef, payload);
+    sentRef = msgRef;
+    armMsgAck(id, clientId, pending);
   } catch (e) {
-    pendingMsgs = pendingMsgs.filter((p) => p !== pending);
+    pending.state = 'failed';
     rerenderMessages();
     console.error('message write', e);
     const off = (typeof navigator !== 'undefined' && navigator.onLine === false) || /unavailable|offline|network|failed to get/i.test(String((e && (e.code || e.message)) || ''));
@@ -6091,9 +6110,64 @@ function outboxAdd(item) {
   outboxWrite(q);
   return true;
 }
+/* قفل بين التابات: قراءة-تعديل-كتابة على localStorage من غير قفل بتضيّع رسايل */
+async function outboxLocked(fn) {
+  try {
+    if (navigator.locks && navigator.locks.request) return await navigator.locks.request('dchat-outbox', fn);
+  } catch (e) {}
+  return fn();
+}
+async function outboxAddLocked(item) { return outboxLocked(() => outboxAdd(item)); }
+async function outboxRemoveLocked(clientId) { return outboxLocked(() => outboxRemove(clientId)); }
+function outboxTouch(clientId, patch) {
+  return outboxLocked(() => {
+    const q = outboxRead();
+    const i = q.findIndex((x) => x && x.clientId === clientId);
+    if (i >= 0) { q[i] = { ...q[i], ...patch }; outboxWrite(q); }
+  });
+}
 function outboxRemove(localId) {
   if (!localId) return;
-  try { outboxWrite(outboxRead().filter((x) => x && x.localId !== localId)); } catch (e) {}
+  try { outboxWrite(outboxRead().filter((x) => x && x.localId !== localId && x.clientId !== localId)); } catch (e) {}
+}
+/* إعادة إرسال: نفس المستند بالظبط — مفيش نسخة تانية عند الطرف التاني */
+async function retrySend(pm) {
+  if (!pm || !pm.msgRef || !pm.payload) return;
+  pm.state = 'sending';
+  try { rerenderMessages(); } catch (e) {}
+  try {
+    await setDoc(pm.msgRef, pm.payload);
+    armMsgAck(pm.chatId, pm.clientId, pm);
+  } catch (e) {
+    pm.state = 'failed';
+    try { rerenderMessages(); } catch (e2) {}
+    toast('مش قادر أبعت — جرّب تاني');
+  }
+}
+/* تأكيد مستقل عن الشاشة: بنسمع مستند الرسالة نفسه. أول snapshot من غير pending = وصلت */
+function armMsgAck(chatId, clientId, pm) {
+  if (!chatId || !clientId) return;
+  let done = false;
+  let un = null;
+  const finish = (ok) => {
+    if (done) return;
+    done = true;
+    try { if (un) un(); } catch (e) {}
+    if (ok) {
+      outboxRemoveLocked(clientId);
+      if (pm) { pm.state = 'sent'; pm.matched = true; }
+      try { const i = pendingMsgs.indexOf(pm); if (pm && i >= 0) pendingMsgs.splice(i, 1); rerenderMessages(); } catch (e) {}
+    } else if (pm && pm.state === 'sending') {
+      pm.state = 'failed';
+      try { rerenderMessages(); } catch (e) {}
+    }
+  };
+  try {
+    un = onSnapshot(doc(db, 'chats', chatId, 'messages', clientId), { includeMetadataChanges: true }, (snap) => {
+      if (snap.exists() && !snap.metadata.hasPendingWrites) finish(true);
+    }, () => {});
+  } catch (e) {}
+  setTimeout(() => finish(false), 20000);
 }
 function renderOutboxBar() {
   const q = outboxRead();
@@ -6131,15 +6205,20 @@ async function flushOutbox(manual) {
   outboxBusy = true;
   const left = [];
   for (const it of q) {
-    /* اللي لسه بيتبعت (أقل من دقيقة) بنسيبه: ممكن يكون التأكيد هو اللي ضاع، مش الكتابة */
-    if (it.at && Date.now() - it.at < 60000) { left.push(it); continue; }
+    /* الرسالة اللي فات ميعادها مابنبعتهاش متأخرة */
+    if (it.expiresAt && it.expiresAt < Date.now()) { continue; }
+    /* اللي اتبعت من أقل من دقيقتين ممكن يكون التأكيد هو اللي لسه ماجاش — مش بنكرر */
+    if (it.sentAt && Date.now() - it.sentAt < 120000) { left.push(it); continue; }
     try {
       const payload = { from: me.uid, text: it.text, ts: serverTimestamp(), type: 'text' };
       if (it.silent) payload.silent = true;
       if (it.mentions && it.mentions.length) payload.mentions = it.mentions;
       if (it.expiresAt) payload.expiresAt = it.expiresAt;
       if (it.replyTo) payload.replyTo = it.replyTo;
-      const ref2 = await addDoc(collection(db, 'chats', it.chatId, 'messages'), payload);
+      /* نفس هوية الرسالة: إعادة المحاولة بتكتب على نفس المستند */
+      const ref2 = it.clientId ? doc(db, 'chats', it.chatId, 'messages', it.clientId) : doc(collection(db, 'chats', it.chatId, 'messages'));
+      await setDoc(ref2, payload);
+      if (it.clientId) { outboxTouch(it.clientId, { sentAt: Date.now() }); armMsgAck(it.chatId, it.clientId, null); }
       if (!it.silent) notifyMessage(it.chatId, ref2.id);
       await touchChat(it.chatId, it.peerUid, it.silent
         ? { lastMessage: '🔕 ' + String(it.text || '').slice(0, 78) }
