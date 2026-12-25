@@ -3337,6 +3337,19 @@ function renderMessageList(snap) {
     }
     const _tsMs = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
     entry.nodes.forEach((n) => { if (n.dataset) n.dataset.ts = String(_tsMs); desired.push(n); });
+    /* ✓ التأكيد: بتظهر لحظة التأكيد الحقيقي وتختفي بعد ثانيتين — مش علامة دايمة */
+    try {
+      const _ack = window.__acked && window.__acked[d.id];
+      if (_ack && Date.now() - _ack < 2000) {
+        const okMark = el('span', 'ack-ok', '✓ اتبعتت');
+        okMark.style.cssText = 'display:block;color:#7ee2a8;font-size:10px;margin-top:2px;opacity:1;transition:opacity .4s';
+        const host = entry.nodes[0];
+        if (host && host.appendChild) {
+          host.appendChild(okMark);
+          setTimeout(() => { try { okMark.style.opacity = '0'; setTimeout(() => { try { okMark.remove(); } catch (e) {} }, 400); } catch (e) {} }, 2000);
+        }
+      } else if (_ack && Date.now() - _ack >= 2000) { try { delete window.__acked[d.id]; } catch (e) {} }
+    } catch (e) {}
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
       /* التأكيد الحقيقي = snapshot من السيرفر. الإيكو المحلي (hasPendingWrites) مش تأكيد */
@@ -3351,9 +3364,13 @@ function renderMessageList(snap) {
     }
   });
   // what you just sent appears immediately, with a clock, until the server echoes it back
+  const _offlineNow = (typeof navigator !== 'undefined' && navigator.onLine === false);
+  let _failedCount = 0;
   pendingMsgs.forEach((pm) => {
     const failed = pm && pm.state === 'failed';
-    const node = el('div', 'msg me pending' + (failed ? ' failed' : ''), '');
+    if (failed) _failedCount++;
+    const queued = !failed && _offlineNow;
+    const node = el('div', 'msg me pending' + (failed ? ' failed' : queued ? ' queued' : ''), '');
     node.appendChild(document.createTextNode(pm.text));
     node.appendChild(el('span', 't', fmtTime(pm.tsLocal)));
     if (failed) {
@@ -3362,11 +3379,31 @@ function renderMessageList(snap) {
       again.style.cssText = 'border:0;background:transparent;color:#ff9a9a;font-size:11px;padding:2px 0;cursor:pointer;display:block;margin-top:2px';
       again.addEventListener('click', () => { retrySend(pm); });
       node.appendChild(again);
+      if (pm.error) {
+        const why = el('span', 'fail-why', String(pm.error).slice(0, 60));
+        why.style.cssText = 'display:block;color:#ffb4b4;opacity:.8;font-size:10px;margin-top:2px';
+        node.appendChild(why);
+      }
+    } else if (queued) {
+      /* أوفلاين: مش «بتتبعت» — دي معلقة وهتتبعت لوحدها */
+      node.appendChild(el('span', 'tick', '⏳'));
+      const q = el('span', 'q-note', 'معلقة — هتتبعت لما النت يرجع');
+      q.style.cssText = 'display:block;color:#ffd79a;font-size:10px;margin-top:2px';
+      node.appendChild(q);
     } else {
       node.appendChild(el('span', 'tick', '🕘'));
     }
     desired.push(node);
   });
+  if (_failedCount >= 3) {
+    const all = el('button', 'retry-all', 'إعادة كل اللي فشل (' + _failedCount + ')');
+    all.type = 'button';
+    all.style.cssText = 'margin:8px auto;display:block;background:#3b1d24;color:#ffb4b4;border:0;border-radius:12px;padding:8px 14px;font:inherit';
+    all.addEventListener('click', () => {
+      pendingMsgs.filter((x) => x && x.state === 'failed').forEach((x) => { try { retrySend(x); } catch (e) {} });
+    });
+    desired.push(all);
+  }
   Array.from(msgCache.keys()).forEach((id) => { if (!keep.has(id)) msgCache.delete(id); });
   // سقف صريح: الرسايل القديمة اللي خرجت من الشاشة مالهاش لازمة، والخرايط مالهاش تتضخم
   while (msgCache.size > MSG_CACHE_MAX) { const first = msgCache.keys().next().value; if (first === undefined) break; msgCache.delete(first); }
@@ -6155,6 +6192,7 @@ function armMsgAck(chatId, clientId, pm) {
     done = true;
     try { if (un) un(); } catch (e) {}
     if (ok) {
+      try { (window.__acked = window.__acked || {})[clientId] = Date.now(); } catch (e) {}
       outboxRemoveLocked(clientId);
       if (pm) { pm.state = 'sent'; pm.matched = true; }
       try { const i = pendingMsgs.indexOf(pm); if (pm && i >= 0) pendingMsgs.splice(i, 1); rerenderMessages(); } catch (e) {}
@@ -6192,6 +6230,13 @@ function renderOutboxBar() {
     bar.className = 'outbox-bar';
     document.body.appendChild(bar);
   }
+  try {
+    const home = document.getElementById('screen-home');
+    const list = document.getElementById('chat-list');
+    if (home && list && list.parentNode === home && home.dataset.screen !== 'off' && document.body.dataset.screen === '#screen-home' && list.previousElementSibling !== bar) {
+      home.insertBefore(bar, list);   /* شريط صغير فوق قايمة المحادثات */
+    }
+  } catch (e) {}
   bar.innerHTML = '<span>⏳ ' + q.length + ' رسالة مستنية النت — هتتبعت لوحدها</span><button type="button" class="ob-now">جرّب دلوقتي</button>';
   bar.hidden = false;
   const b = bar.querySelector('.ob-now');
