@@ -12795,6 +12795,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أرشيف الستوري', s: 'كل اللي نشرته', go: () => openStoryArchive() },
       { t: 'ملخص بياناتك (بدون نص الرسايل)', s: 'بروفايل + قايمة المحادثات · لنص الرسايل: «تصدير المحادثة»', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
+      { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
       { t: 'مساحة شخصية', s: ((DCL.get('notes', []).length) + ' ملاحظة على الجهاز'), go: () => openNotesSpace() },
       { t: 'تسجيل نظيف (كتم ضوضاء/صدى)', s: 'بيتطبق على الرسايل الصوتية والمكالمات', go: () => openMicProcessing() },
       { t: 'قناة التحديثات', s: 'آخر اللي نزل فعلًا', go: () => openUpdatesChannel() },
@@ -13754,3 +13755,63 @@ function dcSnoozeTick() {
 }
 setTimeout(() => { dcSnoozeTick(); setInterval(dcSnoozeTick, 60000); }, 4000);
 
+
+/* ---------- مقارنة نسختين من مستند ---------- */
+/* مقارنة سطرية بسيطة (LCS): بتطلع الأسطر اللي اتشالت والأسطر اللي اتضافت،
+   وبتفضل الأسطر المشتركة في مكانها عشان الفرق يبان في سياقه. */
+function docDiffLines(a, b) {
+  const A = String(a || '').split('\n');
+  const B = String(b || '').split('\n');
+  const n = A.length, m = B.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out.push({ k: '=', s: A[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ k: '-', s: A[i] }); i++; }
+    else { out.push({ k: '+', s: B[j] }); j++; }
+  }
+  while (i < n) { out.push({ k: '-', s: A[i] }); i++; }
+  while (j < m) { out.push({ k: '+', s: B[j] }); j++; }
+  return out;
+}
+function docDiffStats(rows) {
+  let add = 0, del = 0, same = 0;
+  (rows || []).forEach((r) => { if (r.k === '+') add++; else if (r.k === '-') del++; else same++; });
+  return { add, del, same, changed: add + del };
+}
+function openDocCompare() {
+  openModal('مقارنة نسختين من مستند',
+    '<label class="field"><span>النسخة القديمة</span><textarea id="dcmp-a" rows="6" placeholder="الصق النسخة الأولى هنا"></textarea></label>' +
+    '<label class="field"><span>النسخة الجديدة</span><textarea id="dcmp-b" rows="6" placeholder="الصق النسخة التانية هنا"></textarea></label>' +
+    '<button class="btn" id="dcmp-go" type="button">قارن</button>' +
+    '<div id="dcmp-out" class="muted small" style="margin-top:10px"></div>',
+    'تمام', async () => { closeModal(); });
+  const go = document.getElementById('dcmp-go');
+  if (!go) return;
+  go.addEventListener('click', () => {
+    const a = (document.getElementById('dcmp-a') || {}).value || '';
+    const b = (document.getElementById('dcmp-b') || {}).value || '';
+    const out = document.getElementById('dcmp-out');
+    if (!out) return;
+    if (!a.trim() && !b.trim()) { out.textContent = 'الصق النسختين الأول.'; return; }
+    const rows = docDiffLines(a, b);
+    const st = docDiffStats(rows);
+    const head = st.changed ? ('اتضاف ' + st.add + ' سطر · اتشال ' + st.del + ' سطر · مشترك ' + st.same) : 'النسختين متطابقتين سطر بسطر';
+    out.replaceChildren(el('div', null, head));
+    const box = el('div', 'dcmp-box');
+    box.setAttribute('dir', 'auto');
+    rows.slice(0, 400).forEach((r) => {
+      const row = el('div', 'dcmp-row dcmp-' + (r.k === '+' ? 'add' : r.k === '-' ? 'del' : 'same'));
+      row.textContent = (r.k === '+' ? '+ ' : r.k === '-' ? '− ' : '  ') + r.s;
+      box.appendChild(row);
+    });
+    if (rows.length > 400) box.appendChild(el('div', 'muted small', 'الفرق أطول من ٤٠٠ سطر — اللي فوق أول ٤٠٠ بس.'));
+    out.appendChild(box);
+  });
+}
