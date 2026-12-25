@@ -3396,7 +3396,7 @@ function renderMessageList(snap) {
     }
     desired.push(node);
   });
-  if (_failedCount >= 3) {
+  if (_failedCount >= 2) {
     const all = el('button', 'retry-all', 'إعادة كل اللي فشل (' + _failedCount + ')');
     all.type = 'button';
     all.style.cssText = 'margin:8px auto;display:block;background:#3b1d24;color:#ffb4b4;border:0;border-radius:12px;padding:8px 14px;font:inherit';
@@ -6254,7 +6254,13 @@ async function flushOutbox(manual) {
   if (outboxBusy && Date.now() - outboxBusyAt < 30000) return;
   outboxBusy = true;
   outboxBusyAt = Date.now();
-  try { return await flushOutboxInner(manual); } finally { outboxBusy = false; }
+  try { return await flushOutboxInner(manual); } finally {
+    outboxBusy = false;
+    /* لو لسه فيه طابور بعد تحرير القفل، نجرب تاني بعد شوية بدل ما نستنى المستخدم */
+    try {
+      if (outboxRead().length) setTimeout(() => { try { flushOutbox(); } catch (e) {} }, 3000);
+    } catch (e) {}
+  }
 }
 async function flushOutboxInner(manual) {
   const q = outboxRead();
