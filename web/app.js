@@ -6207,6 +6207,13 @@ async function flushOutbox(manual) {
   for (const it of q) {
     /* الرسالة اللي فات ميعادها مابنبعتهاش متأخرة */
     if (it.expiresAt && it.expiresAt < Date.now()) { continue; }
+    /* قبل أي إعادة: لو مستند الرسالة موجود على السيرفر خلاص، يبقى وصلت — نشيلها من الطابور */
+    if (it.clientId) {
+      try {
+        const _ex = await getDoc(doc(db, 'chats', it.chatId, 'messages', it.clientId));
+        if (_ex.exists()) { await outboxRemoveLocked(it.clientId); continue; }
+      } catch (e) {}
+    }
     /* اللي اتبعت من أقل من دقيقتين ممكن يكون التأكيد هو اللي لسه ماجاش — مش بنكرر */
     if (it.sentAt && Date.now() - it.sentAt < 120000) { left.push(it); continue; }
     try {
