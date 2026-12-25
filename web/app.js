@@ -1278,6 +1278,8 @@ let replyTo = null;          // {id, text, from, quote}
 let chatSearch = '';         // in-chat search text
 let chatSearchFrom = 0;      // فلتر تاريخ: من
 let chatSearchTo = 0;        // فلتر تاريخ: لـ
+let chatSearchPeer = '';     // فلتر متقدم: مرسل (uid) أو 'me'
+let chatSearchKind = '';     // فلتر متقدم: نوع img/audio/file/link
 let archivedView = false;
 let starredIds = new Set();  // message ids this user starred
 /* حسابات التجربة (hidden:true) مش بتظهر لأي حد: لا في البحث ولا جهات الاتصال ولا
@@ -3264,6 +3266,18 @@ function renderMessageList(snap) {
       if (chatSearchFrom && _ms && _ms < chatSearchFrom) return;
       if (chatSearchTo && _ms && _ms > chatSearchTo) return;
     }
+    if (chatSearchPeer) {
+      const mine = m.from === myUid;
+      if (chatSearchPeer === 'me' ? !mine : m.from !== chatSearchPeer) return;
+    }
+    if (chatSearchKind) {
+      const k = chatSearchKind;
+      const isImg = !!(m.img || m.image || m.photo || m.mediaType === 'image' || m.type === 'image');
+      const isAud = !!(m.audio || m.voice || m.mediaType === 'audio' || m.type === 'voice');
+      const isFil = !!(m.file || m.fileName || m.fileUrl || m.type === 'file');
+      const isLnk = /https?:\/\//i.test(String(m.text || ''));
+      if ((k === 'img' && !isImg) || (k === 'audio' && !isAud) || (k === 'file' && !isFil) || (k === 'link' && !isLnk)) return;
+    }
     const day = fmtDay(m.ts);
     if (day && day !== lastDay) {
       let dn = dayCache.get(day);
@@ -4635,6 +4649,7 @@ const STICKER_PACKS = [
   { name: 'مزاج', items: ['😀', '😂', '😍', '😎', '🥳', '😴', '🤔', '😭'] },
   { name: 'شغل', items: ['👍', '👏', '🙏', '💪', '✅', '🔥', '⏰', '📌'] },
   { name: 'مناسبات', items: ['🎉', '🎂', '🌙', '🎈', '💐', '🤝', '☕', '🌟'] },
+  { name: 'موسمي', items: ['🌙', '🎄', '🎁', '❄️', '🌸', '☀️', '🕋', '🎆'] },
 ];
 function emojiToPng(emoji) {
   try {
@@ -6122,12 +6137,19 @@ function openSearchFilters() {
   openModal('فلاتر البحث',
     '<label class="field"><span>من تاريخ</span><input id="sf-from" type="date" value="' + isoOf(chatSearchFrom) + '"></label>' +
     '<label class="field"><span>لـ تاريخ</span><input id="sf-to" type="date" value="' + isoOf(chatSearchTo) + '"></label>' +
+    '<label class="field"><span>من مين</span><select id="sf-peer">' +
+      '<option value="">الكل</option><option value="me">أنا</option><option value="peer">الطرف التاني</option></select></label>' +
+    '<label class="field"><span>نوع الرسالة</span><select id="sf-kind">' +
+      '<option value="">الكل</option><option value="img">صور</option><option value="audio">صوت</option><option value="file">ملفات</option><option value="link">فيها لينك</option></select></label>' +
     '<p class="muted small">بيشتغل مع كلمة البحث: بيفلتر النتايج في المدى ده. سيب الخانتين فاضيين علشان تشيل الفلتر.</p>',
     'طبّق', async () => {
       const f = (document.getElementById('sf-from') || {}).value || '';
       const t = (document.getElementById('sf-to') || {}).value || '';
       chatSearchFrom = f ? new Date(f + 'T00:00:00').getTime() : 0;
       chatSearchTo = t ? new Date(t + 'T23:59:59').getTime() : 0;
+      const _pr = (document.getElementById('sf-peer') || {}).value || '';
+      chatSearchPeer = _pr === 'peer' ? String((activeChat && activeChat.peerUid) || '') : _pr;
+      chatSearchKind = (document.getElementById('sf-kind') || {}).value || '';
       closeModal();
       rerenderMessages();
       if (chatSearch || chatSearchFrom || chatSearchTo) collectSearchHits(); else { searchHits = []; searchIx = -1; paintSearchCount(); }
@@ -6137,7 +6159,7 @@ function openSearchFilters() {
   setTimeout(() => {
     const b = document.getElementById('sf-clear');
     if (b) b.addEventListener('click', () => {
-      chatSearchFrom = 0; chatSearchTo = 0;
+      chatSearchFrom = 0; chatSearchTo = 0; chatSearchPeer = ''; chatSearchKind = '';
       closeModal(); rerenderMessages(); paintSearchFilterState();
       toast('الفلتر اتشال');
     });
@@ -6154,7 +6176,7 @@ function openSearchFilters() {
 function paintSearchFilterState() {
   const b = document.getElementById('chat-search-filter');
   if (!b) return;
-  const on = !!(chatSearchFrom || chatSearchTo);
+  const on = !!(chatSearchFrom || chatSearchTo || chatSearchPeer || chatSearchKind);
   b.classList.toggle('on', on);
   b.textContent = on ? 'فلتر ✓' : 'فلتر';
 }
@@ -6168,7 +6190,7 @@ document.addEventListener('click', (ev) => {
 $('#chat-search-prev').addEventListener('click', () => focusHit(searchIx - 1));
 $('#chat-search-next').addEventListener('click', () => focusHit(searchIx + 1));
 $('#chat-search-close').addEventListener('click', () => {
-  chatSearch = ''; chatSearchFrom = 0; chatSearchTo = 0; $('#chat-search-input').value = ''; $('#chat-search-bar').hidden = true;
+  chatSearch = ''; chatSearchFrom = 0; chatSearchTo = 0; chatSearchPeer = ''; chatSearchKind = ''; $('#chat-search-input').value = ''; $('#chat-search-bar').hidden = true;
   try { paintSearchFilterState(); } catch (e) {}
   searchHits = []; searchIx = -1; paintSearchCount(); rerenderMessages();
 });
@@ -8940,8 +8962,8 @@ function mediaTrouble(err, kind) {
 async function getMedia(kind) {
   if (new URLSearchParams(location.search).get('demo') === '1') return demoStream(kind);
   const constraints = kind === 'video'
-    ? { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } }
-    : { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false };
+    ? { audio: { ...micProc() }, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } } }
+    : { audio: { ...micProc() }, video: false };
   return navigator.mediaDevices.getUserMedia(constraints);
 }
 
@@ -12557,6 +12579,17 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أرشيف الستوري', s: 'كل اللي نشرته', go: () => openStoryArchive() },
       { t: 'ملخص بياناتك (بدون نص الرسايل)', s: 'بروفايل + قايمة المحادثات · لنص الرسايل: «تصدير المحادثة»', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
+      { t: 'مساحة شخصية', s: ((DCL.get('notes', []).length) + ' ملاحظة على الجهاز'), go: () => openNotesSpace() },
+      { t: 'تسجيل نظيف (كتم ضوضاء/صدى)', s: 'بيتطبق على الرسايل الصوتية والمكالمات', go: () => openMicProcessing() },
+      { t: 'قناة التحديثات', s: 'آخر اللي نزل فعلًا', go: () => openUpdatesChannel() },
+      { t: 'وضع الأطفال', s: (childState().on ? 'مفعّل — الخروج بكود' : 'بيقفل القنوات والجروبات'), go: () => openChildMode() },
+      { t: 'آخر عمليات البحث', s: (recentSearches().length + ' كلمة محفوظة'), go: () => openRecentSearches() },
+      { t: 'أرشيف الروابط', s: 'لينكات الرسايل المحمّلة', go: () => openLinkArchive() },
+      { t: 'تشخيص الجهاز', s: 'شبكة + كاش + أخطاء (محلي)', go: () => openDiagnostics() },
+      { t: 'سجل الأخطاء', s: (dcErrLog().length + ' خطأ متسجل'), go: () => openErrorLog() },
+      { t: 'سجل قرارات المحادثة', s: (dcDecisions(activeChat && activeChat.id).length + ' قرار'), go: () => openDecisionsLog() },
+      { t: 'ثيمات جاهزة', s: (DCL.get('themePreset', '') || 'الافتراضي'), go: () => openThemePresets() },
+      { t: 'تذكير بالمتابعة', s: (dcSnoozeList().length + ' تذكير محلي'), go: () => openSnooze() },
       { t: 'إحصائيات استخدام شخصية', s: ((dayStats().n || 0) + ' رسالة النهاردة'), go: () => openUsageStats() },
       { t: 'نبضات لمسية عند الإرسال', s: HAPTIC_NAMES[Number(ux.haptic || 0) || 0], go: () => cycleHaptic() },
       { t: 'طمس المعلومات الحساسة', s: ux.maskSensitive ? 'مفعّل — الأرقام والإيميلات بتتبلور' : 'مقفول', go: () => { toggleUx('maskSensitive', 'طمس المعلومات الحساسة'); try { document.querySelectorAll('#messages .msg[data-masked]').forEach((n) => delete n.dataset.masked); applyMaskAll(); } catch (e) {} } },
@@ -13075,3 +13108,425 @@ setTimeout(() => { try { if (typeof applyTempProfile === 'function') applyTempPr
 /* ولو التطبيق سايب مفتوح: نعيد الفحص كل دقيقة وعند الرجوع للتطبيق */
 setInterval(() => { try { if (document.visibilityState === 'visible' && typeof applyTempProfile === 'function') applyTempProfile(); } catch (e) {} }, 60000);
 document.addEventListener('visibilitychange', () => { try { if (document.visibilityState === 'visible' && typeof applyTempProfile === 'function') applyTempProfile(); } catch (e) {} });
+/* ==== دفعة محلية (بتشتغل من غير شبكة): مساحة شخصية · دفتر عناوين · تسجيل نظيف · قناة تحديثات ==== */
+const DCL = {
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem('dchat.' + k)); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('dchat.' + k, JSON.stringify(v)); return true; } catch (e) { return false; } },
+};
+function micProc() {
+  const o = DCL.get('recopts', {});
+  return { echoCancellation: o.echo !== false, noiseSuppression: o.noise !== false, autoGainControl: o.gain !== false };
+}
+const DC_IN = 'flex:1;background:#16233a;border:1px solid #22304a;border-radius:12px;padding:10px;color:#e7eef7;font:inherit';
+const DC_BTN = 'background:#1d4ed8;color:#fff;border:0;border-radius:12px;padding:10px 14px;font:inherit';
+const DC_CARD = 'display:flex;gap:8px;align-items:flex-start;background:#132033;border:1px solid #22304a;border-radius:12px;padding:9px 11px;margin:6px 0';
+
+function openNotesSpace() {
+  openModal('مساحة شخصية',
+    '<p class="muted small">ملاحظاتك انت بس — متخزنة على الجهاز، مبتتبعتش لحد ومش بتتزامن مع أجهزة تانية.</p>' +
+    '<div style="display:flex;gap:8px"><input id="nt-in" placeholder="اكتب ملاحظة" style="' + DC_IN + '"><button type="button" id="nt-add" style="' + DC_BTN + '">أضف</button></div>' +
+    '<div id="nt-list" style="margin-top:10px"></div>' +
+    '<button type="button" id="nt-exp" style="width:100%;margin-top:10px;background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:12px;padding:9px;font:inherit">صدّر ملاحظاتي (ملف)</button>', 'تمام', async () => closeModal());
+  const paint = () => {
+    const box = document.getElementById('nt-list');
+    if (!box) return;
+    const cur = DCL.get('notes', []);
+    box.innerHTML = cur.length
+      ? cur.map((n, i) => '<div style="' + DC_CARD + '"><div style="flex:1;white-space:pre-wrap">' + esc(n.t) + '</div><button type="button" data-nt-del="' + i + '" style="background:#3b1d24;color:#ffb4b4;border:0;border-radius:10px;padding:6px 10px;font:inherit">حذف</button></div>').join('')
+      : '<p class="muted small">لسه فاضي.</p>';
+    box.onclick = (ev) => {
+      const d = ev.target && ev.target.closest ? ev.target.closest('[data-nt-del]') : null;
+      if (!d) return;
+      const list = DCL.get('notes', []);
+      list.splice(Number(d.getAttribute('data-nt-del')), 1);
+      DCL.set('notes', list);
+      paint();
+      toast('اتشالت');
+    };
+  };
+  const add = () => {
+    const i = document.getElementById('nt-in');
+    const v = (i && i.value || '').trim();
+    if (!v) { toast('اكتب حاجة الأول'); return; }
+    const cur = DCL.get('notes', []);
+    cur.unshift({ t: v, at: Date.now() });
+    DCL.set('notes', cur.slice(0, 200));
+    if (i) i.value = '';
+    paint();
+    toast('اتحفظت على الجهاز');
+  };
+  setTimeout(() => {
+    paint();
+    const b = document.getElementById('nt-add');
+    if (b) b.onclick = add;
+    const i = document.getElementById('nt-in');
+    if (i) i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+    const ex = document.getElementById('nt-exp');
+    if (ex) ex.onclick = () => {
+      const cur = DCL.get('notes', []);
+      const txt = 'مساحة شخصية — ' + cur.length + ' ملاحظة\n\n' + cur.map((n, i) => (i + 1) + '. ' + n.t).join('\n\n');
+      toast(dcSaveFile('dchat-notes.txt', txt) ? 'الملف نزل' : 'التنزيل مامشيش');
+    };
+  }, 60);
+}
+
+
+function openMicProcessing() {
+  const o = DCL.get('recopts', {});
+  const line = (id, t, sub, on) => '<label style="display:flex;gap:10px;align-items:center;padding:10px 2px"><input id="' + id + '" type="checkbox"' + (on ? ' checked' : '') + '><span><b>' + t + '</b><br><span class="muted small">' + sub + '</span></span></label>';
+  openModal('تسجيل نظيف',
+    line('mp-noise', 'كتم الضوضاء', 'بيخفف صوت المروحة والشارع', o.noise !== false) +
+    line('mp-echo', 'إلغاء الصدى', 'بيقلل رجوع صوتك من السماعة', o.echo !== false) +
+    line('mp-gain', 'تعديل الصوت تلقائي', 'بيرفع صوتك لو واطي', o.gain !== false) +
+    '<p class="muted small">بيتطبق على الرسايل الصوتية الجديدة والمكالمات. الإعداد بيتحفظ على الجهاز.</p>', 'حفظ', async () => {
+      DCL.set('recopts', {
+        noise: !!(document.getElementById('mp-noise') || {}).checked,
+        echo: !!(document.getElementById('mp-echo') || {}).checked,
+        gain: !!(document.getElementById('mp-gain') || {}).checked,
+      });
+      closeModal();
+      toast('إعدادات التسجيل اتحفظت');
+    });
+}
+
+const APP_UPDATES = [
+  { v: 'v408', t: 'قراءة أقل بكتير: الرسايل بتتحمّل ١٠٠ في المرة، والوسايط ٢٠٠ مع «حمّل أكتر»، وكاش للبروفايلات ١٥ دقيقة.' },
+  { v: 'v406', t: 'المنشن: اختيار الاسم مبقاش يبعت لوحده، وأول ما تكتب @ بتظهر القايمة على طول.' },
+  { v: 'v405', t: 'الستوري: أرشيف لستوريك انت، والبروفايل المؤقت بيرجع لوحده.' },
+  { v: 'v403', t: 'ألوان الفقاعات وتباين أعلى للهجري.' },
+  { v: 'v400', t: 'شريط الكتابة: سطر واحد بيطول لوحده، ومفيش طبقات فوق النص.' },
+];
+function openUpdatesChannel() {
+  const body = APP_UPDATES.map((u) => '<div style="' + DC_CARD + '"><div style="flex:1"><b>' + esc(u.v) + '</b><br><span class="muted small">' + esc(u.t) + '</span></div></div>').join('');
+  openModal('قناة التحديثات', body + '<p class="muted small">اللي مكتوب هنا هو اللي نزل على النسخة اللايف فعلًا.</p>', 'تمام', async () => closeModal());
+}
+/* ==== دفعة محلية ٢: وضع الأطفال · سجل البحث · تصدير الدفتر والملاحظات ==== */
+function dcSaveFile(name, text) {
+  try {
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) {} }, 1500);
+    return true;
+  } catch (e) { return false; }
+}
+function childState() { const c = DCL.get('child', { on: false, hash: '' }); return { on: !!c.on, hash: c.hash || '' }; }
+function applyChildMode() {
+  const st = childState();
+  ['channels', 'groups'].forEach((t) => {
+    document.querySelectorAll('[data-tab="' + t + '"]').forEach((b) => { b.style.display = st.on ? 'none' : ''; });
+  });
+  document.documentElement.classList.toggle('child-mode', st.on);
+}
+function openChildMode() {
+  const st = childState();
+  if (!st.on) {
+    openModal('وضع الأطفال',
+      '<p class="muted small">بيقفل «القنوات» و«الجروبات» ويخلي الشات للأهل والأصحاب بس. الخروج منه بكود انت بتحدده.</p>' +
+      '<label class="field"><span>كود من ٤ لـ٦ أرقام</span><input id="cm-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>' +
+      '<label class="field"><span>تأكيد الكود</span><input id="cm-pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>', 'فعّل', async () => {
+        const a = ((document.getElementById('cm-pin') || {}).value || '').trim();
+        const b = ((document.getElementById('cm-pin2') || {}).value || '').trim();
+        if (!/^[0-9]{4,6}$/.test(a)) { toast('الكود ٤ لـ٦ أرقام'); return; }
+        if (a !== b) { toast('الكودين مش زي بعض'); return; }
+        DCL.set('child', { on: true, hash: pinHash(a) });
+        applyChildMode();
+        closeModal();
+        toast('وضع الأطفال اتفعّل');
+      });
+    return;
+  }
+  openModal('قفل وضع الأطفال',
+    '<label class="field"><span>اكتب الكود عشان تخرج</span><input id="cm-off" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>', 'اقفل', async () => {
+      const v = ((document.getElementById('cm-off') || {}).value || '').trim();
+      if (!pinMatches(st.hash, v)) { toast('الكود غلط'); return; }
+      DCL.set('child', { on: false, hash: st.hash });
+      applyChildMode();
+      closeModal();
+      toast('وضع الأطفال اتقفل');
+    });
+}
+function recentSearches() { const r = DCL.get('recentSearch', []); return Array.isArray(r) ? r : []; }
+function saveRecentSearch(q) {
+  const v = String(q || '').trim();
+  if (!v) return;
+  const cur = recentSearches().filter((x) => x !== v);
+  cur.unshift(v);
+  DCL.set('recentSearch', cur.slice(0, 8));
+}
+function openRecentSearches() {
+  const cur = recentSearches();
+  openModal('آخر عمليات البحث',
+    cur.length ? cur.map((q, i) => '<button type="button" data-rs="' + esc(q) + '" style="display:block;width:100%;text-align:start;background:#16233a;border:1px solid #22304a;border-radius:12px;padding:9px 11px;margin:6px 0;color:#e7eef7;font:inherit">' + esc(q) + '</button>').join('')
+      : '<p class="muted small">لسه مفيش بحث متسجل.</p>', 'تمام', async () => closeModal());
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('[data-rs]') : null;
+  if (!b) return;
+  const q = b.getAttribute('data-rs') || '';
+  const inp = document.getElementById('chat-search-input');
+  if (inp) { inp.value = q; }
+  chatSearch = q.toLowerCase();
+  closeModal();
+  try { rerenderMessages(); collectSearchHits(); } catch (e) {}
+  toast('بيدوّر على: ' + q);
+}, true);
+setTimeout(() => {
+  try { applyChildMode(); } catch (e) {}
+  try {
+    const inp = document.getElementById('chat-search-input');
+    if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveRecentSearch(inp.value); });
+  } catch (e) {}
+}, 1200);
+/* ==== دفعة محلية ٣: أرشيف الروابط · لوحة تشخيص وتخزين · سجل الأخطاء · تنبيه رجوع الشبكة ==== */
+function dcErrLog() { const a = DCL.get('errlog', []); return Array.isArray(a) ? a : []; }
+function dcErrPush(msg, where) {
+  try {
+    const a = dcErrLog();
+    a.unshift({ t: Date.now(), m: String(msg || '').slice(0, 300), w: String(where || '').slice(0, 80) });
+    DCL.set('errlog', a.slice(0, 30));
+  } catch (e) {}
+}
+window.addEventListener('error', (e) => dcErrPush((e && e.message) || 'error', (e && e.filename) || ''));
+window.addEventListener('unhandledrejection', (e) => dcErrPush((e && e.reason && (e.reason.message || e.reason)) || 'rejection', 'promise'));
+window.addEventListener('online', () => { try { toast('رجعت الشبكة'); } catch (e) {} });
+window.addEventListener('offline', () => { try { toast('الشبكة وقعت — اللي هتبعته هيستنى'); } catch (e) {} });
+
+function dcLinkArchive() {
+  const seen = new Set();
+  const out = [];
+  try {
+    document.querySelectorAll('#messages .msg a[href]').forEach((a) => {
+      const u = a.getAttribute('href') || '';
+      if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
+      seen.add(u);
+      out.push(u);
+    });
+    document.querySelectorAll('#messages .msg').forEach((n) => {
+      const m = String(n.textContent || '').match(/https?:\/\/[^\s<>"']+/g) || [];
+      m.forEach((u) => { if (!seen.has(u)) { seen.add(u); out.push(u); } });
+    });
+  } catch (e) {}
+  return out.slice(0, 200);
+}
+function openLinkArchive() {
+  const links = dcLinkArchive();
+  const body = links.length
+    ? links.map((u, i) => '<div style="' + DC_CARD + '"><div style="flex:1;word-break:break-all"><span class="muted small">' + (i + 1) + '.</span> ' + esc(u) + '</div>' +
+      '<button type="button" data-lk-copy="' + esc(u) + '" style="background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:10px;padding:6px 10px;font:inherit">نسخ</button></div>').join('')
+    : '<p class="muted small">مفيش روابط في الرسايل المحمّلة دلوقتي. افتح المحادثة وحمّل الرسايل الأقدم الأول.</p>';
+  openModal('أرشيف الروابط', '<p class="muted small">كل اللينكات اللي في الرسايل المحمّلة في المحادثة المفتوحة.</p>' + body, 'تمام', async () => closeModal());
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('[data-lk-copy]') : null;
+  if (!b) return;
+  const u = b.getAttribute('data-lk-copy') || '';
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(() => toast('اللينك اتنسخ'), () => toast('النسخ مامشيش'));
+    else toast('النسخ مامشيش على المتصفح ده');
+  } catch (e) { toast('النسخ مامشيش'); }
+}, true);
+
+function dcStoreSizes() {
+  const rows = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k.indexOf('dchat.') !== 0 && k.indexOf('dcprof:') !== 0 && k.indexOf('lock:') !== 0) continue;
+      const v = localStorage.getItem(k) || '';
+      rows.push({ k, n: v.length });
+    }
+  } catch (e) {}
+  return rows.sort((a, b) => b.n - a.n);
+}
+function dcKb(n) { return (n < 1024 ? n + ' حرف' : (n / 1024).toFixed(1) + ' ك.ب'); }
+function openDiagnostics() {
+  const rows = dcStoreSizes();
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  const errs = dcErrLog();
+  const online = (typeof navigator !== 'undefined' && navigator.onLine) ? 'متصل' : 'مش متصل';
+  const body =
+    '<div style="' + DC_CARD + '"><div style="flex:1"><b>الشبكة</b><br><span class="muted small">' + online + '</span></div></div>' +
+    '<div style="' + DC_CARD + '"><div style="flex:1"><b>تخزين المتصفح</b><br><span class="muted small">' + rows.length + ' مفتاح · ' + dcKb(total) + '</span></div>' +
+    '<button type="button" id="dg-clear" style="background:#3b1d24;color:#ffb4b4;border:0;border-radius:10px;padding:6px 10px;font:inherit">امسح الكاش</button></div>' +
+    (rows.length ? '<div style="margin-top:6px">' + rows.slice(0, 8).map((r) => '<div class="muted small" style="display:flex;justify-content:space-between;padding:3px 2px"><span style="word-break:break-all">' + esc(r.k) + '</span><span>' + dcKb(r.n) + '</span></div>').join('') + '</div>' : '') +
+    '<div style="' + DC_CARD + '"><div style="flex:1"><b>أخطاء متسجلة</b><br><span class="muted small">' + errs.length + ' من آخر ٣٠</span></div>' +
+    '<button type="button" id="dg-errs" style="background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:10px;padding:6px 10px;font:inherit">اعرض</button></div>';
+  openModal('تشخيص الجهاز', body + '<p class="muted small">بيقرأ من الجهاز بس — مفيش أي قراءة من السيرفر.</p>', 'تمام', async () => closeModal());
+  setTimeout(() => {
+    const c = document.getElementById('dg-clear');
+    if (c) c.onclick = () => {
+      let n = 0;
+      dcStoreSizes().forEach((r) => {
+        if (r.k.indexOf('dcprof:') === 0 || r.k === 'dchat.hiddenCache') { try { localStorage.removeItem(r.k); n++; } catch (e) {} }
+      });
+      closeModal();
+      toast('اتمسح ' + n + ' مفتاح كاش — الرسايل نفسها مش بتتأثر');
+    };
+    const e2 = document.getElementById('dg-errs');
+    if (e2) e2.onclick = () => openErrorLog();
+  }, 60);
+}
+function openErrorLog() {
+  const errs = dcErrLog();
+  const body = errs.length
+    ? errs.map((x) => '<div style="' + DC_CARD + '"><div style="flex:1"><span class="muted small">' + esc(new Date(x.t).toLocaleString('ar-EG')) + ' · ' + esc(x.w) + '</span><br>' + esc(x.m) + '</div></div>').join('')
+    : '<p class="muted small">مفيش أخطاء متسجلة — ده خبر حلو.</p>';
+  openModal('سجل الأخطاء', body, 'تمام', async () => {
+    if (errs.length) { const txt = errs.map((x) => new Date(x.t).toISOString() + ' | ' + x.w + ' | ' + x.m).join('\n'); dcSaveFile('dchat-errors.txt', txt); }
+    closeModal();
+  });
+}
+function dcDecisions(chatId) {
+  const all = DCL.get('decisions', {});
+  const cur = all[String(chatId || '')];
+  return Array.isArray(cur) ? cur : [];
+}
+function openDecisionsLog() {
+  const cid = String((activeChat && activeChat.id) || '');
+  if (!cid) { toast('افتح محادثة الأول'); return; }
+  openModal('سجل قرارات المحادثة',
+    '<p class="muted small">قرارات مكتوبة على جهازك — مفيدة لما ترجعوا لموضوع قديم.</p>' +
+    '<div style="display:flex;gap:8px"><input id="dl-in" placeholder="اكتب القرار" style="' + DC_IN + '"><button type="button" id="dl-add" style="' + DC_BTN + '">أضف</button></div>' +
+    '<div id="dl-list" style="margin-top:10px"></div>' +
+    '<button type="button" id="dl-exp" style="width:100%;margin-top:10px;background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:12px;padding:9px;font:inherit">صدّر السجل (ملف)</button>', 'تمام', async () => closeModal());
+  const paint = () => {
+    const box = document.getElementById('dl-list');
+    if (!box) return;
+    const cur = dcDecisions(cid);
+    box.innerHTML = cur.length
+      ? cur.map((d, i) => '<div style="' + DC_CARD + '"><div style="flex:1"><span class="muted small">' + esc(new Date(d.at).toLocaleDateString('ar-EG')) + '</span><br>' + esc(d.t) + '</div><button type="button" data-dl-del="' + i + '" style="background:#3b1d24;color:#ffb4b4;border:0;border-radius:10px;padding:6px 10px;font:inherit">حذف</button></div>').join('')
+      : '<p class="muted small">مفيش قرارات متسجلة.</p>';
+    box.onclick = (ev) => {
+      const b = ev.target && ev.target.closest ? ev.target.closest('[data-dl-del]') : null;
+      if (!b) return;
+      const all = DCL.get('decisions', {});
+      const arr = dcDecisions(cid);
+      arr.splice(Number(b.getAttribute('data-dl-del')), 1);
+      all[cid] = arr;
+      DCL.set('decisions', all);
+      paint();
+      toast('اتشال');
+    };
+  };
+  setTimeout(() => {
+    paint();
+    const b = document.getElementById('dl-add');
+    if (b) b.onclick = () => {
+      const i = document.getElementById('dl-in');
+      const v = (i && i.value || '').trim();
+      if (!v) { toast('اكتب القرار'); return; }
+      const all = DCL.get('decisions', {});
+      const arr = dcDecisions(cid);
+      arr.unshift({ t: v, at: Date.now() });
+      all[cid] = arr.slice(0, 100);
+      DCL.set('decisions', all);
+      if (i) i.value = '';
+      paint();
+      toast('اتسجل');
+    };
+    const ex = document.getElementById('dl-exp');
+    if (ex) ex.onclick = () => {
+      const arr = dcDecisions(cid);
+      const txt = 'قرارات المحادثة — ' + arr.length + '\n\n' + arr.map((d, i) => (i + 1) + '. [' + new Date(d.at).toLocaleDateString('ar-EG') + '] ' + d.t).join('\n');
+      toast(dcSaveFile('dchat-decisions.txt', txt) ? 'الملف نزل' : 'التنزيل مامشيش');
+    };
+  }, 60);
+}
+const DC_THEMES = [
+  { k: 'أزرق', accent: '#1d4ed8', out: '#1d4ed8', fg: '#ffffff' },
+  { k: 'ليلي', accent: '#2b3a55', out: '#243b53', fg: '#e7eef7' },
+  { k: 'أخضر', accent: '#0f766e', out: '#0f766e', fg: '#ffffff' },
+  { k: 'بنفسجي', accent: '#6d28d9', out: '#5b21b6', fg: '#ffffff' },
+  { k: 'برتقالي', accent: '#c2410c', out: '#b45309', fg: '#ffffff' },
+  { k: 'رمادي', accent: '#475569', out: '#334155', fg: '#f1f5f9' },
+];
+function dcApplyTheme(t) {
+  if (!t) return;
+  const r = document.documentElement;
+  try {
+    r.style.setProperty('--brand', t.accent);
+    r.style.setProperty('--tg-out', t.out);
+    r.style.setProperty('--bubble-out', t.out);
+    r.style.setProperty('--out-fg', t.fg);
+  } catch (e) {}
+  DCL.set('themePreset', t.k);
+}
+function openThemePresets() {
+  const cur = DCL.get('themePreset', '');
+  const body = DC_THEMES.map((t) => '<button type="button" data-th="' + esc(t.k) + '" style="display:flex;align-items:center;gap:10px;width:100%;text-align:start;background:#16233a;border:1px solid ' + (cur === t.k ? '#3b82f6' : '#22304a') + ';border-radius:12px;padding:10px;margin:6px 0;color:#e7eef7;font:inherit">' +
+    '<span style="width:22px;height:22px;border-radius:50%;background:' + t.out + ';border:1px solid #22304a"></span>' +
+    '<span style="flex:1">' + esc(t.k) + '</span>' + (cur === t.k ? '<span class="muted small">مطبّق</span>' : '') + '</button>').join('');
+  openModal('ثيمات جاهزة', '<p class="muted small">ثيم = لون التطبيق + لون الفقاعة + لون نص رسايلك، مرة واحدة.</p>' + body +
+    '<button type="button" id="th-reset" style="width:100%;margin-top:8px;background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:12px;padding:9px;font:inherit">رجّع الافتراضي</button>', 'تمام', async () => closeModal());
+  setTimeout(() => {
+    document.querySelectorAll('[data-th]').forEach((b) => { b.onclick = () => { const t = DC_THEMES.find((x) => x.k === b.getAttribute('data-th')); dcApplyTheme(t); closeModal(); toast('الثيم: ' + (t ? t.k : '')); }; });
+    const r = document.getElementById('th-reset');
+    if (r) r.onclick = () => {
+      const d = document.documentElement.style;
+      try { d.removeProperty('--brand'); d.removeProperty('--tg-out'); d.removeProperty('--bubble-out'); d.removeProperty('--out-fg'); } catch (e) {}
+      DCL.set('themePreset', '');
+      closeModal(); toast('رجعت الافتراضي');
+    };
+  }, 60);
+}
+
+
+setTimeout(() => { try { const k = DCL.get('themePreset', ''); if (k) dcApplyTheme(DC_THEMES.find((t) => t.k === k)); } catch (e) {} }, 900);
+function dcSnoozeList() { const a = DCL.get('snooze', []); return Array.isArray(a) ? a : []; }
+function dcSnoozeAdd(hours, label, chatId) {
+  const h = Number(hours) || 0;
+  if (!(h > 0)) return false;
+  const arr = dcSnoozeList();
+  arr.unshift({ chatId: String(chatId || ''), label: String(label || ''), at: Date.now() + h * 3600000 });
+  DCL.set('snooze', arr.slice(0, 20));
+  return true;
+}
+function dcSnoozeDue() {
+  const now = Date.now();
+  const arr = dcSnoozeList();
+  const due = arr.filter((x) => x && x.at && x.at <= now);
+  if (due.length) DCL.set('snooze', arr.filter((x) => !(x && x.at && x.at <= now)));
+  return due;
+}
+function openSnooze() {
+  const arr = dcSnoozeList();
+  const label = (activeChat && (activeChat.name || activeChat.peerName)) || 'المحادثة المفتوحة';
+  const list = arr.length
+    ? arr.map((x, i) => '<div style="' + DC_CARD + '"><div style="flex:1"><b>' + esc(x.label || 'محادثة') + '</b><br><span class="muted small">' + esc(new Date(x.at).toLocaleString('ar-EG')) + '</span></div><button type="button" data-sn-del="' + i + '" style="background:#3b1d24;color:#ffb4b4;border:0;border-radius:10px;padding:6px 10px;font:inherit">حذف</button></div>').join('')
+    : '<p class="muted small">مفيش تذكيرات.</p>';
+  openModal('تذكير بالمتابعة',
+    '<p class="muted small">تذكير محلي: التطبيق ينبّهك لما تكون فاتحه. مش إشعار نظام.</p>' +
+    '<div style="display:flex;gap:8px"><input id="sn-h" inputmode="numeric" placeholder="بعد كام ساعة" style="' + DC_IN + '"><button type="button" id="sn-add" style="' + DC_BTN + '">ذكّرني</button></div>' +
+    '<div id="sn-list" style="margin-top:10px">' + list + '</div>', 'تمام', async () => closeModal());
+  setTimeout(() => {
+    const add = document.getElementById('sn-add');
+    if (add) add.onclick = () => {
+      const h = ((document.getElementById('sn-h') || {}).value || '').trim();
+      if (!dcSnoozeAdd(h, label, (activeChat && activeChat.id) || '')) { toast('اكتب عدد ساعات أكبر من صفر'); return; }
+      closeModal();
+      toast('هفكّرك بعد ' + h + ' ساعة');
+    };
+    const box = document.getElementById('sn-list');
+    if (box) box.onclick = (ev) => {
+      const b = ev.target && ev.target.closest ? ev.target.closest('[data-sn-del]') : null;
+      if (!b) return;
+      const a2 = dcSnoozeList();
+      a2.splice(Number(b.getAttribute('data-sn-del')), 1);
+      DCL.set('snooze', a2);
+      closeModal();
+      toast('اتشال');
+    };
+  }, 60);
+}
+function dcSnoozeTick() {
+  try {
+    const due = dcSnoozeDue();
+    due.forEach((x) => toast('تذكير: ' + (x.label || 'محادثة')));
+  } catch (e) {}
+}
+setTimeout(() => { dcSnoozeTick(); setInterval(dcSnoozeTick, 60000); }, 4000);
+
