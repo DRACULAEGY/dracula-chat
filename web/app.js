@@ -3339,8 +3339,9 @@ function renderMessageList(snap) {
     entry.nodes.forEach((n) => { if (n.dataset) n.dataset.ts = String(_tsMs); desired.push(n); });
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
-      /* الإيكو: أول فقاعة معلقة بنفس النص ولسه ماتطابقتش — مش معتمدين على ساعة الجهاز */
-      const i = pendingMsgs.findIndex((p) => p && !p.matched && p.text === m.text);
+      /* التأكيد الحقيقي = snapshot من السيرفر. الإيكو المحلي (hasPendingWrites) مش تأكيد */
+      const _acked = !(d.metadata && d.metadata.hasPendingWrites);
+      const i = _acked ? pendingMsgs.findIndex((p) => p && !p.matched && p.text === m.text) : -1;
       if (i >= 0) {
         const done = pendingMsgs[i];
         done.matched = true;
