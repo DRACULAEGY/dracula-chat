@@ -1905,15 +1905,17 @@ function renderMe() {
 /* ------------------------------------------------------------------ home list */
 let chatsPageDoc = null;
 let chatsHasMore = false;
+let extraChats = [];   /* الصفحات اللي اتجابت بزر «عرض محادثات أقدم» — بتعيش مع أي snapshot جديد */
 /* المحادثات بعد الـ150: بنجيب الدفعة اللي بعدها بنفس الاستعلام وبنضيفها بدل ما تختفي */
 async function loadMoreChats() {
   if (!chatsPageDoc) return;
   try {
     const snap = await getDocs(query(collection(db, 'chats'), where('members', 'array-contains', me.uid), startAfter(chatsPageDoc), limit(150)));
     const have = new Set((allChats || []).map((c) => c.id));
-    snap.docs.forEach((d) => { if (!have.has(d.id)) allChats.push({ id: d.id, ...d.data() }); });
-    chatsPageDoc = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
+    snap.docs.forEach((d) => { if (!have.has(d.id)) extraChats.push({ id: d.id, ...d.data() }); });
+    if (snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
     chatsHasMore = snap.docs.length >= 150;
+    allChats = (allChats || []).concat(extraChats.filter((c) => !have.has(c.id)));
     try { renderChats(); } catch (e) {}
     toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
   } catch (e) { toast('مش قادر أجيب الأقدم'); }
@@ -1921,12 +1923,14 @@ async function loadMoreChats() {
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
   const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
-  chatsHasMore = false;
   chatsUnsub = onSnapshot(q, (snap) => {
     chatsLoaded = true;
-    chatsPageDoc = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
-    chatsHasMore = snap.docs.length >= 150;
-    allChats = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    /* الترقيم ثابت على مستند مستقل: أي snapshot جديد مابيرجّعش المؤشر لورا */
+    if (!chatsPageDoc && snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
+    chatsHasMore = snap.docs.length >= 150 || extraChats.length > 0;
+    const firstPage = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const seen = new Set(firstPage.map((c) => c.id));
+    allChats = firstPage.concat((extraChats || []).filter((c) => c && !seen.has(c.id)));
     /* لو قايمة الحسابات المخفية ماقدرتش تتحمّل (القراءة الكاملة ممنوعة)، بنسأل عن
        كل عضو في المحادثات واحد واحد — قراءة مستند مسموحة — وبعدها بنرسم تاني. */
     try {
@@ -3335,9 +3339,14 @@ function renderMessageList(snap) {
     entry.nodes.forEach((n) => { if (n.dataset) n.dataset.ts = String(_tsMs); desired.push(n); });
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
-      const realMs = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
-      const i = pendingMsgs.findIndex((p) => p.text === m.text && realMs && Math.abs(realMs - p.tsLocal) < 120000);
-      if (i >= 0) pendingMsgs.splice(i, 1);
+      /* الإيكو: أول فقاعة معلقة بنفس النص ولسه ماتطابقتش — مش معتمدين على ساعة الجهاز */
+      const i = pendingMsgs.findIndex((p) => p && !p.matched && p.text === m.text);
+      if (i >= 0) {
+        const done = pendingMsgs[i];
+        done.matched = true;
+        pendingMsgs.splice(i, 1);
+        try { outboxRemove(done.localId); } catch (e) {}
+      }
     }
   });
   // what you just sent appears immediately, with a clock, until the server echoes it back
@@ -3356,8 +3365,12 @@ function renderMessageList(snap) {
     Array.from(dayCache.keys()).forEach((k) => { if (!usedDays.has(k) && dayCache.size > DAY_CACHE_MAX) dayCache.delete(k); });
   }
   while (pendingMsgs.length > 40) pendingMsgs.shift();
-  const stalePending = Date.now() - 5 * 60000;
-  for (let i = pendingMsgs.length - 1; i >= 0; i--) { if (pendingMsgs[i] && pendingMsgs[i].tsLocal && pendingMsgs[i].tsLocal < stalePending) pendingMsgs.splice(i, 1); }
+  /* المعلّقة مابنمسحهاش بالوقت: رسالة لسه في الطابور لازم تفضل ظاهرة. الفاشلة القديمة بس */
+  const staleFailed = Date.now() - 10 * 60000;
+  for (let i = pendingMsgs.length - 1; i >= 0; i--) {
+    const pm2 = pendingMsgs[i];
+    if (pm2 && pm2.state === 'failed' && pm2.tsLocal && pm2.tsLocal < staleFailed) pendingMsgs.splice(i, 1);
+  }
   if (lastMessagesSnap && lastMessagesSnap.docs && lastMessagesSnap.docs.length >= msgPage) {
     let older = document.getElementById('load-older');
     if (!older) {
@@ -4736,7 +4749,11 @@ function applyReduceMotion() {
 let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
   /* وضع الأطفال: حتى لو حد لاقى المحادثة من مكان تاني، مش بتتفتح */
-  const _childC = (allChats || []).find((x) => x.id === chatId) || (meta && meta.isGroup ? { type: 'group' } : null);
+  let _childC = (allChats || []).find((x) => x.id === chatId) || (meta && meta.isGroup ? { type: 'group' } : null);
+  if (childState().on && !_childC && chatId) {
+    /* فتحة من إشعار أو دعوة قبل تحميل القايمة: بنقرا المحادثة نفسها قبل ما نسمح */
+    try { const _cs = await getDoc(doc(db, 'chats', chatId)); if (_cs.exists()) _childC = { id: chatId, ..._cs.data() }; } catch (e) {}
+  }
   if (childBlocks(_childC)) { try { toast('مقفول في وضع الأطفال'); } catch (e) {} return; }
   try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
   setTimeout(() => { try { applyChatFont(chatId); } catch (e) {} try { applyChatWallpaper(chatId); } catch (e) {} }, 60);
@@ -6003,8 +6020,11 @@ $('#composer').addEventListener('submit', async (ev) => {
   if (vanishSec) payload.expiresAt = Date.now() + vanishSec * 1000;
   if (replyTo) payload.replyTo = { id: replyTo.id, text: replyTo.text, quote: replyTo.quote || '', from: replyTo.from };
   rememberContact(peerUid);
-  const pending = { text: _outText, tsLocal: Date.now() };
+  /* الطابور الدايم بيتكتب قبل المحاولة: لو التطبيق اتقفل في النفق، الرسالة لسه محفوظة */
+  const _localId = 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const pending = { text: _outText, tsLocal: Date.now(), chatId: id, state: 'sending', localId: _localId };
   pendingMsgs.push(pending);
+  try { outboxAdd({ localId: _localId, chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || null }); } catch (e) {}
   rerenderMessages();
   let sentRef = null;
   try {
@@ -6015,7 +6035,7 @@ $('#composer').addEventListener('submit', async (ev) => {
     console.error('message write', e);
     const off = (typeof navigator !== 'undefined' && navigator.onLine === false) || /unavailable|offline|network|failed to get/i.test(String((e && (e.code || e.message)) || ''));
     if (off) {
-      outboxAdd({ chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || 0 });
+      /* مش بنضيف تاني: الرسالة اتكتبت في الطابور قبل المحاولة، وهتتشال بس لما التأكيد يوصل */
       replyTo = null; const rb = $('#reply-bar'); if (rb) rb.hidden = true;
       try { localStorage.removeItem('draft:' + id); } catch (e2) {}
       return toast('مفيش نت — الرسالة في الطابور وهتتبعت لوحدها أول ما يرجع');
@@ -6070,6 +6090,10 @@ function outboxAdd(item) {
   outboxWrite(q);
   return true;
 }
+function outboxRemove(localId) {
+  if (!localId) return;
+  try { outboxWrite(outboxRead().filter((x) => x && x.localId !== localId)); } catch (e) {}
+}
 function renderOutboxBar() {
   const q = outboxRead();
   const offline = (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -6106,6 +6130,8 @@ async function flushOutbox(manual) {
   outboxBusy = true;
   const left = [];
   for (const it of q) {
+    /* اللي لسه بيتبعت (أقل من دقيقة) بنسيبه: ممكن يكون التأكيد هو اللي ضاع، مش الكتابة */
+    if (it.at && Date.now() - it.at < 60000) { left.push(it); continue; }
     try {
       const payload = { from: me.uid, text: it.text, ts: serverTimestamp(), type: 'text' };
       if (it.silent) payload.silent = true;
@@ -8145,8 +8171,17 @@ function stickerEditor(file) {
 }
 
 async function sendStickerData(data) {
-  if (!activeChat) return;
-  const { id, peerUid } = activeChat;
+  let target = activeChat;
+  if (!target) {
+    try {
+      const lid = localStorage.getItem('dchat.lastChat') || '';
+      const found = (allChats || []).find((c) => c.id === lid);
+      if (found) target = { id: found.id, peerUid: (found.members || []).find((u) => u !== me.uid) || null };
+      else if (lid) target = { id: lid, peerUid: null };
+    } catch (e) {}
+  }
+  if (!target) { try { toast('افتح محادثة الأول'); } catch (e) {} return; }
+  const { id, peerUid } = target;
   const msgRef = doc(collection(db, 'chats', id, 'messages'));
   try {
     await setDoc(doc(db, 'fileNotes', msgRef.id), {
