@@ -3351,22 +3351,13 @@ function renderMessageList(snap) {
     }
   });
   // what you just sent appears immediately, with a clock, until the server echoes it back
+  const _offlineNow = (typeof navigator !== 'undefined' && navigator.onLine === false);
+  let _failedNow = 0;
   pendingMsgs.forEach((pm) => {
-    const failed = pm && pm.state === 'failed';
-    const node = el('div', 'msg me pending' + (failed ? ' failed' : ''), '');
-    node.appendChild(document.createTextNode(pm.text));
-    node.appendChild(el('span', 't', fmtTime(pm.tsLocal)));
-    if (failed) {
-      const again = el('button', 'retry-btn', 'فشلت — اضغط للإعادة');
-      again.type = 'button';
-      again.style.cssText = 'border:0;background:transparent;color:#ff9a9a;font-size:11px;padding:2px 0;cursor:pointer;display:block;margin-top:2px';
-      again.addEventListener('click', () => { retrySend(pm); });
-      node.appendChild(again);
-    } else {
-      node.appendChild(el('span', 'tick', '🕘'));
-    }
-    desired.push(node);
+    if (pm && pm.state === 'failed') _failedNow++;
+    desired.push(pendingNode(pm, _offlineNow));
   });
+  if (_failedNow >= 2) desired.push(retryAllNode(_failedNow));
   Array.from(msgCache.keys()).forEach((id) => { if (!keep.has(id)) msgCache.delete(id); });
   // سقف صريح: الرسايل القديمة اللي خرجت من الشاشة مالهاش لازمة، والخرايط مالهاش تتضخم
   while (msgCache.size > MSG_CACHE_MAX) { const first = msgCache.keys().next().value; if (first === undefined) break; msgCache.delete(first); }
@@ -6169,6 +6160,43 @@ function armMsgAck(chatId, clientId, pm) {
     }, () => {});
   } catch (e) {}
   setTimeout(() => finish(false), 20000);
+}
+/* فقاعة الرسالة غير المؤكدة: بتتبعت / معلقة (أوفلاين) / فشلت — دالة مستقلة عشان تتفحص محليًا */
+function pendingNode(pm, offline) {
+  const failed = !!(pm && pm.state === 'failed');
+  const queued = !failed && !!offline;
+  const node = el('div', 'msg me pending' + (failed ? ' failed' : queued ? ' queued' : ''), '');
+  node.appendChild(document.createTextNode(pm ? pm.text : ''));
+  node.appendChild(el('span', 't', fmtTime(pm && pm.tsLocal)));
+  if (failed) {
+    const again = el('button', 'retry-btn', 'فشلت — اضغط للإعادة');
+    again.type = 'button';
+    again.style.cssText = 'border:0;background:transparent;color:#ff9a9a;font-size:11px;padding:2px 0;cursor:pointer;display:block;margin-top:2px';
+    again.addEventListener('click', () => { retrySend(pm); });
+    node.appendChild(again);
+    if (pm && pm.error) {
+      const why = el('span', 'fail-why', String(pm.error).slice(0, 60));
+      why.style.cssText = 'display:block;color:#ffb4b4;opacity:.8;font-size:10px;margin-top:2px';
+      node.appendChild(why);
+    }
+  } else if (queued) {
+    node.appendChild(el('span', 'tick', '⏳'));
+    const q = el('span', 'q-note', 'معلقة — هتتبعت لما النت يرجع');
+    q.style.cssText = 'display:block;color:#ffd79a;font-size:10px;margin-top:2px';
+    node.appendChild(q);
+  } else {
+    node.appendChild(el('span', 'tick', '🕘'));
+  }
+  return node;
+}
+function retryAllNode(count) {
+  const all = el('button', 'retry-all', 'إعادة كل اللي فشل (' + count + ')');
+  all.type = 'button';
+  all.style.cssText = 'margin:8px auto;display:block;background:#3b1d24;color:#ffb4b4;border:0;border-radius:12px;padding:8px 14px;font:inherit';
+  all.addEventListener('click', () => {
+    pendingMsgs.filter((x) => x && x.state === 'failed').forEach((x) => { try { retrySend(x); } catch (e) {} });
+  });
+  return all;
 }
 function renderOutboxBar() {
   const q = outboxRead();
