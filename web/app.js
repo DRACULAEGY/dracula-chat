@@ -6285,6 +6285,15 @@ async function flushOutbox(manual) {
   if (!left.length) toast('اتبعتت الرسايل المستنية');
 }
 window.addEventListener('online', () => { renderOutboxBar(); flushOutbox(); });
+/* الفلش مش معتمد على حدث online بس: بعض المتصفحات/الوضعيات مابتطلقهوش، فالطابور ممكن يقعد للأبد */
+setInterval(() => {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (!outboxRead().length) return;
+    if (!appActive()) return;
+    flushOutbox();
+  } catch (e) {}
+}, 15000);
 window.addEventListener('offline', () => renderOutboxBar());
 setInterval(() => { if (appActive()) { try { renderOutboxBar(); } catch (e) {} } }, 5000);
 setInterval(() => { if (outboxRead().length) flushOutbox(); }, 15000);
