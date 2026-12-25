@@ -1018,8 +1018,8 @@ function ensureComposerExtras() {
       const words = t.split(/\s+/).filter(Boolean).length;
       d.textContent = words + ' كلمة · ' + t.length + ' حرف';
       /* العداد يقع فوق الكومبوزر مهما كبر، مش فوق نص الكتابة */
-      /* ارتفاع الكومبوزر محسوب ومخزّن بره معالج الكتابة — مش قياس مع كل حرف */
-      const h = Number(window.__composerH || 0);
+      /* ارتفاع الكومبوزر من الـaccessor المخزّن (offsetHeight) — مش getBoundingClientRect مع كل حرف */
+      const h = Number(window.__composerH ? window.__composerH() : 0);
       if (h) d.style.bottom = Math.round(h + 12) + 'px';
       d.style.display = 'block';
       d.style.opacity = '1';
