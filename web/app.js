@@ -3337,24 +3337,10 @@ function renderMessageList(snap) {
     }
     const _tsMs = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
     entry.nodes.forEach((n) => { if (n.dataset) n.dataset.ts = String(_tsMs); desired.push(n); });
-    /* ✓ التأكيد: بتظهر لحظة التأكيد الحقيقي وتختفي بعد ثانيتين — مش علامة دايمة */
-    try {
-      const _ack = window.__acked && window.__acked[d.id];
-      if (_ack && Date.now() - _ack < 2000) {
-        const okMark = el('span', 'ack-ok', '✓ اتبعتت');
-        okMark.style.cssText = 'display:block;color:#7ee2a8;font-size:10px;margin-top:2px;opacity:1;transition:opacity .4s';
-        const host = entry.nodes[0];
-        if (host && host.appendChild) {
-          host.appendChild(okMark);
-          setTimeout(() => { try { okMark.style.opacity = '0'; setTimeout(() => { try { okMark.remove(); } catch (e) {} }, 400); } catch (e) {} }, 2000);
-        }
-      } else if (_ack && Date.now() - _ack >= 2000) { try { delete window.__acked[d.id]; } catch (e) {} }
-    } catch (e) {}
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
       /* التأكيد الحقيقي = snapshot من السيرفر. الإيكو المحلي (hasPendingWrites) مش تأكيد */
-      /* لازم metadata موجود وبيقول false صريح — أي غياب للمعلومة مش تأكيد */
-      const _acked = !!(d.metadata && d.metadata.hasPendingWrites === false);
+      const _acked = !(d.metadata && d.metadata.hasPendingWrites);
       const i = _acked ? pendingMsgs.findIndex((p) => p && !p.matched && p.text === m.text) : -1;
       if (i >= 0) {
         const done = pendingMsgs[i];
@@ -3365,13 +3351,9 @@ function renderMessageList(snap) {
     }
   });
   // what you just sent appears immediately, with a clock, until the server echoes it back
-  const _offlineNow = (typeof navigator !== 'undefined' && navigator.onLine === false);
-  let _failedCount = 0;
   pendingMsgs.forEach((pm) => {
     const failed = pm && pm.state === 'failed';
-    if (failed) _failedCount++;
-    const queued = !failed && _offlineNow;
-    const node = el('div', 'msg me pending' + (failed ? ' failed' : queued ? ' queued' : ''), '');
+    const node = el('div', 'msg me pending' + (failed ? ' failed' : ''), '');
     node.appendChild(document.createTextNode(pm.text));
     node.appendChild(el('span', 't', fmtTime(pm.tsLocal)));
     if (failed) {
@@ -3380,31 +3362,11 @@ function renderMessageList(snap) {
       again.style.cssText = 'border:0;background:transparent;color:#ff9a9a;font-size:11px;padding:2px 0;cursor:pointer;display:block;margin-top:2px';
       again.addEventListener('click', () => { retrySend(pm); });
       node.appendChild(again);
-      if (pm.error) {
-        const why = el('span', 'fail-why', String(pm.error).slice(0, 60));
-        why.style.cssText = 'display:block;color:#ffb4b4;opacity:.8;font-size:10px;margin-top:2px';
-        node.appendChild(why);
-      }
-    } else if (queued) {
-      /* أوفلاين: مش «بتتبعت» — دي معلقة وهتتبعت لوحدها */
-      node.appendChild(el('span', 'tick', '⏳'));
-      const q = el('span', 'q-note', 'معلقة — هتتبعت لما النت يرجع');
-      q.style.cssText = 'display:block;color:#ffd79a;font-size:10px;margin-top:2px';
-      node.appendChild(q);
     } else {
       node.appendChild(el('span', 'tick', '🕘'));
     }
     desired.push(node);
   });
-  if (_failedCount >= 2) {
-    const all = el('button', 'retry-all', 'إعادة كل اللي فشل (' + _failedCount + ')');
-    all.type = 'button';
-    all.style.cssText = 'margin:8px auto;display:block;background:#3b1d24;color:#ffb4b4;border:0;border-radius:12px;padding:8px 14px;font:inherit';
-    all.addEventListener('click', () => {
-      pendingMsgs.filter((x) => x && x.state === 'failed').forEach((x) => { try { retrySend(x); } catch (e) {} });
-    });
-    desired.push(all);
-  }
   Array.from(msgCache.keys()).forEach((id) => { if (!keep.has(id)) msgCache.delete(id); });
   // سقف صريح: الرسايل القديمة اللي خرجت من الشاشة مالهاش لازمة، والخرايط مالهاش تتضخم
   while (msgCache.size > MSG_CACHE_MAX) { const first = msgCache.keys().next().value; if (first === undefined) break; msgCache.delete(first); }
@@ -6076,7 +6038,6 @@ $('#composer').addEventListener('submit', async (ev) => {
   const pending = { text: _outText, tsLocal: Date.now(), chatId: id, state: 'sending', localId: _localId, clientId, msgRef, payload };
   pendingMsgs.push(pending);
   const queued = await outboxAddLocked({ localId: _localId, clientId, chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || null });
-  try { renderOutboxBar(); } catch (e) {}
   if (!queued) {
     pending.state = 'failed';
     try { rerenderMessages(); } catch (e) {}
@@ -6087,10 +6048,7 @@ $('#composer').addEventListener('submit', async (ev) => {
   armMsgAck(id, clientId, pending);
   let sentRef = null;
   try {
-    await Promise.race([
-      setDoc(msgRef, payload),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('write-timeout')), 15000)),
-    ]);
+    await setDoc(msgRef, payload);
     sentRef = msgRef;
   } catch (e) {
     pending.state = 'failed';
@@ -6197,7 +6155,6 @@ function armMsgAck(chatId, clientId, pm) {
     done = true;
     try { if (un) un(); } catch (e) {}
     if (ok) {
-      try { (window.__acked = window.__acked || {})[clientId] = Date.now(); } catch (e) {}
       outboxRemoveLocked(clientId);
       if (pm) { pm.state = 'sent'; pm.matched = true; }
       try { const i = pendingMsgs.indexOf(pm); if (pm && i >= 0) pendingMsgs.splice(i, 1); rerenderMessages(); } catch (e) {}
@@ -6208,7 +6165,7 @@ function armMsgAck(chatId, clientId, pm) {
   };
   try {
     un = onSnapshot(doc(db, 'chats', chatId, 'messages', clientId), { includeMetadataChanges: true }, (snap) => {
-      if (snap.exists() && snap.metadata && snap.metadata.hasPendingWrites === false) finish(true);
+      if (snap.exists() && !snap.metadata.hasPendingWrites) finish(true);
     }, () => {});
   } catch (e) {}
   setTimeout(() => finish(false), 20000);
@@ -6235,37 +6192,18 @@ function renderOutboxBar() {
     bar.className = 'outbox-bar';
     document.body.appendChild(bar);
   }
-  try {
-    const home = document.getElementById('screen-home');
-    const list = document.getElementById('chat-list');
-    if (home && list && list.parentNode === home && home.dataset.screen !== 'off' && document.body.dataset.screen === '#screen-home' && list.previousElementSibling !== bar) {
-      home.insertBefore(bar, list);   /* شريط صغير فوق قايمة المحادثات */
-    }
-  } catch (e) {}
   bar.innerHTML = '<span>⏳ ' + q.length + ' رسالة مستنية النت — هتتبعت لوحدها</span><button type="button" class="ob-now">جرّب دلوقتي</button>';
   bar.hidden = false;
   const b = bar.querySelector('.ob-now');
   if (b) b.addEventListener('click', () => flushOutbox(true));
 }
 let outboxBusy = false;
-let outboxBusyAt = 0;
 async function flushOutbox(manual) {
-  /* القفل بيتفك بالوقت كمان: محاولة معلّقة على كتابة محجوبة كانت بتقفل الطابور للأبد */
-  if (outboxBusy && Date.now() - outboxBusyAt < 30000) return;
-  outboxBusy = true;
-  outboxBusyAt = Date.now();
-  try { return await flushOutboxInner(manual); } finally {
-    outboxBusy = false;
-    /* لو لسه فيه طابور بعد تحرير القفل، نجرب تاني بعد شوية بدل ما نستنى المستخدم */
-    try {
-      if (outboxRead().length) setTimeout(() => { try { flushOutbox(); } catch (e) {} }, 3000);
-    } catch (e) {}
-  }
-}
-async function flushOutboxInner(manual) {
+  if (outboxBusy) return;
   const q = outboxRead();
   if (!q.length) { renderOutboxBar(); return; }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) { if (manual) toast('لسه مفيش نت'); return; }
+  outboxBusy = true;
   const left = [];
   for (const it of q) {
     /* الرسالة اللي فات ميعادها مابنبعتهاش متأخرة */
@@ -6287,10 +6225,7 @@ async function flushOutboxInner(manual) {
       if (it.replyTo) payload.replyTo = it.replyTo;
       /* نفس هوية الرسالة: إعادة المحاولة بتكتب على نفس المستند */
       const ref2 = it.clientId ? doc(db, 'chats', it.chatId, 'messages', it.clientId) : doc(collection(db, 'chats', it.chatId, 'messages'));
-      await Promise.race([
-        setDoc(ref2, payload),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('write-timeout')), 15000)),
-      ]);
+      await setDoc(ref2, payload);
       if (it.clientId) { outboxTouch(it.clientId, { sentAt: Date.now() }); armMsgAck(it.chatId, it.clientId, null); }
       if (!it.silent) notifyMessage(it.chatId, ref2.id);
       await touchChat(it.chatId, it.peerUid, it.silent
@@ -6300,19 +6235,11 @@ async function flushOutboxInner(manual) {
       left.push(it);
     }
   }
+  outboxBusy = false;
   outboxWrite(left);
   if (!left.length) toast('اتبعتت الرسايل المستنية');
 }
 window.addEventListener('online', () => { renderOutboxBar(); flushOutbox(); });
-/* الفلش مش معتمد على حدث online بس: بعض المتصفحات/الوضعيات مابتطلقهوش، فالطابور ممكن يقعد للأبد */
-setInterval(() => {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (!outboxRead().length) return;
-    if (!appActive()) return;
-    flushOutbox();
-  } catch (e) {}
-}, 15000);
 window.addEventListener('offline', () => renderOutboxBar());
 setInterval(() => { if (appActive()) { try { renderOutboxBar(); } catch (e) {} } }, 5000);
 setInterval(() => { if (outboxRead().length) flushOutbox(); }, 15000);
