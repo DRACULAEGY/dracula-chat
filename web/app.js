@@ -154,7 +154,7 @@ window.__copyText = copyText;
 async function globalSearch(q) {
   const needle = String(q || '').trim();
   if (needle.length < 2) return [];
-  const chats = (allChats || []).filter(chatIsVisible).slice(0, 40);
+  const chats = (allChats || []).filter((c) => chatIsVisible(c) && !childBlocks(c)).slice(0, 40);
   const out = [];
   for (const c of chats) {
     try {
@@ -858,18 +858,16 @@ function openHiddenManager() {
 function openStorageManager() {
   openModal('إدارة التخزين', '<div class="muted small" style="padding:6px 2px 10px">المساحة المستخدمة على الجهاز: <b>' + storageKB() + ' كيلوبايت</b><br>مسح الكاش بيمسح البحث المحفوظ والصور المؤقتة، وبيسيب إعداداتك ومحادثاتك زي ما هي.</div>', 'امسح الكاش', () => {
     try {
-      const keep = {};
+      /* عكس القاعدة: بنمسح كاش معروف بس (بروفايلات محفوظة وقايمة المخفيين).
+         أي مفتاح تاني بيفضل — الملاحظات، دفتر العناوين، القرارات، التذكيرات، وإعدادات وضع الأطفال وكوده. */
+      const CACHE_ONLY = ['dcprof:', 'dchat.hiddenCache'];
+      const doomed = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        /* مفاتيح الحساب والجلسة والإعدادات مبتتمسحش: مسح الكاش مش تسجيل خروج */
-        const KEEP_PREFIX = ['dchat.ux', 'dchat.skin', 'hiddenChats', 'dchat.pinnedChats', 'dcAccounts', 'dcActiveSlot',
-          'dchat.session.v1.', 'dchat.lastChat', 'dchat.lastQuery', 'dchat.azkar', 'dchat.sentCount', 'dchat.day',
-          'dchat.days', 'dchat.breakUntil', 'dchat.icon', 'dchat.cfont.', 'unreadMark:', 'anonStory', 'seenStoriesLocal'];
-        if (k && KEEP_PREFIX.some((pre) => k === pre || k.indexOf(pre) === 0)) keep[k] = localStorage.getItem(k);
+        if (k && CACHE_ONLY.some((pre) => k === pre || k.indexOf(pre) === 0)) doomed.push(k);
       }
       const before = storageKB();
-      localStorage.clear();
-      Object.keys(keep).forEach((k) => localStorage.setItem(k, keep[k]));
+      doomed.forEach((k) => localStorage.removeItem(k));
       toast('اتمسح ' + Math.max(0, Math.round((before - storageKB()) * 10) / 10) + ' كيلوبايت');
     } catch (e) { toast('مش قادر أمسح الكاش'); }
   });
@@ -1297,13 +1295,14 @@ function isHiddenUid(uid) { return !!uid && HIDDEN_UIDS.has(uid); }
 function chatIsVisible(c) {
   if (!c) return false;
   if (c.hidden === true) return false;   /* إخفاء المحادثة دي عندي أنا */
+  if (childBlocks(c)) return false;      /* وضع الأطفال: الجروبات والقنوات مش بتظهر في أي قايمة ولا بحث */
   return true;
 }
 async function loadHiddenUids() {
   /* كاش ٢٤ ساعة: قايمة المخفيين مش بتتغير كل شوية، وكانت بتكلف ٣٠٠ قراءة كل فتح */
   try {
     const c = JSON.parse(localStorage.getItem('dchat.hiddenCache') || 'null');
-    if (c && c.at && Date.now() - c.at < 24 * 3600 * 1000 && Array.isArray(c.uids)) {
+    if (c && c.at && Date.now() - c.at < 10 * 60 * 1000 && Array.isArray(c.uids)) {
       c.uids.forEach((u) => { if (u) HIDDEN_UIDS.add(u); });
       return;
     }
@@ -1345,7 +1344,8 @@ async function loadProfile(uid) {
   if (p && p.hidden === true) HIDDEN_UIDS.add(uid);
   else if (p && p.hidden === false) HIDDEN_UIDS.delete(uid);   /* إلغاء الإخفاء من غير نشر جديد */
   profileCache.set(uid, p);
-  try { localStorage.setItem('dcprof:' + uid, JSON.stringify({ at: Date.now(), p })); } catch (e) {}
+  /* الكاش على القرص: الاسم والصورة بس — مفيش أرقام موبايل مكتوبة نص صريح */
+  try { localStorage.setItem('dcprof:' + uid, JSON.stringify({ at: Date.now(), p: { name: p.name || '', photoURL: p.photoURL || '', hidden: p.hidden === true } })); } catch (e) {}
   return p;
 }
 
@@ -1895,11 +1895,29 @@ function renderMe() {
 }
 
 /* ------------------------------------------------------------------ home list */
+let chatsPageDoc = null;
+let chatsHasMore = false;
+/* المحادثات بعد الـ150: بنجيب الدفعة اللي بعدها بنفس الاستعلام وبنضيفها بدل ما تختفي */
+async function loadMoreChats() {
+  if (!chatsPageDoc) return;
+  try {
+    const snap = await getDocs(query(collection(db, 'chats'), where('members', 'array-contains', me.uid), startAfter(chatsPageDoc), limit(150)));
+    const have = new Set((allChats || []).map((c) => c.id));
+    snap.docs.forEach((d) => { if (!have.has(d.id)) allChats.push({ id: d.id, ...d.data() }); });
+    chatsPageDoc = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
+    chatsHasMore = snap.docs.length >= 150;
+    try { renderChats(); } catch (e) {}
+    toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
+  } catch (e) { toast('مش قادر أجيب الأقدم'); }
+}
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
   const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
+  chatsHasMore = false;
   chatsUnsub = onSnapshot(q, (snap) => {
     chatsLoaded = true;
+    chatsPageDoc = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
+    chatsHasMore = snap.docs.length >= 150;
     allChats = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     /* لو قايمة الحسابات المخفية ماقدرتش تتحمّل (القراءة الكاملة ممنوعة)، بنسأل عن
        كل عضو في المحادثات واحد واحد — قراءة مستند مسموحة — وبعدها بنرسم تاني. */
@@ -1970,6 +1988,7 @@ async function renderChats() {
    try {
     const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
     const isGroup = c.type === 'group';
+    if (childBlocks(c)) continue;   /* وضع الأطفال: الجروبات والقنوات مش بتظهر */
     const peerUid = isGroup ? null : (solo ? me.uid : (c.members || []).find((u) => u !== me.uid));
     if (!peerUid && !isGroup) continue;
     if (!chatIsVisible(c)) continue;                    /* محادثة/جروب تجربة */
@@ -2051,6 +2070,15 @@ async function renderChats() {
   if (loading && !chatsLoaded) box.appendChild(loading);
   else if (loading) loading.remove();
   box.appendChild(frag);
+  /* المحادثات الأقدم من أول 150: زرار ظاهر بدل ما تختفي في السكوت */
+  if (chatsHasMore) {
+    const more = el('button', 'btn ghost', 'عرض محادثات أقدم');
+    more.id = 'load-more-chats';
+    more.type = 'button';
+    more.style.cssText = 'margin:10px auto;display:block';
+    more.addEventListener('click', () => { more.textContent = 'بنجيب…'; more.disabled = true; loadMoreChats(); });
+    box.appendChild(more);
+  }
   // "no conversations" must never be shown while the list is still loading — that reads as a broken app
   const visibleGroups = homeGroups();
   $('#empty-home').hidden = shown > 0 || visibleGroups.length > 0 || !chatsLoaded;
@@ -4697,6 +4725,9 @@ function applyReduceMotion() {
 
 let openChatGen = 0;
 async function openChat(chatId, peerUid, label, meta) {
+  /* وضع الأطفال: حتى لو حد لاقى المحادثة من مكان تاني، مش بتتفتح */
+  const _childC = (allChats || []).find((x) => x.id === chatId) || (meta && meta.isGroup ? { type: 'group' } : null);
+  if (childBlocks(_childC)) { try { toast('مقفول في وضع الأطفال'); } catch (e) {} return; }
   try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
   setTimeout(() => { try { applyChatFont(chatId); } catch (e) {} try { applyChatWallpaper(chatId); } catch (e) {} }, 60);
   /* فتح محادثة بسرعة ورا التانية: كل فتحة بتاخد رقم، وأي فتحة قديمة بتسيب الشغل
@@ -12894,7 +12925,7 @@ setInterval(tgDropEmptyBubbles, 1500);
     if (photoFirst) $('#own-edit-choose').focus();
   }
   function paintMyCommunities() {
-    const chats = allChats.filter((c) => c.type === 'group' && chatIsVisible(c) && !(c.unsubscribed || {})[me.uid]);
+    const chats = allChats.filter((c) => c.type === 'group' && chatIsVisible(c) && !childBlocks(c) && !(c.unsubscribed || {})[me.uid]);
     const channels = chats.filter((c) => c.channel).length;
     const contacts = new Set((Array.isArray(myProfile?.allowedUids) ? myProfile.allowedUids : []).filter((uid) => uid && uid !== me.uid && !isHiddenUid(uid)));
     const counts = $('#prof-community-counts');
@@ -13200,6 +13231,7 @@ function openUpdatesChannel() {
   const body = APP_UPDATES.map((u) => '<div style="' + DC_CARD + '"><div style="flex:1"><b>' + esc(u.v) + '</b><br><span class="muted small">' + esc(u.t) + '</span></div></div>').join('');
   openModal('قناة التحديثات', body + '<p class="muted small">اللي مكتوب هنا هو اللي نزل على النسخة اللايف فعلًا.</p>', 'تمام', async () => closeModal());
 }
+setTimeout(() => { try { applyChildMode(); } catch (e) {} }, 150);
 /* ==== دفعة محلية ٢: وضع الأطفال · سجل البحث · تصدير الدفتر والملاحظات ==== */
 function dcSaveFile(name, text) {
   try {
@@ -13214,6 +13246,12 @@ function dcSaveFile(name, text) {
   } catch (e) { return false; }
 }
 function childState() { const c = DCL.get('child', { on: false, hash: '' }); return { on: !!c.on, hash: c.hash || '' }; }
+/* وضع الأطفال: مش بيخفي زراير بس — بيقفل القنوات والجروبات فعليًا (الرسم والفتح والبحث) */
+function childBlocks(c) {
+  const st = childState();
+  if (!st.on || !c) return false;
+  return !!(c.type === 'group' || c.channel || (c.members || []).length > 2);
+}
 function applyChildMode() {
   const st = childState();
   ['channels', 'groups'].forEach((t) => {
