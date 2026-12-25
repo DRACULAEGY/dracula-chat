@@ -1984,3 +1984,7 @@ html.dc-wide .msg{ max-width:100%; }
 .dcmp-add{background:rgba(34,197,94,.16);color:#bbf7d0}
 .dcmp-del{background:rgba(239,68,68,.16);color:#fecaca}
 .dcmp-same{color:#8ea2bd}
+
+/* منع حفظ المحتوى */
+.dc-nosave #messages, .dc-nosave #messages *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.dc-nosave #messages img, .dc-nosave #messages video{-webkit-user-drag:none;user-drag:none;pointer-events:auto}

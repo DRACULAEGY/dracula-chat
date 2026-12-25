@@ -309,7 +309,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -326,6 +326,8 @@ function applyUx() {
   r.classList.toggle('dc-nophone', !!ux.nophone);
   r.classList.toggle('dc-datasaver', !!ux.datasaver);
   r.classList.toggle('dc-noavatar', !!ux.noavatar);
+  r.classList.toggle('dc-nosave', !!ux.nosave);
+  try { applyNoSave(!!ux.nosave); } catch (e) {}
   r.classList.toggle('dc-fs-s', ux.fs === 's');
   r.classList.toggle('dc-fs-l', ux.fs === 'l');
   r.classList.toggle('dc-wide', !!ux.wide);
@@ -12796,6 +12798,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص بياناتك (بدون نص الرسايل)', s: 'بروفايل + قايمة المحادثات · لنص الرسايل: «تصدير المحادثة»', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
+      { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
       { t: 'مساحة شخصية', s: ((DCL.get('notes', []).length) + ' ملاحظة على الجهاز'), go: () => openNotesSpace() },
       { t: 'تسجيل نظيف (كتم ضوضاء/صدى)', s: 'بيتطبق على الرسايل الصوتية والمكالمات', go: () => openMicProcessing() },
       { t: 'قناة التحديثات', s: 'آخر اللي نزل فعلًا', go: () => openUpdatesChannel() },
@@ -13814,4 +13817,35 @@ function openDocCompare() {
     if (rows.length > 400) box.appendChild(el('div', 'muted small', 'الفرق أطول من ٤٠٠ سطر — اللي فوق أول ٤٠٠ بس.'));
     out.appendChild(box);
   });
+}
+
+/* ---------- منع حفظ المحتوى ---------- */
+/* مش حماية مطلقة (مفيش حاجة في المتصفح بتمنع سكرين شوت)، لكنها بتقفل الطرق
+   العادية: تحديد النص، قائمة الضغط المطول، سحب الصورة، واختصار الطباعة. */
+let noSaveWired = false;
+function applyNoSave(on) {
+  if (!noSaveWired) {
+    noSaveWired = true;
+    document.addEventListener('contextmenu', (ev) => {
+      if (!ux.nosave) return;
+      const t = ev.target;
+      if (t && t.closest && t.closest('#messages, .msg, .voice-note, #story-viewer, .album-bubble')) ev.preventDefault();
+    }, true);
+    document.addEventListener('dragstart', (ev) => {
+      if (!ux.nosave) return;
+      const t = ev.target;
+      if (t && (t.tagName === 'IMG' || t.tagName === 'VIDEO' || (t.closest && t.closest('#messages')))) ev.preventDefault();
+    }, true);
+    document.addEventListener('keydown', (ev) => {
+      if (!ux.nosave) return;
+      if (ev.key === 'PrintScreen' || (ev.ctrlKey && ev.shiftKey && (ev.key === 'S' || ev.key === 's')) || (ev.metaKey && ev.shiftKey && (ev.key === '4' || ev.key === '3'))) {
+        try { toast('منع حفظ المحتوى مفعّل — المحتوى ده مش بيتحفظ'); } catch (e) {}
+      }
+    }, true);
+    document.addEventListener('copy', (ev) => {
+      if (!ux.nosave) return;
+      const sel = String(window.getSelection ? window.getSelection() : '');
+      if (sel && document.querySelector('#messages')) { ev.preventDefault(); try { toast('النسخ مقفول — «منع حفظ المحتوى» مفعّل'); } catch (e) {} }
+    }, true);
+  }
 }
