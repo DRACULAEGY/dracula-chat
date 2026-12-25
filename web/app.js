@@ -6076,6 +6076,7 @@ $('#composer').addEventListener('submit', async (ev) => {
   const pending = { text: _outText, tsLocal: Date.now(), chatId: id, state: 'sending', localId: _localId, clientId, msgRef, payload };
   pendingMsgs.push(pending);
   const queued = await outboxAddLocked({ localId: _localId, clientId, chatId: id, peerUid, text: _outText, silent: _silent, mentions: _men, replyTo: replyTo ? { ...replyTo } : null, expiresAt: payload.expiresAt || null });
+  try { renderOutboxBar(); } catch (e) {}
   if (!queued) {
     pending.state = 'failed';
     try { rerenderMessages(); } catch (e) {}
@@ -6086,7 +6087,10 @@ $('#composer').addEventListener('submit', async (ev) => {
   armMsgAck(id, clientId, pending);
   let sentRef = null;
   try {
-    await setDoc(msgRef, payload);
+    await Promise.race([
+      setDoc(msgRef, payload),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('write-timeout')), 15000)),
+    ]);
     sentRef = msgRef;
   } catch (e) {
     pending.state = 'failed';
@@ -6244,12 +6248,18 @@ function renderOutboxBar() {
   if (b) b.addEventListener('click', () => flushOutbox(true));
 }
 let outboxBusy = false;
+let outboxBusyAt = 0;
 async function flushOutbox(manual) {
-  if (outboxBusy) return;
+  /* القفل بيتفك بالوقت كمان: محاولة معلّقة على كتابة محجوبة كانت بتقفل الطابور للأبد */
+  if (outboxBusy && Date.now() - outboxBusyAt < 30000) return;
+  outboxBusy = true;
+  outboxBusyAt = Date.now();
+  try { return await flushOutboxInner(manual); } finally { outboxBusy = false; }
+}
+async function flushOutboxInner(manual) {
   const q = outboxRead();
   if (!q.length) { renderOutboxBar(); return; }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) { if (manual) toast('لسه مفيش نت'); return; }
-  outboxBusy = true;
   const left = [];
   for (const it of q) {
     /* الرسالة اللي فات ميعادها مابنبعتهاش متأخرة */
@@ -6271,7 +6281,10 @@ async function flushOutbox(manual) {
       if (it.replyTo) payload.replyTo = it.replyTo;
       /* نفس هوية الرسالة: إعادة المحاولة بتكتب على نفس المستند */
       const ref2 = it.clientId ? doc(db, 'chats', it.chatId, 'messages', it.clientId) : doc(collection(db, 'chats', it.chatId, 'messages'));
-      await setDoc(ref2, payload);
+      await Promise.race([
+        setDoc(ref2, payload),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('write-timeout')), 15000)),
+      ]);
       if (it.clientId) { outboxTouch(it.clientId, { sentAt: Date.now() }); armMsgAck(it.chatId, it.clientId, null); }
       if (!it.silent) notifyMessage(it.chatId, ref2.id);
       await touchChat(it.chatId, it.peerUid, it.silent
@@ -6281,7 +6294,6 @@ async function flushOutbox(manual) {
       left.push(it);
     }
   }
-  outboxBusy = false;
   outboxWrite(left);
   if (!left.length) toast('اتبعتت الرسايل المستنية');
 }
