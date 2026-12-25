@@ -5990,7 +5990,7 @@ $('#composer').addEventListener('submit', async (ev) => {
   if (!text || !activeChat) return;
   if (ux.airplane) {
     /* وضع الطيران: مفيش إرسال — الرسالة بتتحفظ في الطابور وبتتبعت أول ما الوضع يتقفل */
-    outboxAdd({ chatId: activeChat.id, peerUid: activeChat.peerUid, text, silent: silentSend(activeChat.id), mentions: [], replyTo: replyTo ? { ...replyTo } : null, expiresAt: vanishSec ? (Date.now() + vanishSec * 1000) : 0 });
+    outboxAdd({ clientId: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('A' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8))), chatId: activeChat.id, peerUid: activeChat.peerUid, text, silent: silentSend(activeChat.id), mentions: [], replyTo: replyTo ? { ...replyTo } : null });
     input.value = '';
     try { autoGrowComposer(); } catch (e) {}
     refreshComposerButtons();
@@ -6042,16 +6042,18 @@ $('#composer').addEventListener('submit', async (ev) => {
     await setDoc(msgRef, payload);
     sentRef = msgRef;
   } catch (e) {
-    pending.state = 'failed';
-    rerenderMessages();
     console.error('message write', e);
-    const off = (typeof navigator !== 'undefined' && navigator.onLine === false) || /unavailable|offline|network|failed to get/i.test(String((e && (e.code || e.message)) || ''));
+    const off = (typeof navigator !== 'undefined' && navigator.onLine === false) || /unavailable|offline|network|failed to get|write-timeout/i.test(String((e && (e.code || e.message)) || ''));
     if (off) {
       /* مش بنضيف تاني: الرسالة اتكتبت في الطابور قبل المحاولة، وهتتشال بس لما التأكيد يوصل */
       replyTo = null; const rb = $('#reply-bar'); if (rb) rb.hidden = true;
       try { localStorage.removeItem('draft:' + id); } catch (e2) {}
       return toast('مفيش نت — الرسالة في الطابور وهتتبعت لوحدها أول ما يرجع');
     }
+    /* مش أوفلاين: دي فشلت فعلًا */
+    pending.state = 'failed';
+    pending.error = String((e && (e.code || e.message)) || 'error').slice(0, 60);
+    try { rerenderMessages(); } catch (e3) {}
     input.value = text;
     if (/permission-denied|insufficient/i.test(String((e && e.code) || ''))) {
       /* القواعد رفضت: معناها إن الطرف التاني مستقبل رسايل من اللي كلّمهم بس */
@@ -6238,10 +6240,15 @@ async function flushOutbox(manual) {
     if (it.expiresAt && it.expiresAt < Date.now()) { continue; }
     /* قبل أي إعادة: لو مستند الرسالة موجود على السيرفر خلاص، يبقى وصلت — نشيلها من الطابور */
     if (it.clientId) {
+      /* أوفلاين: مانخمّنش. نسيبها في الطابور زي ما هي */
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) { left.push(it); continue; }
       try {
-        const _ex = await getDoc(doc(db, 'chats', it.chatId, 'messages', it.clientId));
-        if (_ex.exists()) { await outboxRemoveLocked(it.clientId); continue; }
-      } catch (e) {}
+        /* من السيرفر بس: قراءة الكاش بتشوف الكتابات المعلّقة فتشيل رسالة لسه مابعتتش */
+        const _ex = await getDocFromServer(doc(db, 'chats', it.chatId, 'messages', it.clientId));
+        if (_ex.exists() && _ex.metadata && _ex.metadata.hasPendingWrites === false) {
+          await outboxRemoveLocked(it.clientId); continue;
+        }
+      } catch (e) { left.push(it); continue; }   /* مقدرناش نتأكد → منبعتش تاني دلوقتي */
     }
     /* اللي اتبعت من أقل من دقيقتين ممكن يكون التأكيد هو اللي لسه ماجاش — مش بنكرر */
     if (it.sentAt && Date.now() - it.sentAt < 120000) { left.push(it); continue; }
@@ -6254,13 +6261,30 @@ async function flushOutbox(manual) {
       /* نفس هوية الرسالة: إعادة المحاولة بتكتب على نفس المستند */
       const ref2 = it.clientId ? doc(db, 'chats', it.chatId, 'messages', it.clientId) : doc(collection(db, 'chats', it.chatId, 'messages'));
       await setDoc(ref2, payload);
-      if (it.clientId) { outboxTouch(it.clientId, { sentAt: Date.now() }); armMsgAck(it.chatId, it.clientId, null); }
-      if (!it.silent) notifyMessage(it.chatId, ref2.id);
-      await touchChat(it.chatId, it.peerUid, it.silent
+      if (it.clientId) {
+        outboxTouch(it.clientId, { sentAt: Date.now(), tries: 0 });
+        /* الفقاعة تتشال بالمعرّف مش بالكائن: الفلش مالوش مرجع للكائن */
+        try {
+          const k = pendingMsgs.findIndex((x) => x && x.clientId === it.clientId);
+          if (k >= 0) { pendingMsgs.splice(k, 1); rerenderMessages(); }
+        } catch (e) {}
+        armMsgAck(it.chatId, it.clientId, null);
+      }
+      if (!it.touchDone) {
+        if (!it.silent) notifyMessage(it.chatId, ref2.id);
+        await touchChat(it.chatId, it.peerUid, it.silent
         ? { lastMessage: '🔕 ' + String(it.text || '').slice(0, 78) }
-        : { lastMessage: String(it.text || '').slice(0, 80), unread: { [it.peerUid]: increment(1) } });
+          : { lastMessage: String(it.text || '').slice(0, 80), unread: { [it.peerUid]: increment(1) } });
+        if (it.clientId) outboxTouch(it.clientId, { touchDone: true });
+      }
     } catch (e) {
-      left.push(it);
+      /* 5) عدّاد محاولات: بعد ٥ محاولات مابنفضلش نعيد كل ١٥ ثانية */
+      const tries = Number(it.tries || 0) + 1;
+      if (tries >= 5) {
+        try { toast('رسالة مش بتتبعت — فيها مشكلة، شوفها في المحادثة'); } catch (e2) {}
+        continue;
+      }
+      left.push({ ...it, tries });
     }
   }
   outboxBusy = false;
