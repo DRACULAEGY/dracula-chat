@@ -4701,7 +4701,9 @@ function emojiToPng(emoji) {
   } catch (e) { return ''; }
 }
 function openStickerPacks() {
-  if (!activeChat) return toast('افتح محادثة الأول');
+  /* نفس القاعدة: آخر محادثة فتحتها تكفي لعرض الحزم من الإعدادات */
+  const _stkCid = (activeChat && activeChat.id) || (function () { try { return localStorage.getItem('dchat.lastChat') || ''; } catch (e) { return ''; } })();
+  if (!_stkCid) return toast('افتح محادثة الأول');
   const packs = STICKER_PACKS.map((p, pi) => '<p class="muted small" style="margin:8px 0 2px">' + esc(p.name) + '</p><div style="display:flex;flex-wrap:wrap;gap:6px">' +
     p.items.map((e, i) => '<button type="button" class="stk-pick" data-p="' + pi + '" data-i="' + i + '" style="width:52px;height:52px;font-size:30px;background:#16233a;border:1px solid #22304a;border-radius:12px">' + e + '</button>').join('') + '</div>').join('');
   openModal('حزم ستيكرات', '<p class="muted small" style="margin-top:0">دوس على أي ستيكر يتبعت في المحادثة.</p>' + packs, 'تمام', async () => { closeModal(); });
@@ -13432,7 +13434,8 @@ function dcDecisions(chatId) {
   return Array.isArray(cur) ? cur : [];
 }
 function openDecisionsLog() {
-  const cid = String((activeChat && activeChat.id) || '');
+  /* المحادثة النشطة، ولو انت واقف في الإعدادات بنستخدم آخر محادثة فتحتها */
+  const cid = String((activeChat && activeChat.id) || (function () { try { return localStorage.getItem('dchat.lastChat') || ''; } catch (e) { return ''; } })());
   if (!cid) { toast('افتح محادثة الأول'); return; }
   openModal('سجل قرارات المحادثة',
     '<p class="muted small">قرارات مكتوبة على جهازك — مفيدة لما ترجعوا لموضوع قديم.</p>' +
