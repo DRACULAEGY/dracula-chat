@@ -536,7 +536,13 @@ function openUsageStats() {
 async function openStoryArchive() {
   let rows = [];
   try {
-    const snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), limit(200)));
+    /* الأحدث من السيرفر نفسه. لو الترتيب محتاج index مش موجود، بنرجع للطريقة القديمة بدل ما الأرشيف يقع */
+    let snap;
+    try {
+      snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), orderBy('at', 'desc'), limit(80)));
+    } catch (e) {
+      snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), limit(200)));
+    }
     rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => Number(b.at || 0) - Number(a.at || 0)).slice(0, 80);
   } catch (e) { return toast('مش قادر أجيب الأرشيف'); }
@@ -1012,8 +1018,9 @@ function ensureComposerExtras() {
       const words = t.split(/\s+/).filter(Boolean).length;
       d.textContent = words + ' كلمة · ' + t.length + ' حرف';
       /* العداد يقع فوق الكومبوزر مهما كبر، مش فوق نص الكتابة */
-      const comp = document.getElementById('composer');
-      if (comp) d.style.bottom = Math.round(comp.getBoundingClientRect().height + 12) + 'px';
+      /* ارتفاع الكومبوزر محسوب ومخزّن بره معالج الكتابة — مش قياس مع كل حرف */
+      const h = Number(window.__composerH || 0);
+      if (h) d.style.bottom = Math.round(h + 12) + 'px';
       d.style.display = 'block';
       d.style.opacity = '1';
       clearTimeout(_wcTimer);
@@ -1339,7 +1346,8 @@ async function loadProfile(uid) {
     if (c && c.at && Date.now() - c.at < 15 * 60 * 1000 && c.p) { profileCache.set(uid, c.p); return c.p; }
   } catch (e) {}
   const snap = await getDoc(doc(db, 'users', uid));
-  if (!snap.exists()) { HIDDEN_UIDS.add(uid); profileCache.set(uid, { name: 'مستخدم', phone: '' }); return profileCache.get(uid); }
+  /* حساب لسه ملهوش مستند بروفايل = مستخدم عادي مش مخفي. الإخفاء بيجي من علامة صريحة بس */
+  if (!snap.exists()) { profileCache.set(uid, { name: 'مستخدم', phone: '' }); return profileCache.get(uid); }
   const p = snap.data();
   if (p && p.hidden === true) HIDDEN_UIDS.add(uid);
   else if (p && p.hidden === false) HIDDEN_UIDS.delete(uid);   /* إلغاء الإخفاء من غير نشر جديد */
