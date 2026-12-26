@@ -15,7 +15,8 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-storage.js';
 
 /* ------------------------------------------------------------------ config */
-const firebaseConfig = {
+/* مشروع الإنتاج */
+const PROD_FIREBASE_CONFIG = {
   apiKey: "AIzaSyBVT-3RqOOR7jGlxk4Zbblz387Sn25whUY",
   authDomain: "dracula-chat.firebaseapp.com",
   projectId: "dracula-chat",
@@ -23,6 +24,28 @@ const firebaseConfig = {
   messagingSenderId: "454402247171",
   appId: "1:454402247171:web:3564cc5405444f56545c36"
 };
+/* مشروع الفحص (منفصل تمامًا عن مشروع المستخدم): بيتفعّل بـ?proj=qa أو بالدومين qa.
+   لحد ما المشروع ده يتعمل، أي تشغيل بيه بيقول بوضوح إنه مش متظبط بدل ما يكتب في الإنتاج. */
+const QA_FIREBASE_CONFIG = window.__DC_QA_CONFIG || null;
+function pickFirebaseConfig() {
+  let qa = false;
+  try {
+    qa = new URLSearchParams(location.search).get('proj') === 'qa' || /(^|\.)qa\./i.test(location.hostname);
+  } catch (e) { qa = false; }
+  if (!qa) return { cfg: PROD_FIREBASE_CONFIG, qa: false };
+  if (!QA_FIREBASE_CONFIG || !QA_FIREBASE_CONFIG.projectId) {
+    return { cfg: PROD_FIREBASE_CONFIG, qa: false, missing: true };
+  }
+  return { cfg: QA_FIREBASE_CONFIG, qa: true };
+}
+const __fbPick = pickFirebaseConfig();
+const firebaseConfig = __fbPick.cfg;
+const IS_QA_PROJECT = __fbPick.qa;
+if (__fbPick.missing) {
+  setTimeout(() => {
+    try { toast('مشروع الفحص (?proj=qa) مش متظبط — شغال على مشروع الإنتاج'); } catch (e) {}
+  }, 1200);
+}
 
 // keep the last few runtime failures where they can be read back, even on a fresh profile
 window.__dchatErrs = [];
