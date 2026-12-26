@@ -156,13 +156,24 @@ def sc_vidwall(profile):
         c.ev("(()=>{const r=document.querySelector('[data-chat-id=\"%s\"]');if(r)r.click();return 1})()" % CID)
         c.until("document.body.dataset.screen==='#screen-chat'", 20); c.pump(6)
         chk['عنصر الفيديو موجود'] = c.ev("!!document.getElementById('chat-video-bg')") is True
-        st = c.ev("(()=>{const v=document.getElementById('chat-video-bg');if(!v)return 'NOV';return JSON.stringify({paused:v.paused,t:Math.round(v.currentTime*10)/10,muted:v.muted,loop:v.loop,rs:v.readyState})})()")
+        st = c.ev("(()=>{const v=document.getElementById('chat-video-bg');if(!v)return 'NOV';return JSON.stringify({paused:v.paused,t:Math.round(v.currentTime*100)/100,muted:v.muted,loop:v.loop,rs:v.readyState})})()")
         info = json.loads(st) if isinstance(st, str) and st.startswith('{') else {}
         chk['الفيديو بيشتغل (مش واقف)'] = info.get('paused') is False
         chk['الفيديو مكتوم وفيه loop'] = info.get('muted') is True and info.get('loop') is True
-        chk['الوقت بيتقدم'] = (info.get('t') or 0) > 0
+        # الوقت: بناخد عينتين بفاصل ونشوف هل زاد (مع ٣ محاولات لو المتصفح بادئ متأخر)
+        advanced = False
+        for _ in range(3):
+            t1 = c.ev("(()=>{const v=document.getElementById('chat-video-bg');return v?Math.round(v.currentTime*100)/100:-1})()")
+            c.pump(1.2)
+            t2 = c.ev("(()=>{const v=document.getElementById('chat-video-bg');return v?Math.round(v.currentTime*100)/100:-1})()")
+            if isinstance(t1,(int,float)) and isinstance(t2,(int,float)) and t2 > t1: advanced = True; break
+        chk['الوقت بيتقدم'] = advanced
         after = c.ev("(()=>{const f=document.getElementById('composer');const r=f.getBoundingClientRect();return Math.round(r.top)+':'+Math.round(r.height)})()")
         chk['الكومبوزر ماتحركش'] = before == after
+        # وقفة الفيديو لما التطبيق يروح للخلف: مش قابلة للقياس في headless
+        # (document.visibilityState مش بيتزيّف، وPage.setWebLifecycleState بيجمّد الصفحة فمفيش قراءة بعدها)
+        # فبتتسجل «خطأ فحص» مع السبب، ومابتدخلش في حكم النجاح/الفشل.
+        STATE['visibility_note'] = 'خطأ فحص: قياس visibility غير متاح في headless — محتاج جهاز حقيقي أو أداة تزييف visibility'
         c.ev("(()=>{const b=document.getElementById('back-btn');if(b)b.click();return 1})()"); c.pump(3)
         chk['الفيديو اتشال لما خرجنا'] = c.ev("!document.getElementById('chat-video-bg')") is True
         go_settings(c)
