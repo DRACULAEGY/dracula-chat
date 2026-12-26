@@ -263,6 +263,7 @@ function show(screen, { keepChat = false } = {}) {
   } catch (e) {}
   /* أي خروج لشاشة رئيسية تانية = قفل المحادثة: إلغاء الاشتراكات ومسح الحالة.
      زمان كان زرار «المحادثات» في الشريط بيسيب الاشتراك شغال والمحادثة «مفتوحة» في الذاكرة. */
+  try { if (screen !== '#screen-chat') stopChatVideo(); } catch (e) {}
   try {
     if (!keepChat && screen !== '#screen-chat' && TOP_LEVEL.indexOf(screen) >= 0 && activeChat) {
       if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
@@ -5934,14 +5935,43 @@ const WALLS = [
   { k: 'grape', n: 'عنب', css: 'linear-gradient(160deg,#1a1030,#2a1748 60%,#150c26)' },
   { k: 'sand', n: 'رمل', css: 'linear-gradient(160deg,#231a10,#33261a 60%,#1c1409)' },
   { k: 'forest', n: 'غابة', css: 'linear-gradient(160deg,#0c1c14,#123024 60%,#0a1810)' },
+  { k: 'vid-aurora', n: 'فيديو · شفق', vid: 'wallpapers/aurora.mp4' },
+  { k: 'vid-sea', n: 'فيديو · بحر', vid: 'wallpapers/sea.mp4' },
+  { k: 'vid-grape', n: 'فيديو · عنب', vid: 'wallpapers/grape.mp4' },
 ];
 function wallFor(chatId) { try { return localStorage.getItem('wall:' + chatId) || ''; } catch (e) { return ''; } }
+function stopChatVideo() {
+  const v = document.getElementById('chat-video-bg');
+  if (!v) return;
+  try { v.pause(); } catch (e) {}
+  try { v.removeAttribute('src'); v.load(); } catch (e) {}
+  v.remove();
+}
+/* خلفية فيديو: عنصر واحد بس، مكتوم و loop، ورا الرسايل ومابيمسّش أي حاجة تانية.
+   بيتوقف ويتشال أول ما تسيب المحادثة — البطارية والبيانات. */
 function applyWallpaper(chatId) {
   const box = document.getElementById('messages');
   if (!box) return;
   const k = wallFor(chatId);
   const w = WALLS.find((x) => x.k === k);
   box.style.background = w && w.css ? w.css : '';
+  if (!w || !w.vid) { stopChatVideo(); return; }
+  const screen = document.getElementById('screen-chat');
+  if (!screen) return;
+  let v = document.getElementById('chat-video-bg');
+  if (!v) {
+    v = document.createElement('video');
+    v.id = 'chat-video-bg';
+    v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
+    screen.insertBefore(v, screen.firstChild);
+  }
+  if (v.getAttribute('src') !== w.vid) {
+    v.setAttribute('src', w.vid);
+    try { v.load(); } catch (e) {}
+  }
+  const pr = v.play();
+  if (pr && pr.catch) pr.catch(() => {});
 }
 window.__applyWallpaper = applyWallpaper;
 function openWallpaperPicker(chatId) {
@@ -12799,6 +12829,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص بياناتك (بدون نص الرسايل)', s: 'بروفايل + قايمة المحادثات · لنص الرسايل: «تصدير المحادثة»', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
+      { t: 'متجر الخلفيات (فيديو وثابت)', s: 'خلفيات جاهزة لكل محادثة', go: () => openWallpaperStore() },
+      { t: 'نسخة كاملة لكل المحادثات', s: 'ملف واحد فيه نص كل رسايلك', go: () => exportAllChats() },
       { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
       { t: 'تنبيه استهلاك البيانات', s: (() => { const mb = usageLimitMb(); return (mb ? ('تنبيه عند ' + mb + ' م.ب — استهلكت ' + usageTotalMb() + ' م.ب النهاردة') : ('مقفول — استهلكت ' + usageTotalMb() + ' م.ب النهاردة')); })(), go: () => openDataAlert() },
       { t: 'مساحة شخصية', s: ((DCL.get('notes', []).length) + ' ملاحظة على الجهاز'), go: () => openNotesSpace() },
@@ -13922,4 +13954,60 @@ function openDataAlert() {
     toast(ux.dataAlert ? ('التنبيه عند ' + ux.dataAlert + ' م.ب') : 'التنبيه اتقفل');
     closeModal();
   });
+}
+
+/* ---------- نسخة كاملة لكل المحادثات (قراءة بس) ---------- */
+/* صف واحد لكل رسالة: النص + نوعها + بيانات الملف/الصوت/الصورة لو موجودة.
+   دالة مستقلة عشان تتفحص محليًا من غير شبكة. */
+function exportMsgRow(id, m) {
+  m = m || {};
+  const row = {
+    id: String(id || ''),
+    from: m.from || '',
+    type: m.type || 'text',
+    text: String(m.text || ''),
+    at: m.ts && m.ts.toMillis ? m.ts.toMillis() : 0,
+  };
+  if (m.file) row.file = { name: m.file.name || '', size: Number(m.file.size || 0), url: m.file.url || '' };
+  if (m.audioId) row.voice = { audioId: m.audioId, secs: Number(m.secs || 0) };
+  if (m.media && m.media.url) row.media = { url: m.media.url, type: m.media.type || '' };
+  if (m.url) row.url = m.url;
+  if (m.sticker) row.sticker = m.sticker;
+  if (m.replyTo && m.replyTo.text) row.replyTo = String(m.replyTo.text).slice(0, 200);
+  if (m.poll && m.poll.q) row.poll = { q: String(m.poll.q), opts: (m.poll.opts || []).slice(0, 12) };
+  return row;
+}
+async function exportAllChats() {
+  try {
+    if (!me || !me.uid) { toast('سجّل الدخول الأول'); return; }
+    const list = (allChats || []).slice();
+    if (!list.length) { toast('مفيش محادثات تتصدّر'); return; }
+    toast('بيجمع المحادثات…');
+    const out = { app: 'D CHAT', kind: 'full-chats', exportedAt: new Date().toISOString(), uid: me.uid, chats: [] };
+    let total = 0;
+    for (const ch of list) {
+      let msgs = [];
+      try {
+        const snap = await getDocs(query(collection(db, 'chats', ch.id, 'messages'), orderBy('ts', 'asc'), limit(400)));
+        msgs = snap.docs.map((d) => exportMsgRow(d.id, d.data()));
+      } catch (e) { msgs = []; }
+      total += msgs.length;
+      out.chats.push({ id: ch.id, name: ch.name || '', type: ch.type || 'direct', members: (ch.members || []).length, messages: msgs });
+    }
+    const txt = JSON.stringify(out, null, 1);
+    const blob = new Blob([txt], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dchat-chats-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 5000);
+    toast('اتنزّل: ' + out.chats.length + ' محادثة · ' + total + ' رسالة');
+  } catch (e) { toast('التصدير ماحصلش'); }
+}
+/* متجر الخلفيات: نفس المنتقي بس بيتفتح من الإعدادات على آخر محادثة */
+function openWallpaperStore() {
+  let cid = (activeChat && activeChat.id) || '';
+  if (!cid) { try { cid = localStorage.getItem('dchat.lastChat') || ''; } catch (e) { cid = ''; } }
+  if (!cid) { toast('افتح محادثة الأول عشان تختار خلفيتها'); return; }
+  openWallpaperPicker(cid);
 }
