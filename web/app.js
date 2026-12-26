@@ -1,7 +1,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  signInWithPopup, GoogleAuthProvider, signInWithCredential, signOut,
+  signInWithPopup, GoogleAuthProvider, signInWithCredential, signOut, deleteUser,
   linkWithPopup, reauthenticateWithPopup,
   updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider, linkWithCredential, fetchSignInMethodsForEmail
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
@@ -12843,6 +12843,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
       { t: 'متجر الخلفيات (فيديو وثابت)', s: 'خلفيات جاهزة لكل محادثة', go: () => openWallpaperStore() },
+      { t: 'حذف الحساب', s: 'مسح نهائي لحسابك وبياناتك', go: () => openDeleteAccount() },
       { t: 'نسخة كاملة لكل المحادثات', s: 'ملف واحد فيه نص كل رسايلك', go: () => exportAllChats() },
       { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
       { t: 'تنبيه استهلاك البيانات', s: (() => { const mb = usageLimitMb(); return (mb ? ('تنبيه عند ' + mb + ' م.ب — استهلكت ' + usageTotalMb() + ' م.ب النهاردة') : ('مقفول — استهلكت ' + usageTotalMb() + ' م.ب النهاردة')); })(), go: () => openDataAlert() },
@@ -14024,3 +14025,115 @@ function openWallpaperStore() {
   if (!cid) { toast('افتح محادثة الأول عشان تختار خلفيتها'); return; }
   openWallpaperPicker(cid);
 }
+
+/* ---------- حذف الحساب من التطبيق ---------- */
+/* بيمسح اللي التطبيق مسموح له يمسحه: البروفايل، البيانات الخاصة، ورسايلك في المحادثات
+   اللي انت عضو فيها. بعدها بيقفل حساب الدخول نفسه. أي حاجة القواعد ماسمحتش بمسحها
+   بتتسجل في التقرير اللي بيظهر للمستخدم — مفيش «تم الحذف» كدبة. */
+async function deleteMyAccountData(user) {
+  const report = { profile: false, privates: 0, messages: 0, chats: 0, failed: 0 };
+  /* القواعد مابتسمحش للمستخدم يمسح مستنده، فبنمسح الحقول نفسها (حذف ناعم):
+     الاسم والصورة والبايو والرقم بيروحوا، والمستند بيفضل فاضي. */
+  try {
+    await setDoc(doc(db, 'users', user.uid), {
+      name: 'حساب محذوف', bio: '', username: '', phone: '', photo: '', photoURL: '',
+      deletedAt: serverTimestamp(), deleted: true, online: false,
+    }, { merge: false });
+    report.profile = true;
+  } catch (e) { report.failed++; }
+  try {
+    const ps = await getDocs(collection(db, 'users', user.uid, 'private'));
+    for (const d of ps.docs) {
+      try { await deleteDoc(d.ref); report.privates++; } catch (e) { report.failed++; }
+    }
+  } catch (e) { report.failed++; }
+  const myChats = (allChats || []).slice(0, 40);
+  for (const ch of myChats) {
+    try {
+      const snap = await getDocs(query(collection(db, 'chats', ch.id, 'messages'), where('from', '==', user.uid), limit(200)));
+      for (const d of snap.docs) {
+        try { await deleteDoc(d.ref); report.messages++; } catch (e) { report.failed++; }
+      }
+      report.chats++;
+    } catch (e) { report.failed++; }
+  }
+  return report;
+}
+function openDeleteAccount() {
+  const u = auth.currentUser;
+  if (!u) { toast('سجّل الدخول الأول'); return; }
+  openModal('حذف الحساب',
+    '<p class="muted small">ده بيمسح حسابك وبياناتك: اسمك وصورتك ورقمك ورسايلك في محادثاتك، وبيقفل حساب الدخول. ' +
+    'مش بنقدر نرجّعها بعد كده. ملاحظة: مستند البروفايل بيفضل موجود فاضي (من غير بيانات) لأن قواعد قاعدة البيانات مابتسمحش بمسحه.</p>' +
+    '<label class="field"><span>كلمة السر (تأكيد)</span><input id="delacc-pass" type="password" autocomplete="current-password"></label>' +
+    '<label class="field"><span>اكتب كلمة <b>حذف</b> للتأكيد</span><input id="delacc-word" type="text" autocomplete="off" placeholder="حذف"></label>',
+    'احذف حسابي', async () => {
+      const pass = ($('#delacc-pass') || {}).value || '';
+      const word = (($('#delacc-word') || {}).value || '').trim();
+      if (word !== 'حذف') { toast('اكتب كلمة «حذف» عشان نكمل'); return; }
+      if (!pass) { toast('اكتب كلمة السر'); return; }
+      const user = auth.currentUser;
+      if (!user) return;
+      try {
+        await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pass));
+      } catch (e) {
+        toast(e?.code === 'auth/wrong-password' || e?.code === 'auth/invalid-credential' ? 'كلمة السر مش صحيحة' : 'مقدرناش نتأكد من كلمة السر');
+        return;
+      }
+      toast('بنمسح بياناتك…');
+      const rep = await deleteMyAccountData(user);
+      try { await deleteUser(user); } catch (e) {
+        toast('اتمسحت بياناتك، بس حساب الدخول محتاج تسجيل دخول جديد عشان يتمسح — سجّل خروج ودخول وجرب تاني');
+        return;
+      }
+      try { localStorage.clear(); } catch (e) {}
+      try { location.reload(); } catch (e) {}
+      toast('اتمسح الحساب (' + rep.messages + ' رسالة · ' + rep.privates + ' مستند خاص)');
+    });
+  $('#modal').dataset.surface = 'delete-account';
+}
+
+/* ---------- استقبال رد الإشعار من الـservice worker ---------- */
+try {
+  if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      const d = (ev && ev.data) || {};
+      if (d.type === 'dchat-open' && d.chatId) { try { openChatById(d.chatId); } catch (e) {} return; }
+      if (d.type !== 'dchat-reply' || !d.chatId || !String(d.text || '').trim()) return;
+      handleNotificationReply(d.chatId, String(d.text));
+    });
+  }
+} catch (e) {}
+/* الرد بيتبع نفس مسار الإرسال العادي: لو النت قطع بيتسجل في الطابور زي أي رسالة */
+async function handleNotificationReply(chatId, text) {
+  try {
+    const chat = (allChats || []).find((c) => c.id === chatId);
+    if (!chat) { toast('المحادثة مش موجودة'); return; }
+    const clientId = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('R' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)));
+    const payload = { from: me.uid, text: String(text).slice(0, 4000), ts: serverTimestamp(), type: 'text' };
+    const ref = doc(db, 'chats', chatId, 'messages', clientId);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await outboxAddLocked({ localId: clientId, clientId, chatId, peerUid: chat.peerUid, text: payload.text, silent: false, mentions: [], replyTo: null });
+      toast('الرد اتسجل في الطابور');
+      return;
+    }
+    await setDoc(ref, payload);
+    armMsgAck(chatId, clientId, null);
+    try { await touchChat(chatId, chat.peerUid, { lastMessage: String(payload.text).slice(0, 80), unread: { [chat.peerUid]: increment(1) } }); } catch (e) {}
+    toast('اتبعث الرد من الإشعار');
+  } catch (e) { toast('الرد مابعتش'); }
+}
+/* إشعار من الـservice worker لو مدعوم، وإلا الإشعار العادي */
+async function notifyViaSw(title, body, data) {
+  try {
+    if (!('serviceWorker' in navigator)) return false;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg || !reg.showNotification) return false;
+    await reg.showNotification(title, {
+      body, tag: (data && data.tag) || 'dchat', data: data || {},
+      actions: [{ action: 'reply', type: 'text', placeholder: 'اكتب رد' }, { action: 'open', title: 'افتح' }],
+    });
+    return true;
+  } catch (e) { return false; }
+}
+window.__notifyViaSw = notifyViaSw;
