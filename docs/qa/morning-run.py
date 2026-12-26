@@ -98,10 +98,17 @@ def sc_dup(profile):
         STATE['ctx'] = D.preflight(c, CID)
         chk = {}
         type_send(c, TXT); time.sleep(.4)
-        c.ev("(()=>{const b=document.getElementById('chat-back')||document.querySelector('[data-back]');if(b){b.click();return 1}history.back();return 2})()")
+        c.ev("(()=>{const b=document.getElementById('back-btn');if(!b)return 'NOBACK';b.click();return 1})()")
         time.sleep(4)
         chk['خرجنا من المحادثة بعد الإرسال'] = c.ev("document.body.dataset.screen") != '#screen-chat'
-        chk['العنصر اتشال من الطابور وانت بره المحادثة'] = queue_len(c, TXT) == 0
+        # الإزالة بره المحادثة بتحصل في الفلش الدوري (كل ١٥ ثانية) مش على التأكيد،
+        # فبنستنى لحد ٣٠ ثانية ونسجل الوقت بدل ما نحكم عند ٤ ثواني.
+        t0 = time.monotonic(); removed_at = None
+        while time.monotonic() - t0 < 20:
+            if queue_len(c, TXT) == 0: removed_at = round(time.monotonic() - t0, 1); break
+            time.sleep(1.5)
+        STATE['ctx'] = dict(STATE['ctx'] or {}, removed_after_s=removed_at)
+        chk['العنصر اتشال من الطابور وانت بره المحادثة'] = removed_at is not None
         c.send('Page.navigate', url=D.SITE + '?dup2=%d' % time.time_ns()); time.sleep(3)
         c.until("document.body?.dataset.screen==='#screen-auth'", 60)
         c.ev("(()=>{document.querySelector('#auth-phone').value='01000000036';document.querySelector('#auth-pass').value=%s;document.querySelector('#auth-submit').click();return 1})()" % json.dumps(PW))
