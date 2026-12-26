@@ -1988,3 +1988,10 @@ html.dc-wide .msg{ max-width:100%; }
 /* منع حفظ المحتوى */
 .dc-nosave #messages, .dc-nosave #messages *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .dc-nosave #messages img, .dc-nosave #messages video{-webkit-user-drag:none;user-drag:none;pointer-events:auto}
+
+/* خلفية فيديو للمحادثة: طبقة واحدة ورا الرسايل، مابتاخدش لمس */
+/* خلفية فيديو: طبقة ثابتة ورا المحتوى + تعتيم. مفيش أي تغيير في display/height/padding/margin —
+   بس position و z-index على طبقات المحتوى عشان تفضل فوق الفيديو. */
+#chat-video-bg{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none}
+#chat-video-dim{position:fixed;inset:0;background:rgba(4,10,20,.38);z-index:0;pointer-events:none}
+#screen-chat > header,#screen-chat > main,#screen-chat > form{position:relative;z-index:1}
