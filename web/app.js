@@ -6801,7 +6801,8 @@ async function openCommunityJoinRequests(c) {
 }
 function handleAppEntryLink(uid) {
   if (!uid || me?.uid !== uid) return;
-  if (new URLSearchParams(location.search).has('communityInvite')) void handleCommunityInvite();
+  if (new URLSearchParams(location.search).has('call')) void handleCallLink();
+  else if (new URLSearchParams(location.search).has('communityInvite')) void handleCommunityInvite();
   else { void handleInviteLink(); void handleCommunityLink(); }
 }
 async function handleCommunityInvite() {
@@ -12843,6 +12844,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
       { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
       { t: 'متجر الخلفيات (فيديو وثابت)', s: 'خلفيات جاهزة لكل محادثة', go: () => openWallpaperStore() },
+      { t: 'رابط مكالمة', s: 'رابط يفتح المحادثة ويبدأ مكالمة', go: () => openCallLinkSheet() },
       { t: 'حذف الحساب', s: 'مسح نهائي لحسابك وبياناتك', go: () => openDeleteAccount() },
       { t: 'نسخة كاملة لكل المحادثات', s: 'ملف واحد فيه نص كل رسايلك', go: () => exportAllChats() },
       { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
@@ -14137,3 +14139,38 @@ async function notifyViaSw(title, body, data) {
   } catch (e) { return false; }
 }
 window.__notifyViaSw = notifyViaSw;
+
+/* ---------- روابط المكالمة ---------- */
+function callLinkFor(chatId) {
+  if (!chatId) return '';
+  return location.origin + '/?call=' + encodeURIComponent(chatId);
+}
+function openCallLinkSheet(chatId) {
+  let id = chatId || (activeChat && activeChat.id) || '';
+  if (!id) { try { id = localStorage.getItem('dchat.lastChat') || ''; } catch (e) { id = ''; } }
+  if (!id) { toast('افتح محادثة الأول'); return; }
+  const link = callLinkFor(id);
+  openModal('رابط مكالمة',
+    '<p class="muted small">ابعت الرابط ده لأي حد في المحادثة؛ لما يفتحه التطبيق بيفتح المحادثة ويبدأ مكالمة صوتية.</p>' +
+    '<label class="field"><span>الرابط</span><input id="call-link-out" type="text" readonly value="' + esc(link) + '" dir="ltr"></label>' +
+    '<button class="btn ghost" id="call-link-copy" type="button">انسخ الرابط</button>',
+    'تمام', async () => closeModal());
+  const b = document.getElementById('call-link-copy');
+  if (b) b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link); toast('الرابط اتنسخ'); }
+    catch (e) { try { document.getElementById('call-link-out').select(); document.execCommand('copy'); toast('الرابط اتنسخ'); } catch (e2) { toast('انسخه من الخانة'); } }
+  });
+}
+window.__openCallLinkSheet = openCallLinkSheet;
+/* فتح رابط مكالمة: بيفتح المحادثة ويبدأ مكالمة صوتية، وبعدها بينضف الرابط من العنوان */
+async function handleCallLink() {
+  let cid = '';
+  try { cid = new URLSearchParams(location.search).get('call') || ''; } catch (e) { return; }
+  if (!cid || !me?.uid) return;
+  try { await openChatById(cid); } catch (e) {}
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.get('call') === cid) { url.searchParams.delete('call'); history.replaceState(null, '', url); }
+  } catch (e) {}
+  try { await startCall('audio'); } catch (e) { toast('المكالمة مابدأتش'); }
+}
