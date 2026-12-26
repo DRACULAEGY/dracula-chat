@@ -61,7 +61,7 @@ def preflight(c, chat_id=None):
     cid = chat_id or c.ev("(()=>{const r=document.querySelector('[data-chat-id]');return r?r.getAttribute('data-chat-id'):''})()")
     if not cid:
         raise SkipRun('مفيش محادثة معروفة')
-    uid = c.ev("(()=>{try{return JSON.parse(localStorage.getItem('dchat.session.v1')||'{}').uid||''}catch(e){return ''}})()") or 'unknown'
+    uid = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dchat.session.v1.')===0);if(k)return k.slice('dchat.session.v1.'.length);const m=Object.keys(localStorage).find(x=>x.indexOf('firebase:authUser:')===0);if(m){const j=JSON.parse(localStorage.getItem(m)||'{}');return (j.uid||'')}return ''}catch(e){return ''}})()") or 'unknown'
     return {'queue': q, 'chat_id': cid, 'uid': uid, 'online': True}
 
 def classify(run1, run2):
