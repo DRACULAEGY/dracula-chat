@@ -51,3 +51,22 @@ self.addEventListener('fetch', (e) => {
       }))
   );
 });
+
+/* ---------- الرد من الإشعار ---------- */
+/* الإشعار بيطلع من الـservice worker عشان يبقى فيه زرار «رد»، والرد بيرجع للصفحة
+   اللي بتبعته بنفس مسار الإرسال (مع الطابور لو النت قطع). */
+self.addEventListener('notificationclick', (event) => {
+  const data = (event.notification && event.notification.data) || {};
+  event.notification.close();
+  const text = (event.reply || '').trim();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const target = all.find((c) => c.focused) || all[0];
+    if (text && data.chatId) {
+      if (target) { target.postMessage({ type: 'dchat-reply', chatId: data.chatId, text }); return; }
+      return;
+    }
+    if (target) { target.postMessage({ type: 'dchat-open', chatId: data.chatId || '' }); target.focus(); return; }
+    if (data.chatId) await self.clients.openWindow('/?chat=' + encodeURIComponent(data.chatId));
+  })());
+});

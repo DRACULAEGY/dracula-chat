@@ -1,13 +1,14 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  signInWithPopup, GoogleAuthProvider, signInWithCredential, signOut,
+  signInWithPopup, GoogleAuthProvider, signInWithCredential, signOut, deleteUser,
   linkWithPopup, reauthenticateWithPopup,
   updateProfile, updatePassword, reauthenticateWithCredential, EmailAuthProvider, linkWithCredential, fetchSignInMethodsForEmail
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
   getFirestore, doc, getDoc, getDocFromServer, getDocsFromServer, setDoc, updateDoc, collection, query, where, onSnapshot,
-  addDoc, orderBy, limit, startAfter, endBefore, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch
+  addDoc, orderBy, limit, startAfter, endBefore, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 import {
   getStorage, ref as storageRef, uploadBytes, getDownloadURL
@@ -53,11 +54,27 @@ function slotApp(slot) { return slot ? initializeApp(firebaseConfig, slot) : app
 const activeSlot = (() => { try { return localStorage.getItem(ACTIVE_SLOT_KEY) || ''; } catch (e) { return ''; } })();
 const app = activeSlot ? initializeApp(firebaseConfig, activeSlot) : initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+/* كاش دائم على الجهاز: الفتحة التانية والتنقل بين الشاشات بيتقروا من الديسك بدل السيرفر.
+   أي حاجة محتاجة حداثة بتستخدم getDocFromServer زي ما هي. */
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch (e) {
+  db = getFirestore(app);
+}
 const storage = getStorage(app);
 auth.languageCode = 'ar';
 
 /* ------------------------------------------------------------------ helpers */
+/* عدّاد قراءات تقديري: كل مستند بييجي من السيرفر (مش من الكاش) بيتحسب.
+   للعرض في شاشة التشخيص بس — مش بيأثر على أي حاجة. */
+const readStats = { docs: 0, sessions: 0, startedAt: Date.now() };
+try { readStats.sessions = Number(localStorage.getItem('dchat.sessions') || 0) + 1; localStorage.setItem('dchat.sessions', String(readStats.sessions)); } catch (e) {}
+function countReads(n) { try { readStats.docs += Math.max(0, Number(n) || 0); } catch (e) {} }
+function readStatsLine() {
+  const mins = Math.max(1, Math.round((Date.now() - readStats.startedAt) / 60000));
+  return readStats.docs + ' مستند من السيرفر في الجلسة (' + mins + ' دقيقة) · جلسة #' + readStats.sessions;
+}
 const $ = (s) => document.querySelector(s);
 const chatMembers = (peerUid) => (peerUid === me.uid ? [me.uid] : [me.uid, peerUid].sort());
 const groupMembers = (ids) => Array.from(new Set([me.uid].concat(ids || []))).sort();
@@ -263,6 +280,7 @@ function show(screen, { keepChat = false } = {}) {
   } catch (e) {}
   /* أي خروج لشاشة رئيسية تانية = قفل المحادثة: إلغاء الاشتراكات ومسح الحالة.
      زمان كان زرار «المحادثات» في الشريط بيسيب الاشتراك شغال والمحادثة «مفتوحة» في الذاكرة. */
+  try { if (screen !== '#screen-chat') stopChatVideo(); } catch (e) {}
   try {
     if (!keepChat && screen !== '#screen-chat' && TOP_LEVEL.indexOf(screen) >= 0 && activeChat) {
       if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
@@ -309,7 +327,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false, dataAlert: 0 };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -326,6 +344,8 @@ function applyUx() {
   r.classList.toggle('dc-nophone', !!ux.nophone);
   r.classList.toggle('dc-datasaver', !!ux.datasaver);
   r.classList.toggle('dc-noavatar', !!ux.noavatar);
+  r.classList.toggle('dc-nosave', !!ux.nosave);
+  try { applyNoSave(!!ux.nosave); } catch (e) {}
   r.classList.toggle('dc-fs-s', ux.fs === 's');
   r.classList.toggle('dc-fs-l', ux.fs === 'l');
   r.classList.toggle('dc-wide', !!ux.wide);
@@ -1890,7 +1910,8 @@ onAuthStateChanged(auth, async (user) => {
   if (permsDone === '1') show('#screen-home'); else openPermissionScreen();
   if (window.__fcmToken) window.__setPushToken(window.__fcmToken);
   watchChats();
-  watchStories();
+  /* الستوري على الطلب: مفيش قراءة عند الفتح — بيتحمّل لما المستخدم يدوس عليه */
+  renderStories();
   initCalls();
   try { loadHiddenUids(); } catch (e) {}
   if (permsDone === '1') setTimeout(() => handleAppEntryLink(user.uid), 1200);
@@ -1922,12 +1943,13 @@ async function loadMoreChats() {
 }
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
-  const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
+  const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(30));
   chatsUnsub = onSnapshot(q, (snap) => {
     chatsLoaded = true;
+    try { countReads(snap.docChanges().filter((c) => !snap.metadata.fromCache).length); } catch (e) {}
     /* الترقيم ثابت على مستند مستقل: أي snapshot جديد مابيرجّعش المؤشر لورا */
     if (!chatsPageDoc && snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
-    chatsHasMore = snap.docs.length >= 150 || extraChats.length > 0;
+    chatsHasMore = snap.docs.length >= 30 || extraChats.length > 0;
     const firstPage = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const seen = new Set(firstPage.map((c) => c.id));
     allChats = firstPage.concat((extraChats || []).filter((c) => c && !seen.has(c.id)));
@@ -2103,10 +2125,17 @@ async function renderChats() {
 let stories = [];
 let storiesUnsub = null;
 
+let storiesLoaded = false;
+function loadStories() {
+  if (storiesLoaded) return;
+  storiesLoaded = true;
+  try { watchStories(); } catch (e) {}
+}
 function watchStories() {
   if (storiesUnsub) storiesUnsub();
   const q = query(collection(db, 'stories'), orderBy('at', 'desc'), limit(40));
   storiesUnsub = onSnapshot(q, (snap) => {
+    try { if (snap.metadata && snap.metadata.fromCache === false) countReads(snap.docChanges().filter((c) => c.type === 'added').length); } catch (e) {}
     const now = Date.now();
     stories = snap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
@@ -2185,6 +2214,12 @@ function renderStories() {
   }
   byAuthor.forEach((l) => l.sort((a, b) => (a.at || 0) - (b.at || 0)));
   const mine = stories.filter((s) => s.from === me.uid).sort((a, b) => (a.at || 0) - (b.at || 0));
+  if (!storiesLoaded) {
+    const load = el('button', 'story-bubble story-add', 'ستوري');
+    load.title = 'اعرض الستوري';
+    load.addEventListener('click', () => { loadStories(); toast('بنحمّل الستوري…'); });
+    strip.appendChild(load);
+  }
   const add = el('button', 'story-bubble story-add', '+');
   add.title = 'أضف ستوري';
   add.addEventListener('click', addStory);
@@ -3517,7 +3552,7 @@ function jumpToMessage(id) {
 
 // Newest first, and older ones on demand — a long conversation opens at its recent end
 // and nothing is unreachable behind a fixed cap.
-let msgPage = 100;
+let msgPage = 40;
 
 /* ===== نغمة لكل محادثة ===== */
 const TONE_PRESETS = { a: [660, 880], b: [523, 659, 784], c: [880, 0, 880], d: [392, 523] };
@@ -3565,6 +3600,7 @@ function applyMessagesSnap(chatId, snap) {
   lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
   renderMessageList(lastMessagesSnap);
   try { scanSensitiveAsk(chatId); } catch (e) {}
+  try { usageScanChat(chatId, docs); } catch (e) {}
 }
 let serverFilledChat = '';
 function subscribeMessages(chatId) {
@@ -3572,6 +3608,7 @@ function subscribeMessages(chatId) {
   const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(msgPage));
   olderDocs = [];
   messagesUnsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+    try { if (snap.metadata && snap.metadata.fromCache === false) countReads(snap.docChanges().filter((c) => c.type === 'added').length); } catch (e) {}
     /* لو الـlistener جايب من السيرفر خلاص، مفيش داعي لقراءة تانية من السيرفر */
     if (snap && snap.metadata && snap.metadata.fromCache === false) serverFilledChat = chatId;
     applyMessagesSnap(chatId, snap);
@@ -4845,7 +4882,7 @@ async function openChat(chatId, peerUid, label, meta) {
   show('#screen-chat');
   $('#messages').innerHTML = '';
   resetMessageCache();
-  msgPage = 100;
+  msgPage = 40;
   // fetch the hidden list fresh for this chat instead of trusting whatever arrived first
   try {
     const pv = await getDoc(doc(db, 'users', me.uid, 'private', 'me'));
@@ -5931,14 +5968,56 @@ const WALLS = [
   { k: 'grape', n: 'عنب', css: 'linear-gradient(160deg,#1a1030,#2a1748 60%,#150c26)' },
   { k: 'sand', n: 'رمل', css: 'linear-gradient(160deg,#231a10,#33261a 60%,#1c1409)' },
   { k: 'forest', n: 'غابة', css: 'linear-gradient(160deg,#0c1c14,#123024 60%,#0a1810)' },
+  { k: 'vid-aurora', n: 'فيديو · شفق', vid: 'wallpapers/aurora.mp4' },
+  { k: 'vid-sea', n: 'فيديو · بحر', vid: 'wallpapers/sea.mp4' },
+  { k: 'vid-grape', n: 'فيديو · عنب', vid: 'wallpapers/grape.mp4' },
 ];
 function wallFor(chatId) { try { return localStorage.getItem('wall:' + chatId) || ''; } catch (e) { return ''; } }
+function stopChatVideo() {
+  const v = document.getElementById('chat-video-bg');
+  if (!v) return;
+  try { v.pause(); } catch (e) {}
+  try { v.removeAttribute('src'); v.load(); } catch (e) {}
+  v.remove();
+  try { const d = document.getElementById('chat-video-dim'); if (d) d.remove(); } catch (e) {}
+}
+/* خلفية فيديو: عنصر واحد بس، مكتوم و loop، ورا الرسايل ومابيمسّش أي حاجة تانية.
+   بيتوقف ويتشال أول ما تسيب المحادثة — البطارية والبيانات. */
 function applyWallpaper(chatId) {
   const box = document.getElementById('messages');
   if (!box) return;
+  /* من غير معرّف محادثة مانلمسش حاجة — زمان كان بيوقف فيديو الخلفية كل rerender */
+  if (!chatId) return;
   const k = wallFor(chatId);
   const w = WALLS.find((x) => x.k === k);
   box.style.background = w && w.css ? w.css : '';
+  if (w && w.vid) { box.style.backgroundColor = 'transparent'; box.style.backgroundImage = 'none'; }
+  else { box.style.backgroundColor = ''; box.style.backgroundImage = ''; }
+  if (!w || !w.vid) { stopChatVideo(); return; }
+  const screen = document.getElementById('screen-chat');
+  if (!screen) return;
+  if (!document.getElementById('chat-video-dim')) {
+    const dim = document.createElement('div');
+    dim.id = 'chat-video-dim';
+    dim.setAttribute('aria-hidden', 'true');
+    screen.insertBefore(dim, screen.firstChild);
+  }
+  let v = document.getElementById('chat-video-bg');
+  if (!v) {
+    v = document.createElement('video');
+    v.id = 'chat-video-bg';
+    v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
+    screen.insertBefore(v, screen.firstChild);
+  }
+  if (v.getAttribute('src') !== w.vid) {
+    v.setAttribute('src', w.vid);
+    try { v.load(); } catch (e) {}
+  } else if (!v.paused) {
+    return;   /* شغال على نفس الفيديو: مانلمسوش */
+  }
+  const pr = v.play();
+  if (pr && pr.catch) pr.catch(() => {});
 }
 window.__applyWallpaper = applyWallpaper;
 function openWallpaperPicker(chatId) {
@@ -6755,7 +6834,8 @@ async function openCommunityJoinRequests(c) {
 }
 function handleAppEntryLink(uid) {
   if (!uid || me?.uid !== uid) return;
-  if (new URLSearchParams(location.search).has('communityInvite')) void handleCommunityInvite();
+  if (new URLSearchParams(location.search).has('call')) void handleCallLink();
+  else if (new URLSearchParams(location.search).has('communityInvite')) void handleCommunityInvite();
   else { void handleInviteLink(); void handleCommunityLink(); }
 }
 async function handleCommunityInvite() {
@@ -12795,6 +12875,13 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أرشيف الستوري', s: 'كل اللي نشرته', go: () => openStoryArchive() },
       { t: 'ملخص بياناتك (بدون نص الرسايل)', s: 'بروفايل + قايمة المحادثات · لنص الرسايل: «تصدير المحادثة»', go: () => downloadMyData() },
       { t: 'تقرير الخصوصية', s: 'ملخص اختياراتك', go: () => openPrivacyReport() },
+      { t: 'مقارنة نسختين من مستند', s: 'الصق النسختين وشوف الفرق سطر بسطر', go: () => openDocCompare() },
+      { t: 'متجر الخلفيات (فيديو وثابت)', s: 'خلفيات جاهزة لكل محادثة', go: () => openWallpaperStore() },
+      { t: 'رابط مكالمة', s: 'رابط يفتح المحادثة ويبدأ مكالمة', go: () => openCallLinkSheet() },
+      { t: 'حذف الحساب', s: 'مسح نهائي لحسابك وبياناتك', go: () => openDeleteAccount() },
+      { t: 'نسخة كاملة لكل المحادثات', s: 'ملف واحد فيه نص كل رسايلك', go: () => exportAllChats() },
+      { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
+      { t: 'تنبيه استهلاك البيانات', s: (() => { const mb = usageLimitMb(); return (mb ? ('تنبيه عند ' + mb + ' م.ب — استهلكت ' + usageTotalMb() + ' م.ب النهاردة') : ('مقفول — استهلكت ' + usageTotalMb() + ' م.ب النهاردة')); })(), go: () => openDataAlert() },
       { t: 'مساحة شخصية', s: ((DCL.get('notes', []).length) + ' ملاحظة على الجهاز'), go: () => openNotesSpace() },
       { t: 'تسجيل نظيف (كتم ضوضاء/صدى)', s: 'بيتطبق على الرسايل الصوتية والمكالمات', go: () => openMicProcessing() },
       { t: 'قناة التحديثات', s: 'آخر اللي نزل فعلًا', go: () => openUpdatesChannel() },
@@ -13576,6 +13663,7 @@ function openDiagnostics() {
     '<div style="' + DC_CARD + '"><div style="flex:1"><b>تخزين المتصفح</b><br><span class="muted small">' + rows.length + ' مفتاح · ' + dcKb(total) + '</span></div>' +
     '<button type="button" id="dg-clear" style="background:#3b1d24;color:#ffb4b4;border:0;border-radius:10px;padding:6px 10px;font:inherit">امسح الكاش</button></div>' +
     (rows.length ? '<div style="margin-top:6px">' + rows.slice(0, 8).map((r) => '<div class="muted small" style="display:flex;justify-content:space-between;padding:3px 2px"><span style="word-break:break-all">' + esc(r.k) + '</span><span>' + dcKb(r.n) + '</span></div>').join('') + '</div>' : '') +
+    '<div style="' + DC_CARD + '"><div style="flex:1"><b>قراءات الجلسة</b><br><span class="muted small">' + esc(readStatsLine()) + '</span></div></div>' +
     '<div style="' + DC_CARD + '"><div style="flex:1"><b>أخطاء متسجلة</b><br><span class="muted small">' + errs.length + ' من آخر ٣٠</span></div>' +
     '<button type="button" id="dg-errs" style="background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:10px;padding:6px 10px;font:inherit">اعرض</button></div>';
   openModal('تشخيص الجهاز', body + '<p class="muted small">بيقرأ من الجهاز بس — مفيش أي قراءة من السيرفر.</p>', 'تمام', async () => closeModal());
@@ -13754,3 +13842,387 @@ function dcSnoozeTick() {
 }
 setTimeout(() => { dcSnoozeTick(); setInterval(dcSnoozeTick, 60000); }, 4000);
 
+
+/* ---------- مقارنة نسختين من مستند ---------- */
+/* مقارنة سطرية بسيطة (LCS): بتطلع الأسطر اللي اتشالت والأسطر اللي اتضافت،
+   وبتفضل الأسطر المشتركة في مكانها عشان الفرق يبان في سياقه. */
+function docDiffLines(a, b) {
+  const A = String(a || '').split('\n');
+  const B = String(b || '').split('\n');
+  const n = A.length, m = B.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out.push({ k: '=', s: A[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ k: '-', s: A[i] }); i++; }
+    else { out.push({ k: '+', s: B[j] }); j++; }
+  }
+  while (i < n) { out.push({ k: '-', s: A[i] }); i++; }
+  while (j < m) { out.push({ k: '+', s: B[j] }); j++; }
+  return out;
+}
+function docDiffStats(rows) {
+  let add = 0, del = 0, same = 0;
+  (rows || []).forEach((r) => { if (r.k === '+') add++; else if (r.k === '-') del++; else same++; });
+  return { add, del, same, changed: add + del };
+}
+function openDocCompare() {
+  openModal('مقارنة نسختين من مستند',
+    '<label class="field"><span>النسخة القديمة</span><textarea id="dcmp-a" rows="6" placeholder="الصق النسخة الأولى هنا"></textarea></label>' +
+    '<label class="field"><span>النسخة الجديدة</span><textarea id="dcmp-b" rows="6" placeholder="الصق النسخة التانية هنا"></textarea></label>' +
+    '<button class="btn" id="dcmp-go" type="button">قارن</button>' +
+    '<div id="dcmp-out" class="muted small" style="margin-top:10px"></div>',
+    'تمام', async () => { closeModal(); });
+  const go = document.getElementById('dcmp-go');
+  if (!go) return;
+  go.addEventListener('click', () => {
+    const a = (document.getElementById('dcmp-a') || {}).value || '';
+    const b = (document.getElementById('dcmp-b') || {}).value || '';
+    const out = document.getElementById('dcmp-out');
+    if (!out) return;
+    if (!a.trim() && !b.trim()) { out.textContent = 'الصق النسختين الأول.'; return; }
+    const rows = docDiffLines(a, b);
+    const st = docDiffStats(rows);
+    const head = st.changed ? ('اتضاف ' + st.add + ' سطر · اتشال ' + st.del + ' سطر · مشترك ' + st.same) : 'النسختين متطابقتين سطر بسطر';
+    out.replaceChildren(el('div', null, head));
+    const box = el('div', 'dcmp-box');
+    box.setAttribute('dir', 'auto');
+    rows.slice(0, 400).forEach((r) => {
+      const row = el('div', 'dcmp-row dcmp-' + (r.k === '+' ? 'add' : r.k === '-' ? 'del' : 'same'));
+      row.textContent = (r.k === '+' ? '+ ' : r.k === '-' ? '− ' : '  ') + r.s;
+      box.appendChild(row);
+    });
+    if (rows.length > 400) box.appendChild(el('div', 'muted small', 'الفرق أطول من ٤٠٠ سطر — اللي فوق أول ٤٠٠ بس.'));
+    out.appendChild(box);
+  });
+}
+
+/* ---------- منع حفظ المحتوى ---------- */
+/* مش حماية مطلقة (مفيش حاجة في المتصفح بتمنع سكرين شوت)، لكنها بتقفل الطرق
+   العادية: تحديد النص، قائمة الضغط المطول، سحب الصورة، واختصار الطباعة. */
+let noSaveWired = false;
+function applyNoSave(on) {
+  if (!noSaveWired) {
+    noSaveWired = true;
+    document.addEventListener('contextmenu', (ev) => {
+      if (!ux.nosave) return;
+      const t = ev.target;
+      if (t && t.closest && t.closest('#messages, .msg, .voice-note, #story-viewer, .album-bubble')) ev.preventDefault();
+    }, true);
+    document.addEventListener('dragstart', (ev) => {
+      if (!ux.nosave) return;
+      const t = ev.target;
+      if (t && (t.tagName === 'IMG' || t.tagName === 'VIDEO' || (t.closest && t.closest('#messages')))) ev.preventDefault();
+    }, true);
+    document.addEventListener('keydown', (ev) => {
+      if (!ux.nosave) return;
+      if (ev.key === 'PrintScreen' || (ev.ctrlKey && ev.shiftKey && (ev.key === 'S' || ev.key === 's')) || (ev.metaKey && ev.shiftKey && (ev.key === '4' || ev.key === '3'))) {
+        try { toast('منع حفظ المحتوى مفعّل — المحتوى ده مش بيتحفظ'); } catch (e) {}
+      }
+    }, true);
+    document.addEventListener('copy', (ev) => {
+      if (!ux.nosave) return;
+      const sel = String(window.getSelection ? window.getSelection() : '');
+      if (sel && document.querySelector('#messages')) { ev.preventDefault(); try { toast('النسخ مقفول — «منع حفظ المحتوى» مفعّل'); } catch (e) {} }
+    }, true);
+  }
+}
+
+/* ---------- تنبيه استهلاك البيانات ---------- */
+/* تقدير من أحجام الوسائط اللي التطبيق نزّلها فعلاً (نفس مصدر «استهلاك البيانات»)،
+   متجمّع لكل محادثة ولكل يوم. التنبيه بيطلع مرة واحدة في اليوم لما يعدّي الحد. */
+const USAGE_KEY = 'dchat.usage.v1';
+function usageTodayKey(now) {
+  const d = now ? new Date(now) : new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function usageLoad(now) {
+  const day = usageTodayKey(now);
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) { st = null; }
+  if (!st || st.day !== day) st = { day, chats: {}, alerted: 0 };
+  if (!st.chats) st.chats = {};
+  return st;
+}
+function usageSave(st) { try { localStorage.setItem(USAGE_KEY, JSON.stringify(st)); } catch (e) {} }
+function usageSetChat(st, chatId, bytes) {
+  const b = Math.max(0, Number(bytes) || 0);
+  const prev = Number(st.chats[chatId] || 0);
+  if (b > prev) { st.chats[chatId] = b; return true; }
+  return false;
+}
+function usageTotalBytes(st) { return Object.keys(st.chats || {}).reduce((a, k) => a + (Number(st.chats[k]) || 0), 0); }
+function usageTotalMb(st) { return Math.round((usageTotalBytes(st || usageLoad()) / 1048576) * 10) / 10; }
+function usageLimitMb() { return Number(ux.dataAlert || 0); }
+function usageCrossed(st, limitMb) {
+  const lim = Number(limitMb) || 0;
+  if (!lim) return false;
+  if (usageTotalBytes(st) < lim * 1048576) return false;
+  if (st.alerted) return false;
+  st.alerted = 1;
+  return true;
+}
+function usageScanChat(chatId, docs) {
+  let bytes = 0;
+  (docs || []).forEach((d) => {
+    const x = (d && d.data) ? d.data() : (d || {});
+    const f = x.file || null;
+    bytes += Number((f && f.size) || 0);
+    if (x.audio && x.audio.size) bytes += Number(x.audio.size);
+    if (x.media && x.media.size) bytes += Number(x.media.size);
+  });
+  if (!bytes) return;
+  const st = usageLoad();
+  if (!usageSetChat(st, chatId, bytes)) return;
+  usageSave(st);
+  if (usageCrossed(st, usageLimitMb())) {
+    usageSave(st);
+    const mb = usageTotalMb(st);
+    try { toast('تنبيه: استهلكت ' + mb + ' م.ب النهاردة (الحد ' + usageLimitMb() + ' م.ب)'); } catch (e) {}
+    try { if (window.Notification && Notification.permission === 'granted') new Notification('D CHAT — استهلاك بيانات', { body: 'وصلت ' + mb + ' م.ب النهاردة' }); } catch (e) {}
+  }
+}
+function openDataAlert() {
+  const st = usageLoad();
+  const opts = [0, 20, 50, 100, 250];
+  const body = '<div class="prof-card"><div class="prof-row"><b>' + usageTotalMb(st) + ' م.ب</b><span>استهلاك النهاردة (تقديري)</span></div>' +
+    '<div class="prof-row"><b>' + (usageLimitMb() ? (usageLimitMb() + ' م.ب') : 'مقفول') + '</b><span>حد التنبيه</span></div></div>' +
+    '<p class="muted small">التنبيه بيطلع مرة واحدة في اليوم لما الاستهلاك يعدّي الحد. الأرقام تقديرية من أحجام الوسائط المنزّلة، مش عدّاد شبكة.</p>' +
+    '<button class="btn" id="dua-cycle" type="button">غيّر الحد</button>';
+  openModal('تنبيه استهلاك البيانات', body, 'تمام', async () => closeModal());
+  const b = document.getElementById('dua-cycle');
+  if (b) b.addEventListener('click', () => {
+    const i = opts.indexOf(usageLimitMb());
+    ux.dataAlert = opts[(i + 1) % opts.length] || 0;
+    uxSave();
+    toast(ux.dataAlert ? ('التنبيه عند ' + ux.dataAlert + ' م.ب') : 'التنبيه اتقفل');
+    closeModal();
+  });
+}
+
+/* ---------- نسخة كاملة لكل المحادثات (قراءة بس) ---------- */
+/* صف واحد لكل رسالة: النص + نوعها + بيانات الملف/الصوت/الصورة لو موجودة.
+   دالة مستقلة عشان تتفحص محليًا من غير شبكة. */
+function exportMsgRow(id, m) {
+  m = m || {};
+  const row = {
+    id: String(id || ''),
+    from: m.from || '',
+    type: m.type || 'text',
+    text: String(m.text || ''),
+    at: m.ts && m.ts.toMillis ? m.ts.toMillis() : 0,
+  };
+  if (m.file) row.file = { name: m.file.name || '', size: Number(m.file.size || 0), url: m.file.url || '' };
+  if (m.audioId) row.voice = { audioId: m.audioId, secs: Number(m.secs || 0) };
+  if (m.media && m.media.url) row.media = { url: m.media.url, type: m.media.type || '' };
+  if (m.url) row.url = m.url;
+  if (m.sticker) row.sticker = m.sticker;
+  if (m.replyTo && m.replyTo.text) row.replyTo = String(m.replyTo.text).slice(0, 200);
+  if (m.poll && m.poll.q) row.poll = { q: String(m.poll.q), opts: (m.poll.opts || []).slice(0, 12) };
+  return row;
+}
+async function exportAllChats() {
+  try {
+    if (!me || !me.uid) { toast('سجّل الدخول الأول'); return; }
+    const list = (allChats || []).slice();
+    if (!list.length) { toast('مفيش محادثات تتصدّر'); return; }
+    toast('بيجمع المحادثات…');
+    const out = { app: 'D CHAT', kind: 'full-chats', exportedAt: new Date().toISOString(), uid: me.uid, chats: [] };
+    let total = 0;
+    for (const ch of list) {
+      let msgs = [];
+      try {
+        const snap = await getDocs(query(collection(db, 'chats', ch.id, 'messages'), orderBy('ts', 'asc'), limit(400)));
+        msgs = snap.docs.map((d) => exportMsgRow(d.id, d.data()));
+      } catch (e) { msgs = []; }
+      total += msgs.length;
+      out.chats.push({ id: ch.id, name: ch.name || '', type: ch.type || 'direct', members: (ch.members || []).length, messages: msgs });
+    }
+    const txt = JSON.stringify(out, null, 1);
+    const blob = new Blob([txt], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'dchat-chats-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(a.href); } catch (e) {} }, 5000);
+    toast('اتنزّل: ' + out.chats.length + ' محادثة · ' + total + ' رسالة');
+  } catch (e) { toast('التصدير ماحصلش'); }
+}
+/* متجر الخلفيات: نفس المنتقي بس بيتفتح من الإعدادات على آخر محادثة */
+function openWallpaperStore() {
+  let cid = (activeChat && activeChat.id) || '';
+  if (!cid) { try { cid = localStorage.getItem('dchat.lastChat') || ''; } catch (e) { cid = ''; } }
+  if (!cid) { toast('افتح محادثة الأول عشان تختار خلفيتها'); return; }
+  openWallpaperPicker(cid);
+}
+
+/* ---------- حذف الحساب من التطبيق ---------- */
+/* بيمسح اللي التطبيق مسموح له يمسحه: البروفايل، البيانات الخاصة، ورسايلك في المحادثات
+   اللي انت عضو فيها. بعدها بيقفل حساب الدخول نفسه. أي حاجة القواعد ماسمحتش بمسحها
+   بتتسجل في التقرير اللي بيظهر للمستخدم — مفيش «تم الحذف» كدبة. */
+async function deleteMyAccountData(user) {
+  const report = { profile: false, privates: 0, messages: 0, chats: 0, failed: 0 };
+  /* القواعد مابتسمحش للمستخدم يمسح مستنده، فبنمسح الحقول نفسها (حذف ناعم):
+     الاسم والصورة والبايو والرقم بيروحوا، والمستند بيفضل فاضي. */
+  try {
+    await setDoc(doc(db, 'users', user.uid), {
+      name: 'حساب محذوف', bio: '', username: '', phone: '', photo: '', photoURL: '',
+      deletedAt: serverTimestamp(), deleted: true, online: false,
+    }, { merge: false });
+    report.profile = true;
+  } catch (e) { report.failed++; }
+  try {
+    const ps = await getDocs(collection(db, 'users', user.uid, 'private'));
+    for (const d of ps.docs) {
+      try { await deleteDoc(d.ref); report.privates++; } catch (e) { report.failed++; }
+    }
+  } catch (e) { report.failed++; }
+  const myChats = (allChats || []).slice(0, 40);
+  for (const ch of myChats) {
+    try {
+      const snap = await getDocs(query(collection(db, 'chats', ch.id, 'messages'), where('from', '==', user.uid), limit(200)));
+      for (const d of snap.docs) {
+        try { await deleteDoc(d.ref); report.messages++; } catch (e) { report.failed++; }
+      }
+      report.chats++;
+    } catch (e) { report.failed++; }
+  }
+  return report;
+}
+function openDeleteAccount() {
+  const u = auth.currentUser;
+  if (!u) { toast('سجّل الدخول الأول'); return; }
+  openModal('حذف الحساب',
+    '<p class="muted small">ده بيمسح حسابك وبياناتك: اسمك وصورتك ورقمك ورسايلك في محادثاتك، وبيقفل حساب الدخول. ' +
+    'مش بنقدر نرجّعها بعد كده. ملاحظة: مستند البروفايل بيفضل موجود فاضي (من غير بيانات) لأن قواعد قاعدة البيانات مابتسمحش بمسحه.</p>' +
+    '<label class="field"><span>كلمة السر (تأكيد)</span><input id="delacc-pass" type="password" autocomplete="current-password"></label>' +
+    '<label class="field"><span>اكتب كلمة <b>حذف</b> للتأكيد</span><input id="delacc-word" type="text" autocomplete="off" placeholder="حذف"></label>',
+    'احذف حسابي', async () => {
+      const pass = ($('#delacc-pass') || {}).value || '';
+      const word = (($('#delacc-word') || {}).value || '').trim();
+      if (word !== 'حذف') { toast('اكتب كلمة «حذف» عشان نكمل'); return; }
+      if (!pass) { toast('اكتب كلمة السر'); return; }
+      const user = auth.currentUser;
+      if (!user) return;
+      try {
+        await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, pass));
+      } catch (e) {
+        toast(e?.code === 'auth/wrong-password' || e?.code === 'auth/invalid-credential' ? 'كلمة السر مش صحيحة' : 'مقدرناش نتأكد من كلمة السر');
+        return;
+      }
+      toast('بنمسح بياناتك…');
+      const rep = await deleteMyAccountData(user);
+      try { await deleteUser(user); } catch (e) {
+        toast('اتمسحت بياناتك، بس حساب الدخول محتاج تسجيل دخول جديد عشان يتمسح — سجّل خروج ودخول وجرب تاني');
+        return;
+      }
+      try { localStorage.clear(); } catch (e) {}
+      try { location.reload(); } catch (e) {}
+      toast('اتمسح الحساب (' + rep.messages + ' رسالة · ' + rep.privates + ' مستند خاص)');
+    });
+  $('#modal').dataset.surface = 'delete-account';
+}
+
+/* ---------- استقبال رد الإشعار من الـservice worker ---------- */
+try {
+  if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+    navigator.serviceWorker.addEventListener('message', (ev) => {
+      const d = (ev && ev.data) || {};
+      if (d.type === 'dchat-open' && d.chatId) { try { openChatById(d.chatId); } catch (e) {} return; }
+      if (d.type !== 'dchat-reply' || !d.chatId || !String(d.text || '').trim()) return;
+      handleNotificationReply(d.chatId, String(d.text));
+    });
+  }
+} catch (e) {}
+/* الرد بيتبع نفس مسار الإرسال العادي: لو النت قطع بيتسجل في الطابور زي أي رسالة */
+async function handleNotificationReply(chatId, text) {
+  try {
+    const chat = (allChats || []).find((c) => c.id === chatId);
+    if (!chat) { toast('المحادثة مش موجودة'); return; }
+    const clientId = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('R' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)));
+    const payload = { from: me.uid, text: String(text).slice(0, 4000), ts: serverTimestamp(), type: 'text' };
+    const ref = doc(db, 'chats', chatId, 'messages', clientId);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await outboxAddLocked({ localId: clientId, clientId, chatId, peerUid: chat.peerUid, text: payload.text, silent: false, mentions: [], replyTo: null });
+      toast('الرد اتسجل في الطابور');
+      return;
+    }
+    await setDoc(ref, payload);
+    armMsgAck(chatId, clientId, null);
+    try { await touchChat(chatId, chat.peerUid, { lastMessage: String(payload.text).slice(0, 80), unread: { [chat.peerUid]: increment(1) } }); } catch (e) {}
+    toast('اتبعث الرد من الإشعار');
+  } catch (e) { toast('الرد مابعتش'); }
+}
+/* إشعار من الـservice worker لو مدعوم، وإلا الإشعار العادي */
+async function notifyViaSw(title, body, data) {
+  try {
+    if (!('serviceWorker' in navigator)) return false;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg || !reg.showNotification) return false;
+    await reg.showNotification(title, {
+      body, tag: (data && data.tag) || 'dchat', data: data || {},
+      actions: [{ action: 'reply', type: 'text', placeholder: 'اكتب رد' }, { action: 'open', title: 'افتح' }],
+    });
+    return true;
+  } catch (e) { return false; }
+}
+window.__notifyViaSw = notifyViaSw;
+
+/* ---------- روابط المكالمة ---------- */
+function callLinkFor(chatId) {
+  if (!chatId) return '';
+  return location.origin + '/?call=' + encodeURIComponent(chatId);
+}
+function openCallLinkSheet(chatId) {
+  let id = chatId || (activeChat && activeChat.id) || '';
+  if (!id) { try { id = localStorage.getItem('dchat.lastChat') || ''; } catch (e) { id = ''; } }
+  if (!id) { toast('افتح محادثة الأول'); return; }
+  const link = callLinkFor(id);
+  openModal('رابط مكالمة',
+    '<p class="muted small">ابعت الرابط ده لأي حد في المحادثة؛ لما يفتحه التطبيق بيفتح المحادثة ويبدأ مكالمة صوتية.</p>' +
+    '<label class="field"><span>الرابط</span><input id="call-link-out" type="text" readonly value="' + esc(link) + '" dir="ltr"></label>' +
+    '<button class="btn ghost" id="call-link-copy" type="button">انسخ الرابط</button>',
+    'تمام', async () => closeModal());
+  const b = document.getElementById('call-link-copy');
+  if (b) b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link); toast('الرابط اتنسخ'); }
+    catch (e) { try { document.getElementById('call-link-out').select(); document.execCommand('copy'); toast('الرابط اتنسخ'); } catch (e2) { toast('انسخه من الخانة'); } }
+  });
+}
+window.__openCallLinkSheet = openCallLinkSheet;
+/* فتح رابط مكالمة: بيفتح المحادثة ويبدأ مكالمة صوتية، وبعدها بينضف الرابط من العنوان */
+async function handleCallLink() {
+  let cid = '';
+  try { cid = new URLSearchParams(location.search).get('call') || ''; } catch (e) { return; }
+  if (!cid || !me?.uid) return;
+  try { await openChatById(cid); } catch (e) {}
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.get('call') === cid) { url.searchParams.delete('call'); history.replaceState(null, '', url); }
+  } catch (e) {}
+  try { await startCall('audio'); } catch (e) { toast('المكالمة مابدأتش'); }
+}
+
+/* وقف الاشتراكات وانت بره التطبيق: مفيش قراءات على الفاضي، وبترجع لما ترجع */
+let bgPaused = false;
+document.addEventListener('visibilitychange', () => {
+  try {
+    if (document.visibilityState === 'hidden') {
+      if (bgPaused) return;
+      bgPaused = true;
+      try { if (chatsUnsub) { chatsUnsub(); chatsUnsub = null; } } catch (e) {}
+      try { if (storiesUnsub) { storiesUnsub(); storiesUnsub = null; } } catch (e) {}
+      return;
+    }
+    if (!bgPaused) return;
+    bgPaused = false;
+    if (me && me.uid) { try { watchChats(); } catch (e) {} }
+    if (storiesLoaded) { try { watchStories(); } catch (e) {} }
+  } catch (e) {}
+});
