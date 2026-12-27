@@ -195,7 +195,7 @@ function checkDailyReminder() {
 setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
 setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
 setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
-[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyTheme(); dchatApplyLandscape(); } catch (e) {} }, t));
+[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyLandscape(); } catch (e) {} }, t));
 setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
@@ -5361,12 +5361,19 @@ function dcLinkList() {
   return out;
 }
 window.__dcLinkCount = () => dcLinkList().length;
+function dcLinkRow(u) {
+  const url = String(u);
+  let host = '';
+  try { host = new URL(url).host; } catch (e) { host = ''; }
+  return '<a class="prof-row dc-link-row" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' +
+    '<b>' + esc(url.slice(0, 46)) + '</b><span>' + esc(host) + '</span></a>';
+}
 function dchatLinkGallery() {
   const links = dcLinkList();
-  openModal('معرض روابط مرئي',
-    '<p class="muted small">' + links.length + ' رابط في الرسايل المحمّلة.</p>' +
+  openModal('روابط المحادثة',
+    '<p class="muted small">' + links.length + ' رابط في الرسايل المحمّلة. دوس على أي رابط يفتح في تاب جديد.</p>' +
     '<div class="prof-card">' + (links.length
-      ? links.map((u) => '<div class="prof-row"><b>' + esc(String(u).slice(0, 46)) + '</b><span>' + esc(String(u).split('/')[2] || '') + '</span></div>').join('')
+      ? links.map(dcLinkRow).join('')
       : '<div class="prof-row"><b>مفيش</b><span>مفيش روابط في الرسايل المحمّلة</span></div>') + '</div>');
 }
 
@@ -5396,28 +5403,25 @@ function dchatTone() {
     '<p class="muted small">التحليل من كلمات الرسايل المحمّلة، مش ذكاء اصطناعي.</p>');
 }
 
-/* ٣) محرر ثيمات — لون التطبيق الأساسي محفوظ على الجهاز وبيتطبق عند التحميل */
-function dchatApplyTheme() {
-  const t = DCget('dcTheme', {});
-  const r = document.documentElement;
-  if (t && /^#[0-9a-fA-F]{6}$/.test(String(t.brand || ''))) { r.style.setProperty('--brand', t.brand); r.style.setProperty('--brand2', t.brand); }
-  else { r.style.removeProperty('--brand'); r.style.removeProperty('--brand2'); }
-}
+/* ٣) محرر ثيمات — على نفس مسار اللون الوحيد (uiPrefs.accent + applySkin) */
 window.__dcThemeBrand = () => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim();
-window.__dcApplyThemeForTest = () => { dchatApplyTheme(); return true; };
 function dchatThemeEditor() {
-  const t = DCget('dcTheme', {});
+  const cur = (uiPrefs && uiPrefs.accent) || '#38bdf8';
   openModal('محرر ثيمات',
-    '<p class="muted small">لون التطبيق الأساسي. بيتحفظ على الجهاز وبيتطبق على طول وبعد الريلود.</p>' +
-    '<label class="field"><span>اللون</span><input id="th-brand" type="color" value="' + esc((t && t.brand) || '#38bdf8') + '"></label>',
+    '<p class="muted small">لون التطبيق الأساسي. نفس اللون اللي في «المظهر» — مسار واحد، وبيتحفظ على الجهاز وعلى الحساب.</p>' +
+    '<label class="field"><span>اللون</span><span class="color-row"><input id="th-brand" type="color" value="' + esc(cur) + '"><button class="btn ghost small-btn" id="th-brand-reset" type="button">الافتراضي</button></span></label>',
     'احفظ', () => {
       const v = String((document.getElementById('th-brand') || {}).value || '');
-      if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast('اللون مش صح'); return; }
-      DCset('dcTheme', { brand: v });
-      dchatApplyTheme();
+      if (!setUiPref('accent', v)) { toast('اللون مش صح'); return; }
       closeModal();
       toast('الثيم اتطبق');
     });
+  const rs = document.getElementById('th-brand-reset');
+  if (rs) rs.addEventListener('click', () => {
+    setUiPref('accent', '');
+    closeModal();
+    toast('رجع اللون الافتراضي');
+  });
 }
 
 /* ٤) سجل إدارة — بيتكتب من الأفعال الإدارية نفسها */
@@ -12136,6 +12140,7 @@ async function openChatInfo() {
         promote.disabled = true;
         try {
           await updateDoc(doc(db, 'chats', chatId), { admins: isAdmin ? arrayRemove(uid) : arrayUnion(uid) });
+          try { dcAdminLogAdd(isAdmin ? 'تنزيل مشرف' : 'ترقية مشرف'); } catch (e) {}
           toast(isAdmin ? 'اتنزل من المشرفين' : 'بقى مشرف');
           void openChatInfo();
         } catch (e) { promote.disabled = false; toast('التغيير ماحصلش — المشرفين بس'); }
@@ -12150,6 +12155,7 @@ async function openChatInfo() {
         remove.disabled = true;
         try {
           await updateDoc(doc(db, 'chats', chatId), { members: arrayRemove(uid), admins: arrayRemove(uid) });
+          try { dcAdminLogAdd('إزالة عضو'); } catch (e) {}
           toast('العضو اتشال');
           void openChatInfo();
         } catch (e) { remove.disabled = false; toast('الإزالة ماحصلتش — المشرفين بس'); }
@@ -12174,6 +12180,7 @@ async function openChatInfo() {
         if (!ids.length) return toast('اختار حد');
         try {
           await updateDoc(doc(db, 'chats', chatId), { members: arrayUnion(...ids) });
+          try { dcAdminLogAdd('إضافة ' + ids.length + ' عضو'); } catch (e) {}
           toast('اتضافوا');
           void openChatInfo();
         } catch (e) { toast('الإضافة ماحصلتش — الإضافة للمشرفين بس'); }
@@ -14245,7 +14252,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
-      { t: 'محرر ثيمات', s: (() => { const t = DCget('dcTheme', {}); return (t && t.brand) ? ('اللون ' + t.brand) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
+      { t: 'محرر ثيمات', s: (() => { const a = (uiPrefs && uiPrefs.accent) || ''; return a ? ('اللون ' + a) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
       { t: 'سجل إدارة', s: (() => { const n = DCget('dcAdminLog', []).length; return n ? (n + ' فعل مسجّل') : 'مفيش أفعال'; })(), go: () => dchatAdminLog() },
       { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
       { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
