@@ -79,7 +79,7 @@ const app = activeSlot ? initializeApp(firebaseConfig, activeSlot) : initializeA
 const auth = getAuth(app);
 /* كاش دائم على الجهاز: الفتحة التانية والتنقل بين الشاشات بيتقروا من الديسك بدل السيرفر.
    أي حاجة محتاجة حداثة بتستخدم getDocFromServer زي ما هي. */
-/* الكاش الدائم (IndexedDB) اتشال: كسر «المحادثة الجديدة تظهر» في guard. بيرجع لما نلاقي طريقة آمنة. */
+/* الكاش الدائم (IndexedDB) اتشال: كسر فحص «المحادثة الجديدة تظهر». بيرجع لما نلاقي طريقة آمنة. */
 const db = getFirestore(app);
 const storage = getStorage(app);
 auth.languageCode = 'ar';
@@ -89,7 +89,6 @@ auth.languageCode = 'ar';
 /* الـlistener بيموت في هدوء لو السيرفر رفض (429/resource-exhausted) والشاشة بتفضل على آخر حالة.
    listen() بتضيف error callback لكل اشتراك، وبانر «مش قادر أوصل للسيرفر» منفصل عن «مفيش نت». */
 const serverState = { down: false, lastOkAt: 0, reason: '', lastRetryAt: 0 };
-const bootedAt = Date.now();
 try { window.__dcServer = serverState; } catch (e) {}
 function hhmm(ms) {
   try { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); } catch (e) { return ''; }
@@ -128,6 +127,10 @@ function markServerOk() {
   if (serverState.down) { serverState.down = false; renderServerBanner(); }
 }
 function markServerDown(err) {
+  try {
+    const code = String((err && (err.code || err.message)) || '');
+    if (chatsOrderedOk && /failed-precondition/i.test(code)) { chatsOrderedOk = false; setTimeout(() => { try { watchChats(); } catch (e) {} }, 400); }
+  } catch (e) {}
   const code = (err && (err.code || err.message)) || 'unknown';
   serverState.reason = String(code).slice(0, 120);
   if (!serverState.down) { serverState.down = true; }
@@ -160,8 +163,6 @@ async function serverHealthCheck() {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (document.visibilityState === 'hidden') return;
     if (!me || !me.uid) return;
-    if (Date.now() - bootedAt < 30000) return;   /* مش في أول ٣٠ ثانية */
-    try { if (document.getElementById('call-screen') && !document.getElementById('call-screen').hidden) return; } catch (e) {}
     await getDocFromServer(doc(db, 'users', me.uid, 'private', 'health'));
     markServerOk();
   } catch (e) { markServerDown(e); }
@@ -2036,7 +2037,9 @@ let extraChats = [];   /* الصفحات اللي اتجابت بزر «عرض �
 async function loadMoreChats() {
   if (!chatsPageDoc) return;
   try {
-    const snap = await getDocs(query(collection(db, 'chats'), where('members', 'array-contains', me.uid), startAfter(chatsPageDoc), limit(150)));
+    const snap = await getDocs(chatsOrderedOk
+      ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), startAfter(chatsPageDoc), limit(50))
+      : query(collection(db, 'chats'), where('members', 'array-contains', me.uid), startAfter(chatsPageDoc), limit(150)));
     const have = new Set((allChats || []).map((c) => c.id));
     snap.docs.forEach((d) => { if (!have.has(d.id)) extraChats.push({ id: d.id, ...d.data() }); });
     if (snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
@@ -2046,15 +2049,27 @@ async function loadMoreChats() {
     toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
   } catch (e) { toast('مش قادر أجيب الأقدم'); }
 }
+/* متقفول لحد ما الـcomposite index (members array-contains + lastAt desc) يتعمل من الـConsole.
+   لما يتعمل: خليه true — والرجوع التلقائي هيمسك أي مشكلة. */
+let chatsOrderedOk = false;
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
-  const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
+  /* الترتيب على السيرفر بيجيب الأحدث فعلاً. لو الـcomposite index مش موجود، فايرستور بيرفض
+     وبنرجع تلقائيًا للاستعلام القديم (بدون ترتيب) عشان القايمة ماتفضلش فاضية. */
+  const q = chatsOrderedOk
+    ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), limit(50))
+    : query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
   chatsUnsub = listen(q, (snap) => {
     chatsLoaded = true;
-    try { countReads(snap.docChanges().filter((c) => !snap.metadata.fromCache).length); } catch (e) {}
+    try {
+      if (!(snap.metadata && snap.metadata.fromCache)) {
+        const fresh = snap.docChanges().filter((c) => c.type === 'added' && !c.doc.metadata.fromCache).length;
+        countReads(fresh || snap.size);
+      }
+    } catch (e) {}
     /* الترقيم ثابت على مستند مستقل: أي snapshot جديد مابيرجّعش المؤشر لورا */
     if (!chatsPageDoc && snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
-    chatsHasMore = snap.docs.length >= 150 || extraChats.length > 0;
+    chatsHasMore = snap.docs.length >= 30 || extraChats.length > 0;
     const firstPage = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const seen = new Set(firstPage.map((c) => c.id));
     allChats = firstPage.concat((extraChats || []).filter((c) => c && !seen.has(c.id)));
