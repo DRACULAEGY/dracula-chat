@@ -5194,6 +5194,211 @@ function openMsgTags() {
     });
 }
 /* ---------- دفعة ٤: ١٠ بنود ---------- */
+/* ---------- دفعة ٥: ١٠ بنود ---------- */
+function dchatPins() {
+  const t = activeChat || (allChats || [])[0];
+  if (!t) { toast('مفيش محادثات'); return; }
+  const key = 'dcPins:' + t.id;
+  const pins = DCget(key, []);
+  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const last = docs.length ? docs[docs.length - 1] : null;
+  const list = pins.map((id, i) => {
+    const d = docs.find((x) => x.id === id);
+    const txt = d ? String((d.data() || {}).text || (d.data() || {}).type || 'رسالة').slice(0, 30) : id.slice(0, 10);
+    return '<div class="prof-row"><b>' + (i + 1) + '. ' + esc(txt) + '</b><button type="button" class="btn ghost" data-unpin="' + i + '">شيل</button></div>';
+  }).join('');
+  openModal('تثبيت أكثر من رسالة',
+    '<p class="muted small">' + pins.length + ' رسالة مثبتة في المحادثة دي.</p>' +
+    '<div class="prof-card">' + (list || '<div class="prof-row"><b>مفيش</b><span>لسه مفيش رسالة مثبتة</span></div>') + '</div>',
+    last ? 'ثبّت آخر رسالة' : 'تمام', () => {
+      if (!last) { closeModal(); return; }
+      const cur = DCget(key, []);
+      if (cur.indexOf(last.id) < 0) cur.push(last.id);
+      DCset(key, cur.slice(-20));
+      dchatPins();
+    });
+  document.querySelectorAll('[data-unpin]').forEach((b) => b.addEventListener('click', () => {
+    const cur = DCget(key, []); cur.splice(Number(b.getAttribute('data-unpin')), 1); DCset(key, cur); dchatPins();
+  }));
+}
+window.__dcPinCount = () => { const t = activeChat || (allChats || [])[0]; return t ? DCget('dcPins:' + t.id, []).length : -1; };
+
+function dchatSettingsExport() {
+  const data = {};
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('dchat.') === 0) data[k] = localStorage.getItem(k); } } catch (e) {}
+  const json = JSON.stringify(data, null, 1);
+  openModal('نسخ احتياطي للإعدادات',
+    '<p class="muted small">' + Object.keys(data).length + ' إعداد · ' + json.length + ' حرف. بينزل ملف على جهازك.</p>' +
+    '<div class="prof-card"><div class="prof-row"><b>' + Object.keys(data).length + '</b><span>إعداد محفوظ</span></div></div>',
+    'نزّل الملف', () => {
+      try {
+        const blob = new Blob([json], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'dchat-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        toast('اتنزّل الملف');
+      } catch (e) { toast('التنزيل مامشيش'); }
+    });
+}
+window.__dcExportSize = () => {
+  try { let n = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('dchat.') === 0) n += (localStorage.getItem(k) || '').length; } return n; } catch (e) { return -1; }
+};
+
+function dchatCacheClean() {
+  let before = 0;
+  try { for (let i = 0; i < localStorage.length; i++) before += (localStorage.getItem(localStorage.key(i)) || '').length; } catch (e) {}
+  openModal('تنظيف الكاش',
+    '<p class="muted small">بيمسح المؤقت (ترجمات، مسودات قديمة، كاش) — مش الرسايل ولا الإعدادات.</p>' +
+    '<div class="prof-card"><div class="prof-row"><b>' + Math.round(before / 1024) + ' ك.ب</b><span>حجم البيانات المحلية دلوقتي</span></div></div>',
+    'نضّف', () => {
+      const removed = window.__dcCacheClean();
+      try { if (window.caches && caches.keys) caches.keys().then((ks) => ks.forEach((k) => caches.delete(k))).catch(() => {}); } catch (e) {}
+      toast('اتمسح ' + removed + ' مفتاح مؤقت');
+    });
+}
+window.__dcCacheClean = () => {
+  try {
+    let r = 0; const kill = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.indexOf('tr:') === 0 || k.indexOf('draft:') === 0 || k.indexOf('cache:') === 0)) kill.push(k); }
+    kill.forEach((k) => { localStorage.removeItem(k); r++; });
+    return r;
+  } catch (e) { return -1; }
+};
+
+function dchatDateDiff() {
+  openModal('مقارنة تواريخ',
+    '<label class="field"><span>من</span><input id="dd-a" type="date"></label>' +
+    '<label class="field"><span>إلى</span><input id="dd-b" type="date"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="dd-out">—</b><span>الفرق</span></div></div>',
+    'احسب', () => {
+      const a = String((document.getElementById('dd-a') || {}).value || '');
+      const b = String((document.getElementById('dd-b') || {}).value || '');
+      const out = document.getElementById('dd-out');
+      if (!a || !b) { if (out) out.textContent = 'اختار تاريخين'; return; }
+      const d1 = new Date(a + 'T00:00:00'), d2 = new Date(b + 'T00:00:00');
+      const days = Math.round(Math.abs(d2 - d1) / 86400000);
+      if (out) out.textContent = days + ' يوم (' + Math.round(days / 7) + ' أسبوع)';
+    });
+}
+
+function dchatLoan() {
+  openModal('حاسبة القسط',
+    '<label class="field"><span>المبلغ</span><input id="ln-p" type="number" value="10000"></label>' +
+    '<label class="field"><span>الفايدة السنوية %</span><input id="ln-r" type="number" value="12" step="0.1"></label>' +
+    '<label class="field"><span>عدد الشهور</span><input id="ln-n" type="number" value="12"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="ln-out">—</b><span>القسط الشهري</span></div></div>',
+    'احسب', () => {
+      const p2 = Number((document.getElementById('ln-p') || {}).value || 0);
+      const r = Number((document.getElementById('ln-r') || {}).value || 0) / 100 / 12;
+      const n = Math.max(1, Number((document.getElementById('ln-n') || {}).value || 1));
+      const out = document.getElementById('ln-out');
+      const m = r > 0 ? (p2 * r) / (1 - Math.pow(1 + r, -n)) : p2 / n;
+      if (out) out.textContent = (Math.round(m * 100) / 100) + ' في الشهر';
+    });
+}
+
+function dchatWishlist() {
+  const list = DCget('dcWish', []);
+  openModal('قائمة رغبات',
+    '<p class="muted small">' + list.length + ' حاجة في القايمة.</p>' +
+    '<label class="field"><span>حاجة عايزها</span><input id="wish-txt" type="text" maxlength="60" placeholder="اكتب حاجة"></label>' +
+    '<div class="prof-card">' + (list.length ? list.map((x, i) => '<div class="prof-row"><b>' + esc(x) + '</b><button type="button" class="btn ghost" data-wish="' + i + '">شيل</button></div>').join('') : '<div class="prof-row"><b>فاضية</b><span>مفيش حاجة</span></div>') + '</div>',
+    'ضيف', () => {
+      const v = String((document.getElementById('wish-txt') || {}).value || '').trim();
+      if (!v) { toast('اكتب حاجة'); return; }
+      const cur = DCget('dcWish', []); cur.push(v); DCset('dcWish', cur.slice(-100)); dchatWishlist();
+    });
+  document.querySelectorAll('[data-wish]').forEach((b) => b.addEventListener('click', () => {
+    const cur = DCget('dcWish', []); cur.splice(Number(b.getAttribute('data-wish')), 1); DCset('dcWish', cur); dchatWishlist();
+  }));
+}
+
+function dchatHabit() {
+  const h = DCget('dcHabit', { name: '', days: [] });
+  const today = new Date().toISOString().slice(0, 10);
+  const done = (h.days || []).indexOf(today) >= 0;
+  let streak = 0;
+  for (let i = 0; i < 400; i++) {
+    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    if ((h.days || []).indexOf(d) >= 0) streak++; else break;
+  }
+  openModal('عدّاد العادات',
+    '<label class="field"><span>العادة</span><input id="hb-name" type="text" maxlength="30" value="' + esc(h.name || '') + '" placeholder="مثال: مشي ٢٠ دقيقة"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="hb-streak">' + streak + '</b><span>أيام ورا بعض</span></div>' +
+    '<div class="prof-row"><b>' + (h.days || []).length + '</b><span>مرات من الأول</span></div>' +
+    '<div class="prof-row"><b>' + (done ? 'خلصت النهاردة' : 'لسه') + '</b><span>النهاردة</span></div></div>',
+    done ? 'شيل النهاردة' : 'خلصتها النهاردة', () => {
+      const nm = String((document.getElementById('hb-name') || {}).value || '').trim();
+      const cur = DCget('dcHabit', { name: '', days: [] });
+      cur.name = nm;
+      cur.days = cur.days || [];
+      const i = cur.days.indexOf(today);
+      if (i >= 0) cur.days.splice(i, 1); else cur.days.push(today);
+      DCset('dcHabit', cur);
+      dchatHabit();
+    });
+}
+window.__dcHabitDays = () => DCget('dcHabit', { days: [] }).days.length;
+
+function dchatChatSummary() {
+  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  let mine = 0, media = 0; const days = {};
+  docs.forEach((d) => {
+    const m = d.data() || {};
+    if (m.from === me.uid) mine++;
+    if (m.file || m.type === 'file' || m.type === 'image') media++;
+    try { const dt2 = m.ts && m.ts.toDate ? m.ts.toDate() : null; if (dt2) days[dt2.toISOString().slice(0, 10)] = 1; } catch (e) {}
+  });
+  openModal('ملخص المحادثة',
+    '<div class="prof-card"><div class="prof-row"><b>' + docs.length + '</b><span>رسالة محمّلة</span></div>' +
+    '<div class="prof-row"><b>' + mine + '</b><span>منهم منك</span></div>' +
+    '<div class="prof-row"><b>' + media + '</b><span>وسائط</span></div>' +
+    '<div class="prof-row"><b>' + Object.keys(days).length + '</b><span>أيام فيها كلام</span></div></div>');
+}
+
+function dchatTopWords() {
+  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const stop = { 'في': 1, 'من': 1, 'على': 1, 'ان': 1, 'أن': 1, 'هو': 1, 'هي': 1, 'انا': 1, 'أنا': 1, 'انت': 1, 'إنت': 1, 'ما': 1, 'لا': 1, 'و': 1 };
+  const freq = {};
+  docs.forEach((d) => {
+    const t = String(((d.data() || {}).text) || '');
+    t.split(/\s+/).forEach((w) => {
+      const x = w.replace(/[^\u0600-\u06FFA-Za-z0-9]/g, '');
+      if (x.length < 3 || stop[x]) return;
+      freq[x] = (freq[x] || 0) + 1;
+    });
+  });
+  const top = Object.keys(freq).sort((a, b) => freq[b] - freq[a]).slice(0, 8);
+  openModal('عدّاد الكلمات المفتاحية',
+    '<p class="muted small">أكتر كلمات بتتكرر في الرسايل المحمّلة.</p>' +
+    '<div class="prof-card">' + (top.length ? top.map((w) => '<div class="prof-row"><b>' + freq[w] + '</b><span>' + esc(w) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش كلام كفاية</span></div>') + '</div>');
+}
+
+function dchatExportText() {
+  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const lines = docs.map((d) => {
+    const m = d.data() || {};
+    let when = '';
+    try { when = m.ts && m.ts.toDate ? m.ts.toDate().toLocaleString('ar-EG-u-nu-latn') : ''; } catch (e) {}
+    return '[' + when + '] ' + (m.from === me.uid ? 'أنا' : 'الطرف التاني') + ': ' + String(m.text || m.type || '');
+  });
+  const txt = lines.join('\n');
+  openModal('تصدير المحادثة نص',
+    '<p class="muted small">' + lines.length + ' رسالة · ' + txt.length + ' حرف.</p>',
+    'نزّل الملف', () => {
+      try {
+        const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'chat-' + new Date().toISOString().slice(0, 10) + '.txt';
+        document.body.appendChild(a); a.click(); a.remove();
+        toast('اتنزّل الملف');
+      } catch (e) { toast('التنزيل مامشيش'); }
+    });
+}
+window.__dcExportLines = () => ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
+
 function dchatStoryAudience() {
   const list = DCget('dcStoryAudience', null);
   const people = (allChats || []).slice(0, 12).map((c) => ({ id: (c.members || []).find((u) => u !== me.uid) || c.id, n: c.name || 'محادثة' })).filter((x) => x.id);
@@ -13798,6 +14003,16 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ألبومات ذكية', s: (() => { const n = smartAlbums().length; return n ? (n + ' ألبوم بالشهر') : 'مفيش وسائط محمّلة'; })(), go: () => openSmartAlbums() },
       { t: 'الرسائل المحفوظة', s: (starredIds.size || 0) + ' رسالة', go: () => openSavedList() },
       { t: 'بطاقة تعريف تفاعلية', s: 'اسمك ورقمك وأزرار سريعة', go: () => openProfileCard() },
+      { t: 'تثبيت أكثر من رسالة', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcPins:' + t.id, []).length : 0; return n ? (n + ' رسالة مثبتة') : 'مفيش'; })(), go: () => dchatPins() },
+      { t: 'نسخ احتياطي للإعدادات', s: 'ملف JSON بينزل على جهازك', go: () => dchatSettingsExport() },
+      { t: 'تنظيف الكاش', s: 'بيمسح المؤقت بس', go: () => dchatCacheClean() },
+      { t: 'مقارنة تواريخ', s: 'الفرق بالأيام والأسابيع', go: () => dchatDateDiff() },
+      { t: 'حاسبة القسط', s: 'القسط الشهري', go: () => dchatLoan() },
+      { t: 'قائمة رغبات', s: (() => { const n = DCget('dcWish', []).length; return n ? (n + ' حاجة') : 'فاضية'; })(), go: () => dchatWishlist() },
+      { t: 'عدّاد العادات', s: (() => { const h = DCget('dcHabit', { days: [] }); return (h.name || 'مفيش عادة') + ' · ' + (h.days || []).length + ' مرة'; })(), go: () => dchatHabit() },
+      { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
+      { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
+      { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
       { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
       { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
       { t: 'خلفية مموّهة', s: DCget('dcBlurBg', false) ? 'مفعّلة' : 'مقفولة', go: () => dchatBlurBg() },
