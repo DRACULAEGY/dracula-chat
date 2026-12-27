@@ -460,7 +460,7 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
-const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false, dataAlert: 0 };
+const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false, dataAlert: 0, franco: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
 function uxSave() { try { localStorage.setItem('dchat.ux', JSON.stringify(ux)); } catch (e) {} }
 const BUBBLE_PRESETS = [
@@ -5466,6 +5466,44 @@ function dchatAdminLog() {
       : '<div class="prof-row"><b>مفيش</b><span>لسه مفيش أفعال إدارية</span></div>') + '</div>');
 }
 
+/* ٤أ) كتابة عربية بالفرنكو — تحويل الكلمات الشائعة والأرقام قبل الإرسال */
+const DC_FRANCO_WORDS = {
+  '7abiby': 'حبيبي', '7abibi': 'حبيبي', 'shokran': 'شكرًا', 'ezayak': 'إزيك', 'ezayek': 'إزيك',
+  'kwayes': 'كويس', '3amel': 'عامل', 'eh': 'إيه', 'ana': 'أنا', 'enta': 'إنت', 'ya': 'يا',
+  'we': 'و', 'mesh': 'مش', 'keda': 'كده', 'kedah': 'كده', 'bokra': 'بكرة', 'enharda': 'النهاردة',
+};
+const DC_FRANCO_DIGITS = { '2': 'ء', '3': 'ع', '5': 'خ', '6': 'ط', '7': 'ح', '9': 'ص' };
+function dcFrancoWord(w) {
+  const k = String(w || '').toLowerCase();
+  if (!k) return null;
+  if (DC_FRANCO_WORDS[k]) return DC_FRANCO_WORDS[k];
+  if (!/[235679]/.test(k)) return null;
+  let out = '', hit = false;
+  for (const ch of k) { if (DC_FRANCO_DIGITS[ch]) { out += DC_FRANCO_DIGITS[ch]; hit = true; } else out += ch; }
+  return hit ? out : null;
+}
+function dcFrancoText(t) {
+  return String(t || '').split(' ').map((w) => {
+    const core = w.replace(/[.,!?؛،]+$/, '');
+    const tail = w.slice(core.length);
+    const conv = dcFrancoWord(core);
+    return (conv || core) + tail;
+  }).join(' ');
+}
+window.__dcFrancoWord = dcFrancoWord;
+window.__dcFrancoText = dcFrancoText;
+(function wireFranco() {
+  const inp = document.getElementById('msg-input');
+  if (!inp) return;
+  inp.addEventListener('input', () => {
+    if (!ux || !ux.franco) return;
+    const v = inp.value;
+    if (!/[235679]/.test(v)) return;
+    const out = dcFrancoText(v);
+    if (out !== v) { inp.value = out; try { inp.setSelectionRange(out.length, out.length); } catch (e) {} }
+  });
+})();
+
 /* ٤ب) نسخة تابلت وسطح مكتب — على الشاشات العريضة القايمة والرسايل بتقف عند عرض مقروء */
 function dchatApplyTablet() {
   const wide = window.innerWidth >= 900;
@@ -6207,6 +6245,15 @@ async function openChat(chatId, peerUid, label, meta) {
       ? Object.keys(c.reads || {}).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number((c.reads || {})[u] || 0)), 0)
       : (c.reads || {})[peerUid] || 0;
     renderTicks();
+    /* قناة إعلان فقط: غير المشرفين مابيشوفوش شريط الكتابة */
+    try {
+      const adm = Array.isArray(c.admins) ? c.admins : [];
+      const canPost = !c.announceOnly || adm.indexOf(me.uid) >= 0 || c.createdBy === me.uid;
+      const comp = document.getElementById('composer');
+      if (comp) comp.hidden = !canPost;
+      const note = document.getElementById('announce-note');
+      if (note) note.hidden = canPost;
+    } catch (e) {}
     const pin = c.pinnedMessage;
     if (pin && pin.text) {
       $('#pinned-text').textContent = pin.text.slice(0, 120);
@@ -6216,6 +6263,12 @@ async function openChat(chatId, peerUid, label, meta) {
   try { const d = localStorage.getItem('draft:' + chatId); if (d) $('#msg-input').value = d; else $('#msg-input').value = ''; } catch (e) {}
   setTimeout(() => { try { autoGrowComposer(); } catch (e) {} }, 80);
   replyTo = null; $('#reply-bar').hidden = true;
+  try {
+    const comp0 = document.getElementById('composer');
+    if (comp0) comp0.hidden = false;
+    const note0 = document.getElementById('announce-note');
+    if (note0) note0.hidden = true;
+  } catch (e) {}
   subscribeMessages(chatId);
   try { renderLocalPins(); } catch (e) {}
   setPresence(true);
@@ -14242,6 +14295,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إحصاءات المحادثة', s: 'عدد الرسايل والوسائط', go: () => tgChatStats() },
       { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
+      { t: 'كتابة عربية بالفرنكو', s: ux.franco ? 'مفعّلة — 7abiby بتتحول حبيبي' : 'مقفولة', go: () => { toggleUx('franco', 'كتابة الفرنكو'); tgRenderSettings(); } },
+      { t: 'نسخة تابلت وسطح مكتب', s: (window.innerWidth >= 900 ? 'شغالة على الشاشة دي' : 'بتشتغل لوحدها فوق ٩٠٠ بكسل'), go: () => modal('نسخة تابلت وسطح مكتب', '<p class="muted small">على الشاشات العريضة (٩٠٠ بكسل وأكتر) قايمة المحادثات بتقف عند عرض مقروء وبتتوسّط لوحدها. مفيش إعداد تظبطه.</p>') },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },
       { t: 'تقليل الحركة', s: ux.reduceMotion ? 'مفعّل — من غير أنيميشن' : 'مقفول', go: () => { toggleUx('reduceMotion', 'تقليل الحركة'); try { applyReduceMotion(); } catch (e) {} } },
