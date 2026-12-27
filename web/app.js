@@ -5144,16 +5144,20 @@ function openAgeCalc() {
       out.textContent = Math.floor(days / 365) + ' سنة و ' + (days % 365) + ' يوم (' + days + ' يوم)';
     });
 }
-function openShortcuts() {
-  const rows2 = [
-    ['Esc', 'يقفل أي نافذة مفتوحة'],
-    ['Ctrl + F', 'بحث في المحادثة'],
-    ['↑', 'تعديل آخر رسالة بعتها'],
-    ['Ctrl + Enter', 'إرسال بدون ما تسيب الخانة'],
-    ['Shift + Enter', 'سطر جديد'],
-  ];
-  openModal('اختصارات لوحة المفاتيح',
-    '<div class="prof-card">' + rows2.map((r) => '<div class="prof-row"><b dir="ltr">' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span></div>').join('') + '</div>');
+function openBillSplit() {
+  openModal('تقسيم الفاتورة',
+    '<p class="muted small">اكتب المبلغ وعدد الناس ويطلعلك نصيب كل واحد.</p>' +
+    '<label class="field"><span>المبلغ</span><input id="bill-total" type="number" min="0" step="0.01" placeholder="0"></label>' +
+    '<label class="field"><span>عدد الناس</span><input id="bill-people" type="number" min="1" step="1" value="2"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="bill-out">—</b><span>نصيب كل واحد</span></div></div>',
+    'احسب', () => {
+      const t = Number((document.getElementById('bill-total') || {}).value || 0);
+      const n = Math.max(1, Number((document.getElementById('bill-people') || {}).value || 1));
+      const out = document.getElementById('bill-out');
+      if (!out) return;
+      if (!t || t <= 0) { out.textContent = 'اكتب مبلغ'; return; }
+      out.textContent = (Math.round((t / n) * 100) / 100) + ' لكل واحد (من ' + t + ' على ' + n + ')';
+    });
 }
 function openStorageState() {
   let bytes = 0; const rows2 = [];
@@ -13423,7 +13427,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'قائمة مهام سريعة', s: (() => { const l = DCget('dcTasks', []); const d = l.filter((x) => x && x.done).length; return l.length ? (l.length + ' مهمة · ' + d + ' خلصت') : 'مفيش مهام'; })(), go: () => openQuickTasks() },
       { t: 'ملاحظة سريعة', s: (() => { const n = DCget('dcNote', ''); return n ? String(n).slice(0, 30) : 'فاضية'; })(), go: () => openQuickNote() },
       { t: 'حاسبة العمر', s: 'بالسنين والأيام', go: () => openAgeCalc() },
-      { t: 'اختصارات لوحة المفاتيح', s: '٥ اختصارات', go: () => openShortcuts() },
+      { t: 'تقسيم الفاتورة', s: 'المبلغ على عدد الناس', go: () => openBillSplit() },
       { t: 'حالة التخزين', s: (() => { try { return Math.round(localStorage.length) + ' مفتاح على الجهاز'; } catch (e) { return '—'; } })(), go: () => openStorageState() },
       { t: 'محادثات الأولوية', s: (() => { const n = DCget('dcPriority', []).length; return n ? (n + ' محادثة فوق القائمة') : 'مفيش محادثة أولوية'; })(), go: () => openPriorityChats() },
     ];
