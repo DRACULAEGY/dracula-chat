@@ -3649,7 +3649,7 @@ function selectedDocs() {
 function selectedTexts() {
   return selectedDocs().map((d) => String(d.data().text || '').slice(0, 1000)).filter(Boolean);
 }
-async function forwardTexts(texts) {
+async function forwardTexts(texts, counts) {
   const others = (allChats || []).filter((c) => c.id !== (activeChat && activeChat.id));
   if (!others.length) return toast('مفيش محادثة تانية تحوّل عليها');
   if (!texts.length) return toast('مفيش نص يتحوّل');
@@ -3688,8 +3688,8 @@ async function forwardTexts(texts) {
     try {
       /* الرسايل كلها في دفعة واحدة بدل await لكل واحدة */
       const batch = writeBatch(db);
-      for (const t of texts) {
-        batch.set(doc(collection(db, 'chats', cid, 'messages')), { from: me.uid, type: 'text', forwarded: true, fwdCount: 1, text: t, ts: serverTimestamp() });
+      for (let i = 0; i < texts.length; i++) {
+        batch.set(doc(collection(db, 'chats', cid, 'messages')), { from: me.uid, type: 'text', forwarded: true, fwdCount: (Number((counts || [])[i]) || 0) + 1, text: texts[i], ts: serverTimestamp() });
       }
       await batch.commit();
       if (peer) await touchChat(cid, peer, { lastMessage: '↪︎ ' + texts[0].slice(0, 60), unread: { [peer]: increment(1) } });
@@ -5439,8 +5439,10 @@ function dcAdminLogAdd(action) {
 }
 window.__dcAdminLogAdd = (a) => { dcAdminLogAdd(a); return DCget('dcAdminLog', []).length; };
 window.__dcAdminLogCount = () => DCget('dcAdminLog', []).length;
+function dcHiddenLog() { return (DCget('dcAdminLog', []) || []).filter((e) => String((e && e.a) || '').indexOf('إخفاء') === 0); }
+window.__dcHiddenLogCount = () => dcHiddenLog().length;
 function dchatAdminLog() {
-  const log = DCget('dcAdminLog', []);
+  const log = dcHiddenLog();
   openModal('سجل إخفاء المحادثات',
     '<p class="muted small">' + log.length + ' فعل إداري على الجهاز ده.</p>' +
     '<div class="prof-card">' + (log.length
@@ -6329,7 +6331,9 @@ if ($('#sel-quote')) $('#sel-quote').addEventListener('click', () => {
 });
 
 if ($('#sel-forward')) $('#sel-forward').addEventListener('click', async () => {
+  /* ملاحظة: forwardTexts بياخد عدّادات السلسلة عشان «محوّلة كتير» توصل ٣ من التحديد المتعدد كمان */
   const texts = selectedTexts();
+  const counts = selectedDocs().map((d) => Number((d.data() || {}).fwdCount) || 0);
   if (!texts.length) return toast('مفيش رسالة نصية في اللي اخترته');
   await forwardTexts(texts);
 });
@@ -14258,7 +14262,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
       { t: 'محرر ثيمات', s: (() => { const a = (uiPrefs && uiPrefs.accent) || ''; return a ? ('اللون ' + a) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
-      { t: 'سجل إخفاء المحادثات', s: (() => { const n = DCget('dcAdminLog', []).length; return n ? (n + ' محادثة اتخفت من هنا') : 'مفيش محادثات مخفية'; })(), go: () => dchatAdminLog() },
+      { t: 'سجل إخفاء المحادثات', s: (() => { const n = dcHiddenLog().length; return n ? (n + ' محادثة اتخفت من هنا') : 'مفيش محادثات مخفية'; })(), go: () => dchatAdminLog() },
       { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
       { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
       { t: 'خلفية مموّهة', s: DCget('dcBlurBg', false) ? 'مفعّلة' : 'مقفولة', go: () => dchatBlurBg() },
