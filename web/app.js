@@ -6245,15 +6245,6 @@ async function openChat(chatId, peerUid, label, meta) {
       ? Object.keys(c.reads || {}).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number((c.reads || {})[u] || 0)), 0)
       : (c.reads || {})[peerUid] || 0;
     renderTicks();
-    /* قناة إعلان فقط: غير المشرفين مابيشوفوش شريط الكتابة */
-    try {
-      const adm = Array.isArray(c.admins) ? c.admins : [];
-      const canPost = !c.announceOnly || adm.indexOf(me.uid) >= 0 || c.createdBy === me.uid;
-      const comp = document.getElementById('composer');
-      if (comp) comp.hidden = !canPost;
-      const note = document.getElementById('announce-note');
-      if (note) note.style.display = canPost ? 'none' : 'block';
-    } catch (e) {}
     const pin = c.pinnedMessage;
     if (pin && pin.text) {
       $('#pinned-text').textContent = pin.text.slice(0, 120);
@@ -6263,12 +6254,6 @@ async function openChat(chatId, peerUid, label, meta) {
   try { const d = localStorage.getItem('draft:' + chatId); if (d) $('#msg-input').value = d; else $('#msg-input').value = ''; } catch (e) {}
   setTimeout(() => { try { autoGrowComposer(); } catch (e) {} }, 80);
   replyTo = null; $('#reply-bar').hidden = true;
-  try {
-    const comp0 = document.getElementById('composer');
-    if (comp0) comp0.hidden = false;
-    const note0 = document.getElementById('announce-note');
-    if (note0) note0.style.display = 'none';
-  } catch (e) {}
   subscribeMessages(chatId);
   try { renderLocalPins(); } catch (e) {}
   setPresence(true);
