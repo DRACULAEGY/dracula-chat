@@ -121,9 +121,13 @@ def sc_batch(profile):
         r = row(c, 'مؤقت التركيز')
         t2 = str(modal_text(c))
         ok_modal(c)
-        f2 = c.ev("(()=>{try{const f=JSON.parse(localStorage.getItem('dcFocus')||'null');return !!(f&&f.until>Date.now())}catch(e){return false}})()")
-        chk['مؤقت التركيز: اشتغل'] = (r == 'OK') and ('مؤقت التركيز' in t2) and f2 is True
+        f2 = c.ev("(()=>{try{const f=JSON.parse(localStorage.getItem('dcFocus')||'null');const u=JSON.parse(localStorage.getItem('dchat.ux')||'{}');return !!(f&&f.until>Date.now())&&u.muteAll===true}catch(e){return false}})()")
         close_modal(c)
+        r = row(c, 'مؤقت التركيز')
+        ok_modal(c)
+        f2b = c.ev("(()=>{try{const u=JSON.parse(localStorage.getItem('dchat.ux')||'{}');return u.muteAll===false}catch(e){return false}})()")
+        close_modal(c)
+        chk['مؤقت التركيز: بيكتم الكل ويرجّعه'] = (r == 'OK') and f2 is True and f2b is True
 
         # ٣) سجل اليوم
         r = row(c, 'سجل اليوم')
@@ -137,7 +141,7 @@ def sc_batch(profile):
         c.ev("(()=>{const i=document.getElementById('anon-txt');if(!i)return 0;i.value='اقتراح تجربة';return 1})()")
         ok_modal(c)
         after = str(modal_text(c))
-        chk['صندوق مجهول: اتسجل اقتراح'] = (r == 'OK') and ('1 اقتراح' in after)
+        chk['صندوق مجهول: محلي ومفيش وعد بإرسال'] = (r == 'OK') and ('1 اقتراح' in after) and ('مفيش إرسال' in after)
         close_modal(c)
 
         # ٥) شكاوى برقم تذكرة
@@ -167,8 +171,9 @@ def sc_batch(profile):
         chk['إعدادات المحادثة: كتم + لون'] = (r == 'OK') and ('كتم إشعارات المحادثة' in t8) and has_accent
         c.ev("(()=>{const m=document.getElementById('chat-mute');if(m)m.checked=true;return 1})()")
         ok_modal(c)
-        saved = c.ev("(()=>{try{const ks=Object.keys(localStorage).filter(k=>k.indexOf('dcChatCfg:')===0);for(const k of ks){const v=JSON.parse(localStorage.getItem(k)||'{}');if(v&&v.mute===true)return true}return false}catch(e){return false}})()")
-        chk['إعدادات المحادثة: اتحفظت'] = saved is True
+        saved = c.ev("(()=>{try{const ks=Object.keys(localStorage).filter(k=>k.indexOf('dcChatCfg:')===0);for(const k of ks){const v=JSON.parse(localStorage.getItem(k)||'{}');if(v&&v.mute===true)return k}return ''}catch(e){return ''}})()")
+        muted_off = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dcChatCfg:')===0);const id=k?k.split(':')[1]:'';return typeof window.__dcShouldNotify==='function'?window.__dcShouldNotify(id):'NOFN'}catch(e){return 'ERR'}})()")
+        chk['كتم المحادثة: بيمنع الإشعار فعلًا'] = (saved != '') and (muted_off is False)
         close_modal(c)
 
         # ٩) ألبومات ذكية
@@ -190,13 +195,36 @@ def sc_batch(profile):
         chk['بطاقة تعريف: ٣ أزرار'] = (r == 'OK') and btns is True
         close_modal(c)
 
+        # ٢٠) خطوط عربية
+        r = row(c, 'خطوط عربية')
+        t20 = str(modal_text(c))
+        c.ev("(()=>{const b=document.querySelector('[data-font=cairo]');if(b)b.click();return 1})()")
+        c.pump(1)
+        ft = c.ev("(()=>{try{return localStorage.getItem('dcFont')||''}catch(e){return ''}})()")
+        chk['خطوط عربية: اتغير الخط'] = (r == 'OK') and ('خط' in t20) and (str(ft).strip('"') == 'cairo')
+        close_modal(c)
+
+        # ٢١) دردشة ذاتية
+        r = row(c, 'دردشة ذاتية')
+        t21 = str(modal_text(c))
+        chk['دردشة ذاتية: بتفتح'] = (r == 'OK') and ('محادثة مع نفسك' in t21)
+        close_modal(c)
+
+        # ٢٢) وضع القيادة الآمنة
+        r = row(c, 'وضع القيادة الآمنة')
+        t22 = str(modal_text(c))
+        n22 = c.ev("(()=>{const a=document.getElementById('drive-call'),b=document.getElementById('drive-reply'),d=document.getElementById('drive-home');return !!(a&&b&&d)})()")
+        chk['وضع القيادة: ٣ أزرار كبيرة'] = (r == 'OK') and n22 is True
+        close_modal(c)
+
         # ١٤) منبه يومي
         r = row(c, 'منبه يومي')
         t14 = str(modal_text(c))
         ok_modal(c)
         rm = c.ev("(()=>{try{const v=JSON.parse(localStorage.getItem('dcReminder')||'null');return !!(v&&v.on)}catch(e){return false}})()")
-        chk['منبه يومي: اتحفظ'] = (r == 'OK') and ('منبه يومي' in t14) and rm is True
         close_modal(c)
+        fired = c.ev("(()=>{try{const now=new Date();const t=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');const r=JSON.parse(localStorage.getItem('dcReminder')||'{}');r.time=t;r.lastFired='';localStorage.setItem('dcReminder',JSON.stringify(r));if(typeof window.__dcCheckReminder==='function')window.__dcCheckReminder();const after=JSON.parse(localStorage.getItem('dcReminder')||'{}');return after.lastFired===now.toISOString().slice(0,10)}catch(e){return 'ERR'}})()")
+        chk['منبه يومي: بيطلع إشعار فعلًا'] = (r == 'OK') and ('منبه يومي' in t14) and rm is True and (fired is True)
 
         # ١٥) قائمة مهام
         r = row(c, 'قائمة مهام سريعة')
@@ -246,6 +274,23 @@ def sc_batch(profile):
         close_modal(c)
     finally:
         p.kill()
+    try:
+        import sa
+        uid = creds[PHONE]['uid']
+        d = sa.api(sa.FS + '/users/' + uid + '/private/feedback')
+        tickets = ((d.get('fields') or {}).get('tickets') or {}).get('arrayValue', {}).get('values', [])
+        chk['شكاوى: اتكتبت على السيرفر'] = len(tickets) >= 1
+    except Exception:
+        chk['شكاوى: اتكتبت على السيرفر'] = False
+    try:
+        src = open('/home/sandbox/dc/web/app.js', encoding='utf-8').read()
+        i_guard = src.index('if (childState().on && !_childC && chatId)')
+        i_last = src.index("localStorage.setItem('dcLastChat'", i_guard)
+        chk['آخر محادثة بتتسجل بعد فحص الأطفال'] = i_last > i_guard
+        chk['حد تحميل المحادثات ٥٠'] = 'chatsHasMore = snap.docs.length >= 50' in src
+    except Exception:
+        chk['آخر محادثة بتتسجل بعد فحص الأطفال'] = False
+        chk['حد تحميل المحادثات ٥٠'] = False
     return chk
 
 
