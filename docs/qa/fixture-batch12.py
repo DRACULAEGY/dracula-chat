@@ -195,6 +195,70 @@ def sc_batch(profile):
         chk['بطاقة تعريف: ٣ أزرار'] = (r == 'OK') and btns is True
         close_modal(c)
 
+        # ٣٠) ستوري لأشخاص مختارين
+        r = row(c, 'ستوري لأشخاص مختارين')
+        c.ev("(()=>{const b=document.querySelector('[data-aud]');if(b)b.click();return 1})()")
+        c.pump(1)
+        aud = c.ev("(()=>{try{const a=JSON.parse(localStorage.getItem('dcStoryAudience')||'null');return Array.isArray(a)?a.length:0}catch(e){return -1}})()")
+        vis = c.ev("(()=>{try{return typeof window.__dcStoryVisible==='function'?window.__dcStoryVisible('zzz_not_listed'):'NOFN'}catch(e){return 'ERR'}})()")
+        chk['ستوري مختارين: غير المختار مابيشوفش'] = (r == 'OK') and (aud == 1) and (vis is False)
+        close_modal(c)
+
+        # ٣١) قائمة حضور
+        r = row(c, 'قائمة حضور اختيارية')
+        c.ev("(()=>{const i=document.getElementById('att-name');if(!i)return 0;i.value='محمد';return 1})()")
+        ok_modal(c)
+        att = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dcAttend:')===0);return k?JSON.parse(localStorage.getItem(k)).length:0}catch(e){return -1}})()")
+        chk['قائمة حضور: الاسم اتضاف'] = (r == 'OK') and (att == 1)
+        close_modal(c)
+
+        # ٣٢) خلفية مموّهة
+        r = row(c, 'خلفية مموّهة')
+        c.pump(1)
+        bf = c.ev("(()=>{const m=document.getElementById('messages');return m?String(m.style.backdropFilter||''):''})()")
+        chk['خلفية مموّهة: التأثير اتطبق'] = (r == 'OK') and ('blur' in str(bf))
+        go_settings(c)
+
+        # ٣٣) عدّاد صداقة
+        r = row(c, 'عدّاد صداقة')
+        d33 = c.ev("(()=>{const e=document.getElementById('fr-days');return e?e.textContent.trim():''})()")
+        chk['عدّاد صداقة: بيعرض أيام ووسائط'] = (r == 'OK') and (d33 != '')
+        close_modal(c)
+
+        # ٣٤) نص مخفي
+        sp = c.ev("(()=>{try{return typeof window.__dcSpoiler==='function'?String(window.__dcSpoiler('ده ||سر|| مخفي')).indexOf('dc-spoiler')>=0:'NOFN'}catch(e){return 'ERR'}})()")
+        chk['نص مخفي: بيتغطى'] = sp is True
+
+        # ٣٥) جودة HD
+        r = row(c, 'جودة HD')
+        c.pump(1)
+        q = c.ev("(()=>{try{return window.__dcImgQuality()}catch(e){return -1}})()")
+        chk['جودة HD: الجودة اتغيرت'] = (r == 'OK') and (q == 0.92)
+        go_settings(c)
+
+
+        # ٣٧) اسم مستعار
+        r = row(c, 'اسم مستعار')
+        c.ev("(()=>{const i=document.getElementById('nick-in');if(!i)return 0;i.value='أحمد';return 1})()")
+        ok_modal(c)
+        nk = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dcNick:')===0);return k?JSON.parse(localStorage.getItem(k)):''}catch(e){return ''}})()")
+        chk['اسم مستعار: اتحفظ'] = (r == 'OK') and (nk == 'أحمد')
+        close_modal(c)
+
+        # ٣٨) تحويل وحدات
+        r = row(c, 'تحويل وحدات')
+        ok_modal(c)
+        u = c.ev("(()=>{const e=document.getElementById('u-out');return e?e.textContent.trim():''})()")
+        chk['تحويل وحدات: ١ متر = ٣.٢٨١ قدم'] = (r == 'OK') and (u == '3.281')
+        close_modal(c)
+
+        # ٣٩) حاسبة النسبة
+        r = row(c, 'حاسبة النسبة')
+        ok_modal(c)
+        pc = c.ev("(()=>{const e=document.getElementById('pc-out');return e?e.textContent.trim():''})()")
+        chk['حاسبة النسبة: ١٥٪ من ٢٠٠ = ٣٠'] = (r == 'OK') and (pc == '30')
+        close_modal(c)
+
         # ٢٣) كلمة مرور للمحادثة
         r = row(c, 'كلمة مرور للمحادثة')
         t23 = str(modal_text(c))
