@@ -324,3 +324,14 @@ md5 لـ app.js على اللايف = `d58b2de0b66ad72595628305abde48be` (نفس
 - **أذكار وأدعية** — صف «أذكار وأدعية» بيفتح القايمة، والضغط على ذكر بيزود العدّاد ويحفظه. الأثر: `dchat.azkar[0] == 1` والليبل «1/33». (البند الأصلي «أدوات دينية (أذكار/عمرة)» أوسع من كده — المحسوب هو الأذكار بس.)
 
 **مش محسوب:** «فلاتر بحث» — المودال بيفتح وفيه `sf-from/sf-to/sf-peer/sf-kind`، بس بعد التطبيق زرار الفلتر مابيتحولش لـ«فلتر ✓» في القياس. محتاج تشخيص قبل ما يتحسب.
+
+## إصلاح CSP (28 ديسمبر، v476 / 8c4af217) — ٥ مسارات كانت مقفولة + الفرنكو اتعدّل
+- **CSP**: اتضاف لـ`connect-src`: `https://script.google.com https://script.googleusercontent.com https://*.googleusercontent.com https://*.workers.dev https://api.microlink.io https://translate.googleapis.com data: blob:`. السبب الحقيقي في قفل الإشعار: Apps Script بيردّ بـredirect على `script.googleusercontent.com`، فالـCSP كان بيقفل الطلب بعد الـredirect (والتقرير كان بيسمي الـURL الأصلي).
+- **القياس** (`fixture-csp.py`، ٩/٩ مرتين على v476):
+  - إشعار: `fetch` لـ`PUSH_WORKER_URL` رجع `type` مش `error` (قبل كده كان `TypeError: Failed to fetch` + انتهاك `connect-src`).
+  - TURN: طلب لـ`dchat-turn…workers.dev` رجع رد.
+  - معاينة اللينك: طلب microlink رجع رد (`type: cors`, status>0) — الخدمة ردّت 429 «حد يومي» فمش قادر أثبت الكارت نفسه النهاردة، بس المسار مش مقفول.
+  - ترجمة: `translate.googleapis.com` رجع رد فيه JSON.
+  - موجات الصوت: `fetch` لـ`data:audio/…` نجح.
+  - **صفر انتهاكات CSP** مسجّلة من `securitypolicyviolation` خلال كل ده.
+- **الفرنكو اتعدّل**: التحويل بقى بيحصل بس لما الكلمة تخلص بمسافة، وبس لو الكلمة لاتيني+أرقام فرنكو، فيها حرف علة، ومفيهاش 0/1/4/8. اتضاف تراجع بـCtrl+Z و`__dcFrancoUndo`. القياس: «7abiby » → «حبيبي »، «2026 » زي ما هي، «mp3 » زي ما هي، والتراجع رجّع «7abiby ».
