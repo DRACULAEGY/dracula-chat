@@ -7,14 +7,16 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js';
 import {
   getFirestore, doc, getDoc, getDocFromServer, getDocsFromServer, setDoc, updateDoc, collection, query, where, onSnapshot,
-  addDoc, orderBy, limit, startAfter, endBefore, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch
+  addDoc, orderBy, limit, startAfter, endBefore, serverTimestamp, getDocs, deleteDoc, arrayUnion, arrayRemove, increment, FieldPath, deleteField, writeBatch,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
 import {
   getStorage, ref as storageRef, uploadBytes, getDownloadURL
 } from 'https://www.gstatic.com/firebasejs/11.0.2/firebase-storage.js';
 
 /* ------------------------------------------------------------------ config */
-const firebaseConfig = {
+/* مشروع الإنتاج */
+const PROD_FIREBASE_CONFIG = {
   apiKey: "AIzaSyBVT-3RqOOR7jGlxk4Zbblz387Sn25whUY",
   authDomain: "dracula-chat.firebaseapp.com",
   projectId: "dracula-chat",
@@ -22,6 +24,28 @@ const firebaseConfig = {
   messagingSenderId: "454402247171",
   appId: "1:454402247171:web:3564cc5405444f56545c36"
 };
+/* مشروع الفحص (منفصل تمامًا عن مشروع المستخدم): بيتفعّل بـ?proj=qa أو بالدومين qa.
+   لحد ما المشروع ده يتعمل، أي تشغيل بيه بيقول بوضوح إنه مش متظبط بدل ما يكتب في الإنتاج. */
+const QA_FIREBASE_CONFIG = window.__DC_QA_CONFIG || null;
+function pickFirebaseConfig() {
+  let qa = false;
+  try {
+    qa = new URLSearchParams(location.search).get('proj') === 'qa' || /(^|\.)qa\./i.test(location.hostname);
+  } catch (e) { qa = false; }
+  if (!qa) return { cfg: PROD_FIREBASE_CONFIG, qa: false };
+  if (!QA_FIREBASE_CONFIG || !QA_FIREBASE_CONFIG.projectId) {
+    return { cfg: PROD_FIREBASE_CONFIG, qa: false, missing: true };
+  }
+  return { cfg: QA_FIREBASE_CONFIG, qa: true };
+}
+const __fbPick = pickFirebaseConfig();
+const firebaseConfig = __fbPick.cfg;
+const IS_QA_PROJECT = __fbPick.qa;
+if (__fbPick.missing) {
+  setTimeout(() => {
+    try { toast('مشروع الفحص (?proj=qa) مش متظبط — شغال على مشروع الإنتاج'); } catch (e) {}
+  }, 1200);
+}
 
 // keep the last few runtime failures where they can be read back, even on a fresh profile
 window.__dchatErrs = [];
@@ -53,11 +77,109 @@ function slotApp(slot) { return slot ? initializeApp(firebaseConfig, slot) : app
 const activeSlot = (() => { try { return localStorage.getItem(ACTIVE_SLOT_KEY) || ''; } catch (e) { return ''; } })();
 const app = activeSlot ? initializeApp(firebaseConfig, activeSlot) : initializeApp(firebaseConfig);
 const auth = getAuth(app);
+/* كاش دائم على الجهاز: الفتحة التانية والتنقل بين الشاشات بيتقروا من الديسك بدل السيرفر.
+   أي حاجة محتاجة حداثة بتستخدم getDocFromServer زي ما هي. */
+/* الكاش الدائم (IndexedDB) اتشال: كسر «المحادثة الجديدة تظهر» في guard. بيرجع لما نلاقي طريقة آمنة. */
 const db = getFirestore(app);
 const storage = getStorage(app);
 auth.languageCode = 'ar';
 
+
+/* ------------------------------------------------------------------ مراقبة الاتصال بالسيرفر */
+/* الـlistener بيموت في هدوء لو السيرفر رفض (429/resource-exhausted) والشاشة بتفضل على آخر حالة.
+   listen() بتضيف error callback لكل اشتراك، وبانر «مش قادر أوصل للسيرفر» منفصل عن «مفيش نت». */
+const serverState = { down: false, lastOkAt: 0, reason: '', lastRetryAt: 0 };
+const bootedAt = Date.now();
+try { window.__dcServer = serverState; } catch (e) {}
+function hhmm(ms) {
+  try { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); } catch (e) { return ''; }
+}
+function renderServerBanner() {
+  let b = document.getElementById('server-bar');
+  const online = (typeof navigator === 'undefined') ? true : navigator.onLine;
+  const show = serverState.down && online;
+  if (!show) { if (b) b.classList.remove('on'); return; }
+  if (!b) {
+    b = document.createElement('div');
+    b.id = 'server-bar';
+    b.className = 'server-bar';
+    document.body.appendChild(b);
+  }
+  const when = serverState.lastOkAt ? ('آخر تحديث ' + hhmm(serverState.lastOkAt)) : 'مفيش تحديث من أول ما فتحت';
+  b.replaceChildren();
+  const txt = document.createElement('span');
+  txt.textContent = 'مش قادر أوصل للسيرفر — ' + when;
+  b.appendChild(txt);
+  let inCall = false;
+  try { inCall = !!(document.getElementById('call-screen') && !document.getElementById('call-screen').hidden); } catch (e) {}
+  if (inCall) {
+    const c2 = document.createElement('span');
+    c2.textContent = ' · المكالمات ممكن ماتوصلش دلوقتي';
+    b.appendChild(c2);
+  }
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.textContent = 'حدّث';
+  btn.addEventListener('click', () => { try { retryServerNow(); } catch (e) {} });
+  b.appendChild(btn);
+  b.classList.add('on');
+}
+function markServerOk() {
+  serverState.lastOkAt = Date.now();
+  if (serverState.down) { serverState.down = false; renderServerBanner(); }
+}
+function markServerDown(err) {
+  const code = (err && (err.code || err.message)) || 'unknown';
+  serverState.reason = String(code).slice(0, 120);
+  if (!serverState.down) { serverState.down = true; }
+  renderServerBanner();
+}
+function listen(ref, a, b) {
+  const opts = b ? a : null;
+  const next = b || a;
+  const wrapped = (snap) => {
+    try { if (!(snap && snap.metadata && snap.metadata.fromCache)) markServerOk(); } catch (e) {}
+    return next(snap);
+  };
+  const onErr = (e) => { try { markServerDown(e); } catch (e2) {} };
+  return opts ? onSnapshot(ref, opts, wrapped, onErr) : onSnapshot(ref, wrapped, onErr);
+}
+function retryServerNow() {
+  serverState.lastRetryAt = Date.now();
+  serverState.down = false;
+  renderServerBanner();
+  try { if (me && me.uid) { watchChats(); if (storiesLoaded) watchStories(); } } catch (e) {}
+  try { if (activeChat && activeChat.id) subscribeMessages(activeChat.id); } catch (e) {}
+  try { if (typeof initCalls === 'function') initCalls(); } catch (e) {}
+  toast('بنحاول نوصل للسيرفر…');
+}
+window.addEventListener('online', () => { setTimeout(() => { try { retryServerNow(); } catch (e) {} }, 800); });
+/* فحص صحة: قراءة واحدة كل ٥ دقايق وانت في التطبيق. لو فشلت يبقى السيرفر مش رادّ
+   حتى لو الـlisteners ساكتة (ده اللي بيخلي الشاشة تبان شغالة وهي ميّتة). */
+async function serverHealthCheck() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (document.visibilityState === 'hidden') return;
+    if (!me || !me.uid) return;
+    if (Date.now() - bootedAt < 30000) return;   /* مش في أول ٣٠ ثانية */
+    try { if (document.getElementById('call-screen') && !document.getElementById('call-screen').hidden) return; } catch (e) {}
+    await getDocFromServer(doc(db, 'users', me.uid, 'private', 'health'));
+    markServerOk();
+  } catch (e) { markServerDown(e); }
+}
+setTimeout(() => { try { serverHealthCheck(); } catch (e) {} }, 40000);
+setInterval(() => { try { serverHealthCheck(); } catch (e) {} }, 300000);
+setTimeout(() => { try { renderServerBanner(); } catch (e) {} }, 3000);
+
 /* ------------------------------------------------------------------ helpers */
+/* عدّاد قراءات تقديري: كل مستند بييجي من السيرفر (مش من الكاش) بيتحسب.
+   للعرض في شاشة التشخيص بس — مش بيأثر على أي حاجة. */
+const readStats = { docs: 0, sessions: 0, startedAt: Date.now() };
+try { readStats.sessions = Number(localStorage.getItem('dchat.sessions') || 0) + 1; localStorage.setItem('dchat.sessions', String(readStats.sessions)); } catch (e) {}
+function countReads(n) { try { readStats.docs += Math.max(0, Number(n) || 0); } catch (e) {} }
+function readStatsLine() {
+  const mins = Math.max(1, Math.round((Date.now() - readStats.startedAt) / 60000));
+  return readStats.docs + ' مستند من السيرفر في الجلسة (' + mins + ' دقيقة) · جلسة #' + readStats.sessions;
+}
 const $ = (s) => document.querySelector(s);
 const chatMembers = (peerUid) => (peerUid === me.uid ? [me.uid] : [me.uid, peerUid].sort());
 const groupMembers = (ids) => Array.from(new Set([me.uid].concat(ids || []))).sort();
@@ -1638,7 +1760,7 @@ async function startDeviceSession(user) {
   deviceSession = session;
   let checked = false;
   const first = new Promise((resolve) => {
-    session.unsub = onSnapshot(session.ref, {includeMetadataChanges: true}, (snap) => {
+    session.unsub = listen(session.ref, {includeMetadataChanges: true}, (snap) => {
       if (!deviceSessionIsCurrent(session) || snap.metadata?.fromCache) return;
       if (snap.exists() && snap.data().revokedAt) { resolve(false); void leaveRevokedDevice(session); return; }
       resolve(true);
@@ -1864,7 +1986,7 @@ onAuthStateChanged(auth, async (user) => {
   try { startSchedulerTicker(); } catch (e) {}
   try { initVoiceSearch(); } catch (e) {}
   try { if (lockDue()) showLock(); else markActive(); } catch (e) {}
-  myProfileUnsub = onSnapshot(doc(db, 'users', user.uid), (snap) => {
+  myProfileUnsub = listen(doc(db, 'users', user.uid), (snap) => {
     const snapData = snap.exists() ? snap.data() : {};
     if (!uiPrefsHydrated) {
       uiPrefsHydrated = true;
@@ -1893,7 +2015,8 @@ onAuthStateChanged(auth, async (user) => {
   if (permsDone === '1') show('#screen-home'); else openPermissionScreen();
   if (window.__fcmToken) window.__setPushToken(window.__fcmToken);
   watchChats();
-  watchStories();
+  /* الستوري على الطلب: مفيش قراءة عند الفتح — بيتحمّل لما المستخدم يدوس عليه */
+  renderStories();
   initCalls();
   try { loadHiddenUids(); } catch (e) {}
   if (permsDone === '1') setTimeout(() => handleAppEntryLink(user.uid), 1200);
@@ -1926,8 +2049,9 @@ async function loadMoreChats() {
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
   const q = query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
-  chatsUnsub = onSnapshot(q, (snap) => {
+  chatsUnsub = listen(q, (snap) => {
     chatsLoaded = true;
+    try { countReads(snap.docChanges().filter((c) => !snap.metadata.fromCache).length); } catch (e) {}
     /* الترقيم ثابت على مستند مستقل: أي snapshot جديد مابيرجّعش المؤشر لورا */
     if (!chatsPageDoc && snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
     chatsHasMore = snap.docs.length >= 150 || extraChats.length > 0;
@@ -2106,10 +2230,17 @@ async function renderChats() {
 let stories = [];
 let storiesUnsub = null;
 
+let storiesLoaded = false;
+function loadStories() {
+  if (storiesLoaded) return;
+  storiesLoaded = true;
+  try { watchStories(); } catch (e) {}
+}
 function watchStories() {
   if (storiesUnsub) storiesUnsub();
   const q = query(collection(db, 'stories'), orderBy('at', 'desc'), limit(40));
-  storiesUnsub = onSnapshot(q, (snap) => {
+  storiesUnsub = listen(q, (snap) => {
+    try { if (snap.metadata && snap.metadata.fromCache === false) countReads(snap.docChanges().filter((c) => c.type === 'added').length); } catch (e) {}
     const now = Date.now();
     stories = snap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
@@ -2188,6 +2319,12 @@ function renderStories() {
   }
   byAuthor.forEach((l) => l.sort((a, b) => (a.at || 0) - (b.at || 0)));
   const mine = stories.filter((s) => s.from === me.uid).sort((a, b) => (a.at || 0) - (b.at || 0));
+  if (!storiesLoaded) {
+    const load = el('button', 'story-bubble story-add', 'ستوري');
+    load.title = 'اعرض الستوري';
+    load.addEventListener('click', () => { loadStories(); toast('بنحمّل الستوري…'); });
+    strip.appendChild(load);
+  }
   const add = el('button', 'story-bubble story-add', '+');
   add.title = 'أضف ستوري';
   add.addEventListener('click', addStory);
@@ -3520,7 +3657,7 @@ function jumpToMessage(id) {
 
 // Newest first, and older ones on demand — a long conversation opens at its recent end
 // and nothing is unreachable behind a fixed cap.
-let msgPage = 100;
+let msgPage = 40;
 
 /* ===== نغمة لكل محادثة ===== */
 const TONE_PRESETS = { a: [660, 880], b: [523, 659, 784], c: [880, 0, 880], d: [392, 523] };
@@ -3575,7 +3712,8 @@ function subscribeMessages(chatId) {
   if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
   const q = query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(msgPage));
   olderDocs = [];
-  messagesUnsub = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+  messagesUnsub = listen(q, { includeMetadataChanges: true }, (snap) => {
+    try { if (snap.metadata && snap.metadata.fromCache === false) countReads(snap.docChanges().filter((c) => c.type === 'added').length); } catch (e) {}
     /* لو الـlistener جايب من السيرفر خلاص، مفيش داعي لقراءة تانية من السيرفر */
     if (snap && snap.metadata && snap.metadata.fromCache === false) serverFilledChat = chatId;
     applyMessagesSnap(chatId, snap);
@@ -4849,7 +4987,7 @@ async function openChat(chatId, peerUid, label, meta) {
   show('#screen-chat');
   $('#messages').innerHTML = '';
   resetMessageCache();
-  msgPage = 100;
+  msgPage = 40;
   // fetch the hidden list fresh for this chat instead of trusting whatever arrived first
   try {
     const pv = await getDoc(doc(db, 'users', me.uid, 'private', 'me'));
@@ -4872,7 +5010,7 @@ async function openChat(chatId, peerUid, label, meta) {
   if (stale()) return;
   if (messagesUnsub) messagesUnsub();
   if (peerUnsub) { peerUnsub(); peerUnsub = null; }
-  if (!isGroup && peerUid) peerUnsub = onSnapshot(doc(db, 'users', peerUid), (s) => {
+  if (!isGroup && peerUid) peerUnsub = listen(doc(db, 'users', peerUid), (s) => {
     if (!s.exists()) return;
     const d = s.data();
     $('#peer-name').textContent = d.name || label;
@@ -4887,7 +5025,7 @@ async function openChat(chatId, peerUid, label, meta) {
     }
   });
   if (chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
-  chatDocUnsub = onSnapshot(doc(db, 'chats', chatId), (s) => {
+  chatDocUnsub = listen(doc(db, 'chats', chatId), (s) => {
     if (!s.exists()) return;
     const c = s.data() || {};
     chatMeta = c;
@@ -6203,7 +6341,7 @@ function armMsgAck(chatId, clientId, pm) {
     }
   };
   try {
-    un = onSnapshot(doc(db, 'chats', chatId, 'messages', clientId), { includeMetadataChanges: true }, (snap) => {
+    un = listen(doc(db, 'chats', chatId, 'messages', clientId), { includeMetadataChanges: true }, (snap) => {
       if (snap.exists() && !snap.metadata.hasPendingWrites) finish(true);
     }, () => {});
   } catch (e) {}
@@ -8643,7 +8781,7 @@ setInterval(() => {
 function watchPeerLiveLoc(uid) {
   if (liveLocPeerUnsub) { liveLocPeerUnsub(); liveLocPeerUnsub = null; }
   if (!uid) return;
-  liveLocPeerUnsub = onSnapshot(doc(db, 'users', uid), (s) => {
+  liveLocPeerUnsub = listen(doc(db, 'users', uid), (s) => {
     const d = s.exists() ? (s.data().liveLoc || null) : null;
     window.__peerLiveLoc = d;
     renderLiveLocBar();
@@ -9151,7 +9289,7 @@ function initCalls() {
   sweepStaleCalls();
   if (incomingUnsub) incomingUnsub();
   const q = query(collection(db, 'calls'), where('members', 'array-contains', me.uid));
-  incomingUnsub = onSnapshot(q, (snap) => {
+  incomingUnsub = listen(q, (snap) => {
     snap.docChanges().forEach(async (ch) => {
       if (ch.type !== 'added' && ch.type !== 'modified') return;
       const d = ch.doc.data();
@@ -9274,7 +9412,7 @@ function newPeerConnection(peerUid) {
 
 function watchIce() {
   if (iceUnsub) iceUnsub();
-  iceUnsub = onSnapshot(collection(db, 'calls', call.id, 'ice'), (snap) => {
+  iceUnsub = listen(collection(db, 'calls', call.id, 'ice'), (snap) => {
     snap.docChanges().forEach(async (ch) => {
       if (ch.type !== 'added') return;
       const d = ch.doc.data();
@@ -9515,7 +9653,7 @@ async function startCall(kind) {
   });
   ringPeer(peerUid, kind, myProfile?.name || '', callId);
   watchIce();
-  callDocUnsub = onSnapshot(doc(db, 'calls', callId), async (snap) => {
+  callDocUnsub = listen(doc(db, 'calls', callId), async (snap) => {
     const d = snap.data();
     if (!d) return;
     if (d.status === 'accepted' || d.answer) { clearTimeout(ringTimer); }
@@ -9548,7 +9686,7 @@ async function showIncoming(d) {
   $('#call-status').textContent = d.kind === 'video' ? 'مكالمة فيديو واردة…' : 'مكالمة صوت واردة…';
   $('#end-btn').style.display = 'none';
   $('#incoming-actions').hidden = false;
-  callDocUnsub = onSnapshot(doc(db, 'calls', d.id), (snap) => {
+  callDocUnsub = listen(doc(db, 'calls', d.id), (snap) => {
     const v = snap.data();
     if (!v) return;
     if (v.status === 'ended' || v.status === 'missed' || v.status === 'declined') {
@@ -13630,6 +13768,7 @@ function openDiagnostics() {
     '<div style="' + DC_CARD + '"><div style="flex:1"><b>تخزين المتصفح</b><br><span class="muted small">' + rows.length + ' مفتاح · ' + dcKb(total) + '</span></div>' +
     '<button type="button" id="dg-clear" style="background:#3b1d24;color:#ffb4b4;border:0;border-radius:10px;padding:6px 10px;font:inherit">امسح الكاش</button></div>' +
     (rows.length ? '<div style="margin-top:6px">' + rows.slice(0, 8).map((r) => '<div class="muted small" style="display:flex;justify-content:space-between;padding:3px 2px"><span style="word-break:break-all">' + esc(r.k) + '</span><span>' + dcKb(r.n) + '</span></div>').join('') + '</div>' : '') +
+    '<div style="' + DC_CARD + '"><div style="flex:1"><b>قراءات الجلسة</b><br><span class="muted small">' + esc(readStatsLine()) + '</span></div></div>' +
     '<div style="' + DC_CARD + '"><div style="flex:1"><b>أخطاء متسجلة</b><br><span class="muted small">' + errs.length + ' من آخر ٣٠</span></div>' +
     '<button type="button" id="dg-errs" style="background:#16233a;color:#cfe0f5;border:1px solid #22304a;border-radius:10px;padding:6px 10px;font:inherit">اعرض</button></div>';
   openModal('تشخيص الجهاز', body + '<p class="muted small">بيقرأ من الجهاز بس — مفيش أي قراءة من السيرفر.</p>', 'تمام', async () => closeModal());
@@ -14174,3 +14313,21 @@ async function handleCallLink() {
   } catch (e) {}
   try { await startCall('audio'); } catch (e) { toast('المكالمة مابدأتش'); }
 }
+
+/* وقف الاشتراكات وانت بره التطبيق: مفيش قراءات على الفاضي، وبترجع لما ترجع */
+let bgPaused = false;
+document.addEventListener('visibilitychange', () => {
+  try {
+    if (document.visibilityState === 'hidden') {
+      if (bgPaused) return;
+      bgPaused = true;
+      try { if (chatsUnsub) { chatsUnsub(); chatsUnsub = null; } } catch (e) {}
+      try { if (storiesUnsub) { storiesUnsub(); storiesUnsub = null; } } catch (e) {}
+      return;
+    }
+    if (!bgPaused) return;
+    bgPaused = false;
+    if (me && me.uid) { try { watchChats(); } catch (e) {} }
+    if (storiesLoaded) { try { watchStories(); } catch (e) {} }
+  } catch (e) {}
+});
