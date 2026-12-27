@@ -12999,6 +12999,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'متجر الخلفيات (فيديو وثابت)', s: 'خلفيات جاهزة لكل محادثة', go: () => openWallpaperStore() },
       { t: 'رابط مكالمة', s: 'رابط يفتح المحادثة ويبدأ مكالمة', go: () => openCallLinkSheet() },
       { t: 'حذف الحساب', s: 'مسح نهائي لحسابك وبياناتك', go: () => openDeleteAccount() },
+      { t: 'استيراد نسخة محادثات (جهاز تاني)', s: 'يرجّع الرسايل في محادثة «نسخة مستوردة»', go: () => openImportChats() },
       { t: 'نسخة كاملة لكل المحادثات', s: 'ملف واحد فيه نص كل رسايلك', go: () => exportAllChats() },
       { t: 'منع حفظ المحتوى', s: ux.nosave ? 'مفعّل — مش هتقدر تحدد نص ولا تحفظ صورة' : 'مقفول', go: () => toggleUx('nosave', 'منع حفظ المحتوى') },
       { t: 'تنبيه استهلاك البيانات', s: (() => { const mb = usageLimitMb(); return (mb ? ('تنبيه عند ' + mb + ' م.ب — استهلكت ' + usageTotalMb() + ' م.ب النهاردة') : ('مقفول — استهلكت ' + usageTotalMb() + ' م.ب النهاردة')); })(), go: () => openDataAlert() },
@@ -14346,3 +14347,70 @@ document.addEventListener('visibilitychange', () => {
     if (storiesLoaded) { try { watchStories(); } catch (e) {} }
   } catch (e) {}
 });
+
+/* ---------- نقل المحادثات بين الأجهزة (استيراد نسخة) ---------- */
+/* بيقرا الملف اللي «نسخة كاملة لكل المحادثات» بيعمله، ويرجّع الرسايل في محادثة واحدة
+   باسم «نسخة مستوردة» على الجهاز الجديد. الرسايل بتتكتب باسمك انت (القواعد مابتسمحش
+   نكتب باسم حد تاني)، وكل رسالة فيها الحقول الأصلية: النوع، الوقت، ومن مين. */
+function importSummary(data) {
+  if (!data || data.kind !== 'full-chats' || !Array.isArray(data.chats)) return null;
+  let msgs = 0, chats = 0;
+  for (const c of data.chats) {
+    const list = Array.isArray(c.messages) ? c.messages : [];
+    if (list.length) { chats++; msgs += list.length; }
+  }
+  return { chats, msgs, exportedAt: data.exportedAt || '' };
+}
+async function importChatsData(data, onProgress) {
+  const sum = importSummary(data);
+  if (!sum) throw new Error('الملف مش نسخة محادثات');
+  const rows = [];
+  for (const c of data.chats) {
+    for (const m of (c.messages || [])) rows.push({ chat: c, m });
+  }
+  if (!rows.length) return { written: 0, skipped: 0, chatId: '' };
+  const chatId = 'imported_' + (me.uid || 'me') + '_' + Date.now().toString(36);
+  await setDoc(doc(db, 'chats', chatId), {
+    members: [me.uid], type: 'group', name: 'نسخة مستوردة', createdBy: me.uid, admins: [me.uid],
+    createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: 'نسخة مستوردة (' + rows.length + ' رسالة)',
+  }, { merge: true });
+  let written = 0, skipped = 0;
+  for (const { chat, m } of rows) {
+    try {
+      const ref = doc(collection(db, 'chats', chatId, 'messages'));
+      await setDoc(ref, {
+        from: me.uid, type: m.type || 'text', text: String(m.text || ''),
+        ts: m.at ? new Date(Number(m.at)) : serverTimestamp(),
+        importedFrom: { chat: String(chat.id || ''), chatName: String(chat.name || ''), sender: String(m.from || ''), id: String(m.id || '') },
+      });
+      written++;
+    } catch (e) { skipped++; }
+    if (onProgress && written % 10 === 0) { try { onProgress(written, rows.length); } catch (e) {} }
+  }
+  try { await touchChat(chatId, '', { lastMessage: 'نسخة مستوردة (' + written + ' رسالة)' }); } catch (e) {}
+  return { written, skipped, chatId };
+}
+function openImportChats() {
+  openModal('استيراد نسخة محادثات',
+    '<p class="muted small">اختار ملف «نسخة كاملة لكل المحادثات» اللي نزّلته من الجهاز التاني. الرسايل هتتجمع في محادثة واحدة اسمها «نسخة مستوردة».</p>' +
+    '<label class="field"><span>الملف</span><input id="imp-file" type="file" accept="application/json,.json"></label>' +
+    '<div id="imp-out" class="muted small"></div>',
+    'تمام', async () => closeModal());
+  const inp = document.getElementById('imp-file');
+  if (!inp) return;
+  inp.addEventListener('change', async () => {
+    const out = document.getElementById('imp-out');
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      const sum = importSummary(data);
+      if (!sum) { if (out) out.textContent = 'الملف مش نسخة محادثات صالحة.'; return; }
+      if (out) out.textContent = 'بنستورد ' + sum.msgs + ' رسالة من ' + sum.chats + ' محادثة…';
+      const res = await importChatsData(data, (n, t) => { if (out) out.textContent = 'اتكتب ' + n + ' من ' + t + '…'; });
+      if (out) out.textContent = 'خلص: ' + res.written + ' رسالة' + (res.skipped ? (' · ' + res.skipped + ' فشلت') : '');
+      toast('النسخة اتستوردت: ' + res.written + ' رسالة');
+      try { await watchChats(); } catch (e) {}
+    } catch (e) { if (out) out.textContent = 'مقدرناش نقرا الملف: ' + String(e.message || e).slice(0, 80); }
+  });
+}
