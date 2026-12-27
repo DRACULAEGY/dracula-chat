@@ -5274,17 +5274,35 @@ function dchatSettingsSnapshot() {
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (dcBackupKeep(k)) data[k] = localStorage.getItem(k); } } catch (e) {}
   return data;
 }
-function dchatSettingsRestore(json) {
+/* بعد أي استيراد: الإعدادات المحمّلة في الذاكرة بتتقري من جديد وتتطبق،
+   وإلا الملف بيرجع على الريلود بس. */
+function dcApplyRestored() {
   try {
-    const data = JSON.parse(json);
-    if (!data || typeof data !== 'object') return -1;
-    let n = 0;
-    Object.keys(data).forEach((k) => {
-      if (!dcBackupKeep(k) || typeof data[k] !== 'string') return;
-      try { localStorage.setItem(k, data[k]); n++; } catch (e) {}
-    });
-    return n;
-  } catch (e) { return -1; }
+    ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
+    applyUx();
+  } catch (e) {}
+  try { dchatApplyFont(); } catch (e) {}
+  try { dchatApplyBlur(); } catch (e) {}
+  try { applySkin(); } catch (e) {}
+}
+function dchatSettingsRestore(json) {
+  let data = null;
+  try { data = JSON.parse(json); } catch (e) { return -1; }
+  /* تحقق الشكل قبل أي كتابة: كائن عادي، مفاتيح إعدادات، قيم نصية، ومفيش قيمة ضخمة */
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return -1;
+  const keys = Object.keys(data).filter((k) => dcBackupKeep(k) && typeof data[k] === 'string');
+  if (!keys.length) return -1;
+  if (keys.some((k) => String(data[k]).length > 200000)) return -1;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === 'dchat.ux' || k.indexOf('dchat.ux.') === 0) {
+      try { const v = JSON.parse(data[k]); if (!v || typeof v !== 'object' || Array.isArray(v)) return -1; } catch (e) { return -1; }
+    }
+  }
+  let n = 0;
+  keys.forEach((k) => { try { localStorage.setItem(k, data[k]); n++; } catch (e) {} });
+  if (n > 0) dcApplyRestored();
+  return n;
 }
 window.__dcBackupKeys = () => Object.keys(dchatSettingsSnapshot());
 window.__dcBackupJson = () => JSON.stringify(dchatSettingsSnapshot());
