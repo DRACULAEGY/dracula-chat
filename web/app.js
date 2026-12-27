@@ -5293,7 +5293,7 @@ function dchatMentionAll() {
   if (!t) { toast('افتح محادثة'); return; }
   const members = (t.members || []).filter((u) => u !== me.uid);
   const inp = document.getElementById('msg-input');
-  if (!inp) { toast('الخانة مش موجودة'); return; }
+  if (!inp) { DCset('dcPendingMention', true); toast('هيتحط أول ما تفتح المحادثة'); return; }
   const names = members.map((u) => '@' + (senderName(u) || 'عضو')).join(' ');
   inp.value = (inp.value ? inp.value + ' ' : '') + (names || '@الكل');
   inp.dispatchEvent(new Event('input', { bubbles: true }));
@@ -5534,6 +5534,20 @@ async function openChat(chatId, peerUid, label, meta) {
     /* فتحة من إشعار أو دعوة قبل تحميل القايمة: بنقرا المحادثة نفسها قبل ما نسمح */
     try { const _cs = await getDoc(doc(db, 'chats', chatId)); if (_cs.exists()) _childC = { id: chatId, ..._cs.data() }; } catch (e) {}
   }
+  /* منشن معلّق من الإعدادات: بيتحط أول ما المحادثة تفتح */
+  setTimeout(() => {
+    try {
+      if (!DCget('dcPendingMention', false)) return;
+      const t2 = (allChats || []).find((x) => x.id === chatId) || { members: [me.uid] };
+      const names = (t2.members || []).filter((u) => u !== me.uid).map((u) => '@' + (senderName(u) || 'عضو')).join(' ');
+      const inp = document.getElementById('msg-input');
+      if (inp) {
+        inp.value = (inp.value ? inp.value + ' ' : '') + (names || '@الكل');
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        localStorage.removeItem('dcPendingMention');
+      }
+    } catch (e) {}
+  }, 700);
   /* قفل المحادثة بكلمة سر: قبل أي فتح */
   try {
     const _pin = DCget('dcPin:' + chatId, '');
