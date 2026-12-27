@@ -236,9 +236,6 @@ def sc_batch(profile):
         chk['عدّاد صداقة: بيعرض أيام ووسائط'] = (r == 'OK') and (d33 != '')
         close_modal(c)
 
-        # ٣٤) نص مخفي
-        sp = c.ev("(()=>{try{return typeof window.__dcSpoiler==='function'?String(window.__dcSpoiler('ده ||سر|| مخفي')).indexOf('dc-spoiler')>=0:'NOFN'}catch(e){return 'ERR'}})()")
-        chk['نص مخفي: بيتغطى'] = sp is True
 
         # ٣٥) جودة HD
         r = row(c, 'جودة HD')
@@ -284,8 +281,8 @@ def sc_batch(profile):
         c.ev("(()=>{const r=document.querySelector('[data-chat-id=\"%s\"]');if(r)r.click();return 1})()" % UID)
         c.until("document.body.dataset.screen==='#screen-chat'", 20)
         c.pump(4)
-        spd = c.ev("!!document.querySelector('#messages .dc-spoiler')")
-        chk['نص مخفي: ظاهر في رسالة فعلية'] = spd is True
+        spd = c.ev("(()=>{const e=document.querySelector('#messages .spoiler');if(!e)return 'NO';return (e.textContent||'')})()")
+        chk['نص مخفي: رسالة فعلية بتترندر كـspan آمن'] = str(spd).strip() == 'سر'
 
         # ٤٢+٤٣) البلور والخط بيفضلوا بعد الريلود
         c.ev("(()=>{location.reload();return 1})()")
