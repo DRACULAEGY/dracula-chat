@@ -219,6 +219,8 @@ html[data-skin][data-theme="light"] .auth-tab.active{color:#fff}
 .chat-search-bar,.reply-bar,.pinned-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0b1422;border-bottom:1px solid var(--line)}
 .chat-search-bar input{flex:1;padding:9px 12px;border-radius:12px;background:#0e1728;border:1px solid var(--line);color:var(--txt);outline:none}
 .pinned-bar{border-bottom:1px solid var(--line)}
+.local-pins-bar{border-top:1px dashed var(--line);background:#0d1626}
+.local-pins-tag{font-size:10.5px;color:#8b9bb0;border:1px solid var(--line);border-radius:8px;padding:1px 6px;white-space:nowrap;flex:0 0 auto}
 .pinned-text{flex:1;font-size:12.5px;color:#c9d4e4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .reply-bar{border-top:1px solid var(--line);border-bottom:none}
 .reply-body{flex:1;min-width:0;display:flex;flex-direction:column;font-size:12.5px;color:#c9d4e4}

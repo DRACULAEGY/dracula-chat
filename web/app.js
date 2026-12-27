@@ -420,6 +420,8 @@ function show(screen, { keepChat = false } = {}) {
       if (peerUnsub) { peerUnsub(); peerUnsub = null; }
       if (typeof chatDocUnsub !== 'undefined' && chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
       lastMessagesSnap = null;
+      /* نفس المسح للنسخة التانية: محادثة مقفولة مالهاش رسايل محمّلة في الذاكرة */
+      try { window.__dcLastMsgs = null; } catch (e) {}
       activeChat = null;
       chatMeta = {}; pollSig = '';
     }
@@ -3753,6 +3755,7 @@ function applyMessagesSnap(chatId, snap) {
   lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
   /* نسخة مابتتمسحش مع قفل المحادثة: الإعدادات بتقراها بعد ما الشات يتقفل */
   try { window.__dcLastMsgs = docs; } catch (e) {}
+  try { renderLocalPins(); } catch (e) {}
   renderMessageList(lastMessagesSnap);
   try { scanSensitiveAsk(chatId); } catch (e) {}
   try { usageScanChat(chatId, docs); } catch (e) {}
@@ -5197,41 +5200,105 @@ function openMsgTags() {
 }
 /* ---------- دفعة ٤: ١٠ بنود ---------- */
 /* ---------- دفعة ٥: ١٠ بنود ---------- */
+/* المثبتات المحلية: بتتحفظ على الجهاز (dcPins:<chatId>) وبتتعرض في بار فوق المحادثة.
+   التثبيت ده على الجهاز بس — مش مثبت على السيرفر زي pinnedMessage. */
+function dcPinText(entry, docs) {
+  if (entry && typeof entry === 'object') return String(entry.text || entry.id || 'رسالة');
+  const id = String(entry || '');
+  const d = (docs || []).find((x) => x.id === id);
+  if (d) { const m = d.data() || {}; return String(m.text || m.type || 'رسالة'); }
+  return 'رسالة مثبتة';
+}
+function dcPinsOf(chatId) { return DCget('dcPins:' + (chatId || ''), []) || []; }
+function dcPinId(entry) { return (entry && typeof entry === 'object') ? String(entry.id || '') : String(entry || ''); }
+function renderLocalPins() {
+  const bar = document.getElementById('local-pins-bar');
+  const txt = document.getElementById('local-pins-text');
+  if (!bar || !txt) return;
+  const cid = activeChat && activeChat.id;
+  const pins = cid ? dcPinsOf(cid) : [];
+  if (!pins.length) { bar.hidden = true; txt.textContent = ''; return; }
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  const first = dcPinText(pins[pins.length - 1], docs);
+  txt.textContent = (pins.length > 1 ? ('+' + (pins.length - 1) + ' · ') : '') + first.slice(0, 90);
+  bar.hidden = false;
+}
+window.__dcPinBar = () => {
+  const bar = document.getElementById('local-pins-bar');
+  const msg = document.getElementById('messages');
+  if (!bar || !msg) return null;
+  const b = bar.getBoundingClientRect(), m = msg.getBoundingClientRect();
+  const t = document.getElementById('local-pins-text');
+  return { hidden: !!bar.hidden, text: (t && t.textContent) || '', barBottom: b.bottom, msgTop: m.top, height: b.height, above: (!bar.hidden && b.height > 0 && b.bottom <= m.top + 1) };
+};
 function dchatPins() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
   const key = 'dcPins:' + t.id;
-  const pins = DCget(key, []);
-  const docs = (window.__dcLastMsgs || (lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const pins = dcPinsOf(t.id);
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
   const last = docs.length ? docs[docs.length - 1] : null;
-  const list = pins.map((id, i) => {
-    const d = docs.find((x) => x.id === id);
-    const txt = d ? String((d.data() || {}).text || (d.data() || {}).type || 'رسالة').slice(0, 30) : id.slice(0, 10);
+  const list = pins.map((en, i) => {
+    const txt = dcPinText(en, docs).slice(0, 40);
     return '<div class="prof-row"><b>' + (i + 1) + '. ' + esc(txt) + '</b><button type="button" class="btn ghost" data-unpin="' + i + '">شيل</button></div>';
   }).join('');
   openModal('تثبيت أكثر من رسالة',
-    '<p class="muted small">' + pins.length + ' رسالة مثبتة في المحادثة دي.</p>' +
-    '<div class="prof-card">' + (list || '<div class="prof-row"><b>مفيش</b><span>لسه مفيش رسالة مثبتة</span></div>') + '</div>',
+    '<p class="muted small">' + pins.length + ' رسالة مثبتة في المحادثة دي. <b>التثبيت على الجهاز ده</b> — مش مثبت على السيرفر.</p>' +
+    '<div class="prof-card">' + (list || '<div class="prof-row"><b>مفيش</b><span>لسه مفيش رسالة مثبتة</span></div>') + '</div>' +
+    (last ? '' : '<p class="muted small">افتح المحادثة الأول عشان تثبّت آخر رسالة.</p>'),
     last ? 'ثبّت آخر رسالة' : 'تمام', () => {
       if (!last) { closeModal(); return; }
-      const cur = DCget(key, []);
-      if (cur.indexOf(last.id) < 0) cur.push(last.id);
+      const cur = dcPinsOf(t.id);
+      if (!cur.some((x) => dcPinId(x) === last.id)) {
+        const m = last.data() || {};
+        cur.push({ id: last.id, text: String(m.text || m.type || 'رسالة').slice(0, 80) });
+      }
       DCset(key, cur.slice(-20));
+      renderLocalPins();
       dchatPins();
     });
   document.querySelectorAll('[data-unpin]').forEach((b) => b.addEventListener('click', () => {
-    const cur = DCget(key, []); cur.splice(Number(b.getAttribute('data-unpin')), 1); DCset(key, cur); dchatPins();
+    const cur = dcPinsOf(t.id); cur.splice(Number(b.getAttribute('data-unpin')), 1); DCset(key, cur); renderLocalPins(); dchatPins();
   }));
 }
 window.__dcPinCount = () => { const t = activeChat || (allChats || [])[0]; return t ? DCget('dcPins:' + t.id, []).length : -1; };
 
-function dchatSettingsExport() {
+/* مفاتيح النسخة الاحتياطية: كل إعدادات dchat.* و dc* (تذكيرات، وسوم، خط، HD، مثبتات…)،
+   ومش بناخد المؤقت (tr: / cache: / المسودات) ولا مكتبة الملصقات الكبيرة. */
+function dcBackupKeep(k) {
+  if (!k) return false;
+  if (k.indexOf('tr:') === 0 || k.indexOf('draft:') === 0 || k.indexOf('cache:') === 0) return false;
+  if (k.indexOf('stkLib') === 0) return false;
+  return k.indexOf('dchat.') === 0 || k.indexOf('dc') === 0 || k === 'dataSaver';
+}
+function dchatSettingsSnapshot() {
   const data = {};
-  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('dchat.') === 0) data[k] = localStorage.getItem(k); } } catch (e) {}
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (dcBackupKeep(k)) data[k] = localStorage.getItem(k); } } catch (e) {}
+  return data;
+}
+function dchatSettingsRestore(json) {
+  try {
+    const data = JSON.parse(json);
+    if (!data || typeof data !== 'object') return -1;
+    let n = 0;
+    Object.keys(data).forEach((k) => {
+      if (!dcBackupKeep(k) || typeof data[k] !== 'string') return;
+      try { localStorage.setItem(k, data[k]); n++; } catch (e) {}
+    });
+    return n;
+  } catch (e) { return -1; }
+}
+window.__dcBackupKeys = () => Object.keys(dchatSettingsSnapshot());
+window.__dcBackupJson = () => JSON.stringify(dchatSettingsSnapshot());
+window.__dcBackupRestore = (json) => dchatSettingsRestore(json);
+function dchatSettingsExport() {
+  const data = dchatSettingsSnapshot();
   const json = JSON.stringify(data, null, 1);
   openModal('نسخ احتياطي للإعدادات',
-    '<p class="muted small">' + Object.keys(data).length + ' إعداد · ' + json.length + ' حرف. بينزل ملف على جهازك.</p>' +
-    '<div class="prof-card"><div class="prof-row"><b>' + Object.keys(data).length + '</b><span>إعداد محفوظ</span></div></div>',
+    '<p class="muted small">' + Object.keys(data).length + ' مفتاح · ' + json.length + ' حرف. بيشمل إعدادات dchat.* و dc* (تذكيرات، وسوم، خط، HD، مثبتات). مش بيشمل المسودات ولا الكاش. بينزل ملف على جهازك.</p>' +
+    '<div class="prof-card"><div class="prof-row"><b>' + Object.keys(data).length + '</b><span>مفتاح محفوظ</span></div></div>' +
+    '<button class="btn ghost" id="dcbk-import" type="button" style="margin-top:8px">استورد ملف</button>' +
+    '<input id="dcbk-file" type="file" accept="application/json,.json" hidden>',
     'نزّل الملف', () => {
       try {
         const blob = new Blob([json], { type: 'application/json' });
@@ -5242,16 +5309,30 @@ function dchatSettingsExport() {
         toast('اتنزّل الملف');
       } catch (e) { toast('التنزيل مامشيش'); }
     });
+  const im = document.getElementById('dcbk-import');
+  const fi = document.getElementById('dcbk-file');
+  if (im && fi) {
+    im.addEventListener('click', () => fi.click());
+    fi.addEventListener('change', async () => {
+      const f = fi.files && fi.files[0];
+      fi.value = '';
+      if (!f) return;
+      const n = dchatSettingsRestore(await f.text());
+      closeModal();
+      toast(n > 0 ? ('اترجعت ' + n + ' إعداد') : 'الملف مش صالح');
+      try { tgRenderSettings(); } catch (e) {}
+    });
+  }
 }
 window.__dcExportSize = () => {
-  try { let n = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf('dchat.') === 0) n += (localStorage.getItem(k) || '').length; } return n; } catch (e) { return -1; }
+  try { const d = dchatSettingsSnapshot(); return Object.keys(d).reduce((n, k) => n + (d[k] || '').length, 0); } catch (e) { return -1; }
 };
 
 function dchatCacheClean() {
   let before = 0;
   try { for (let i = 0; i < localStorage.length; i++) before += (localStorage.getItem(localStorage.key(i)) || '').length; } catch (e) {}
   openModal('تنظيف الكاش',
-    '<p class="muted small">بيمسح المؤقت (ترجمات، مسودات قديمة، كاش) — مش الرسايل ولا الإعدادات.</p>' +
+    '<p class="muted small">بيمسح المؤقت (ترجمات، كاش، مسودات فاضية) — مش الرسايل ولا الإعدادات، ومسودة المحادثة المفتوحة وأي مسودة فيها كلام بتفضل.</p>' +
     '<div class="prof-card"><div class="prof-row"><b>' + Math.round(before / 1024) + ' ك.ب</b><span>حجم البيانات المحلية دلوقتي</span></div></div>',
     'نضّف', () => {
       const removed = window.__dcCacheClean();
@@ -5262,7 +5343,18 @@ function dchatCacheClean() {
 window.__dcCacheClean = () => {
   try {
     let r = 0; const kill = [];
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.indexOf('tr:') === 0 || k.indexOf('draft:') === 0 || k.indexOf('cache:') === 0)) kill.push(k); }
+    const openDraft = (activeChat && activeChat.id) ? ('draft:' + activeChat.id) : null;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (k.indexOf('tr:') === 0 || k.indexOf('cache:') === 0) { kill.push(k); continue; }
+      if (k.indexOf('draft:') === 0) {
+        /* المسودات شغل المستخدم: مسودة المحادثة المفتوحة وأي مسودة فيها كلام بتفضل */
+        if (k === openDraft) continue;
+        if (String(localStorage.getItem(k) || '').trim()) continue;
+        kill.push(k);
+      }
+    }
     kill.forEach((k) => { localStorage.removeItem(k); r++; });
     return r;
   } catch (e) { return -1; }
@@ -5378,7 +5470,11 @@ function dchatTopWords() {
 }
 
 function dchatExportText() {
-  const docs = (window.__dcLastMsgs || (lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  if (!docs.length) {
+    openModal('تصدير المحادثة نص', '<p class="muted small">افتح المحادثة الأول. التصدير بيشتغل على المحادثة المفتوحة بس، ومابيفضلش محمّل في الذاكرة بعد ما تقفلها.</p>');
+    return;
+  }
   const lines = docs.map((d) => {
     const m = d.data() || {};
     let when = '';
@@ -5399,7 +5495,7 @@ function dchatExportText() {
       } catch (e) { toast('التنزيل مامشيش'); }
     });
 }
-window.__dcExportLines = () => (window.__dcLastMsgs || (lastMessagesSnap && lastMessagesSnap.docs) || []).length;
+window.__dcExportLines = () => ((lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || []).length;
 
 function dchatStoryAudience() {
   const list = DCget('dcStoryAudience', null);
@@ -5964,6 +6060,7 @@ async function openChat(chatId, peerUid, label, meta) {
   setTimeout(() => { try { autoGrowComposer(); } catch (e) {} }, 80);
   replyTo = null; $('#reply-bar').hidden = true;
   subscribeMessages(chatId);
+  try { renderLocalPins(); } catch (e) {}
   setPresence(true);
 }
 
@@ -11152,6 +11249,8 @@ if ($('#chat-menu-btn')) $('#chat-menu-btn').addEventListener('click', (ev) => {
 function chatMenuAct(act) {
   if (!activeChat) return;
   const cid = activeChat.id;
+  if (act === 'local-pins') { dchatPins(); return; }
+  if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
       <label class="field"><span>المبلغ</span><input id="bill-amount" inputmode="decimal" placeholder="0"></label>
