@@ -195,7 +195,7 @@ function checkDailyReminder() {
 setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
 setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
 setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
-[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} }, t));
+[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyTheme(); dchatApplyLandscape(); } catch (e) {} }, t));
 setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
@@ -5343,6 +5343,110 @@ function dchatSettingsExport() {
 window.__dcExportSize = () => {
   try { const d = dchatSettingsSnapshot(); return Object.keys(d).reduce((n, k) => n + (d[k] || '').length, 0); } catch (e) { return -1; }
 };
+
+
+/* ---------- دفعة ٦ (أ): ٥ بنود ---------- */
+function dcDocs() { return (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || []; }
+function dcMsgText(d) { const m = (d && d.data) ? d.data() : (d || {}); return String(m.text || ''); }
+
+/* ١) معرض روابط مرئي */
+function dcLinkList() {
+  const re = /(https?:\/\/[^\s<>"']+)/g;
+  const seen = [], out = [];
+  dcDocs().forEach((d) => {
+    const t = dcMsgText(d);
+    const mm = t.match(re) || [];
+    mm.forEach((u) => { if (seen.indexOf(u) < 0) { seen.push(u); out.push(u); } });
+  });
+  return out;
+}
+window.__dcLinkCount = () => dcLinkList().length;
+function dchatLinkGallery() {
+  const links = dcLinkList();
+  openModal('معرض روابط مرئي',
+    '<p class="muted small">' + links.length + ' رابط في الرسايل المحمّلة.</p>' +
+    '<div class="prof-card">' + (links.length
+      ? links.map((u) => '<div class="prof-row"><b>' + esc(String(u).slice(0, 46)) + '</b><span>' + esc(String(u).split('/')[2] || '') + '</span></div>').join('')
+      : '<div class="prof-row"><b>مفيش</b><span>مفيش روابط في الرسايل المحمّلة</span></div>') + '</div>');
+}
+
+/* ٢) تحليل جودة النقاش والتوتر — على الجهاز من كلمات الرسايل المحمّلة */
+const TONE_NEG = ['مش عايز', 'زعلان', 'سيء', 'وحش', 'كره', 'غاضب', 'تعبان', 'مضايق', 'زفت', 'سخيف', 'بطّل'];
+const TONE_POS = ['شكرا', 'تمام', 'حبيبي', 'جميل', 'رائع', 'يسلمو', 'مبسوط', 'حلو', 'برافو', 'كفو'];
+function dcToneStats() {
+  let pos = 0, neg = 0, n = 0;
+  dcDocs().forEach((d) => {
+    const t = dcMsgText(d);
+    if (!t.trim()) return;
+    n++;
+    TONE_NEG.forEach((w) => { if (t.indexOf(w) >= 0) neg++; });
+    TONE_POS.forEach((w) => { if (t.indexOf(w) >= 0) pos++; });
+  });
+  const total = pos + neg;
+  return { n: n, pos: pos, neg: neg, score: total ? Math.round((pos / total) * 100) : 50, tension: total ? Math.round((neg / total) * 100) : 0 };
+}
+window.__dcTone = () => dcToneStats();
+function dchatTone() {
+  const s = dcToneStats();
+  openModal('تحليل جودة النقاش والتوتر',
+    '<p class="muted small">' + s.n + ' رسالة محلّلة على الجهاز.</p>' +
+    '<div class="prof-card"><div class="prof-row"><b>' + s.score + '%</b><span>جودة النقاش</span></div>' +
+    '<div class="prof-row"><b>' + s.tension + '%</b><span>نسبة التوتر</span></div>' +
+    '<div class="prof-row"><b>' + s.pos + ' / ' + s.neg + '</b><span>إيجابي / سلبي</span></div></div>' +
+    '<p class="muted small">التحليل من كلمات الرسايل المحمّلة، مش ذكاء اصطناعي.</p>');
+}
+
+/* ٣) محرر ثيمات — لون التطبيق الأساسي محفوظ على الجهاز وبيتطبق عند التحميل */
+function dchatApplyTheme() {
+  const t = DCget('dcTheme', {});
+  const r = document.documentElement;
+  if (t && /^#[0-9a-fA-F]{6}$/.test(String(t.brand || ''))) { r.style.setProperty('--brand', t.brand); r.style.setProperty('--brand2', t.brand); }
+  else { r.style.removeProperty('--brand'); r.style.removeProperty('--brand2'); }
+}
+window.__dcThemeBrand = () => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim();
+window.__dcApplyThemeForTest = () => { dchatApplyTheme(); return true; };
+function dchatThemeEditor() {
+  const t = DCget('dcTheme', {});
+  openModal('محرر ثيمات',
+    '<p class="muted small">لون التطبيق الأساسي. بيتحفظ على الجهاز وبيتطبق على طول وبعد الريلود.</p>' +
+    '<label class="field"><span>اللون</span><input id="th-brand" type="color" value="' + esc((t && t.brand) || '#38bdf8') + '"></label>',
+    'احفظ', () => {
+      const v = String((document.getElementById('th-brand') || {}).value || '');
+      if (!/^#[0-9a-fA-F]{6}$/.test(v)) { toast('اللون مش صح'); return; }
+      DCset('dcTheme', { brand: v });
+      dchatApplyTheme();
+      closeModal();
+      toast('الثيم اتطبق');
+    });
+}
+
+/* ٤) سجل إدارة — بيتكتب من الأفعال الإدارية نفسها */
+function dcAdminLogAdd(action) {
+  const log = DCget('dcAdminLog', []);
+  log.push({ a: String(action || '').slice(0, 60), t: Date.now() });
+  DCset('dcAdminLog', log.slice(-50));
+}
+window.__dcAdminLogAdd = (a) => { dcAdminLogAdd(a); return DCget('dcAdminLog', []).length; };
+window.__dcAdminLogCount = () => DCget('dcAdminLog', []).length;
+function dchatAdminLog() {
+  const log = DCget('dcAdminLog', []);
+  openModal('سجل إدارة',
+    '<p class="muted small">' + log.length + ' فعل إداري على الجهاز ده.</p>' +
+    '<div class="prof-card">' + (log.length
+      ? log.slice(-20).reverse().map((e) => '<div class="prof-row"><b>' + esc(e.a) + '</b><span>' + esc(new Date(e.t).toLocaleString('ar-EG-u-nu-latn')) + '</span></div>').join('')
+      : '<div class="prof-row"><b>مفيش</b><span>لسه مفيش أفعال إدارية</span></div>') + '</div>');
+}
+
+/* ٥) شاشة أفقية — الرسايل بتتوسّط وتقف عند عرض مقروء */
+function dchatApplyLandscape() {
+  const land = window.innerWidth > window.innerHeight;
+  document.body.classList.toggle('dc-land', land);
+  const m = document.getElementById('messages');
+  if (m) { m.style.maxWidth = land ? '760px' : ''; m.style.marginLeft = land ? 'auto' : ''; m.style.marginRight = land ? 'auto' : ''; }
+}
+window.__dcLandscape = () => ({ land: document.body.classList.contains('dc-land'), w: window.innerWidth, h: window.innerHeight, maxW: (function () { const m = document.getElementById('messages'); return m ? (m.style.maxWidth || '') : ''; })() });
+window.addEventListener('resize', () => { try { dchatApplyLandscape(); } catch (e) {} });
+window.addEventListener('orientationchange', () => { setTimeout(() => { try { dchatApplyLandscape(); } catch (e) {} }, 150); });
 
 function dchatCacheClean() {
   let before = 0;
@@ -11274,6 +11378,8 @@ function chatMenuAct(act) {
   if (!activeChat) return;
   const cid = activeChat.id;
   if (act === 'local-pins') { dchatPins(); return; }
+  if (act === 'link-gallery') { dchatLinkGallery(); return; }
+  if (act === 'tone') { dchatTone(); return; }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
@@ -11330,6 +11436,7 @@ function chatMenuAct(act) {
     const list = hiddenChatList();
     if (list.indexOf(cid) < 0) list.push(cid);
     saveHiddenChats(list);
+    try { dcAdminLogAdd('إخفاء محادثة'); } catch (e) {}
     toast('المحادثة اتخفت — ترجّعها من الإعدادات');
     if (window.__shellTab) window.__shellTab(activeChat.returnTab || 'chats'); else show('#screen-home');
     setTimeout(() => { try { window.__rerenderChats?.(); } catch (e) {} }, 400);
@@ -14138,6 +14245,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
+      { t: 'محرر ثيمات', s: (() => { const t = DCget('dcTheme', {}); return (t && t.brand) ? ('اللون ' + t.brand) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
+      { t: 'سجل إدارة', s: (() => { const n = DCget('dcAdminLog', []).length; return n ? (n + ' فعل مسجّل') : 'مفيش أفعال'; })(), go: () => dchatAdminLog() },
       { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
       { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
       { t: 'خلفية مموّهة', s: DCget('dcBlurBg', false) ? 'مفعّلة' : 'مقفولة', go: () => dchatBlurBg() },
