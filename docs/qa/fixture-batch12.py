@@ -95,10 +95,21 @@ def seed_self_chat(uid):
     return uid
 
 
+def seed_spoiler_msg(uid):
+    import datetime as dt
+    import sa
+    now = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    sa.api(sa.FS + '/chats/' + uid + '/messages/qa_spoiler_1', {'fields': {
+        'from': {'stringValue': uid}, 'type': {'stringValue': 'text'},
+        'text': {'stringValue': 'ده ||سر|| مخفي'},
+        'ts': {'timestampValue': now}}}, 'PATCH')
+
+
 def sc_batch(profile):
     chk = {}
     UID = creds[PHONE]['uid']
     seed_self_chat(UID)
+    seed_spoiler_msg(UID)
     p, c = boot(profile, 'batch12')
     try:
         STATE['ctx'] = D.preflight(c, CID)
@@ -259,7 +270,35 @@ def sc_batch(profile):
         chk['حاسبة النسبة: ١٥٪ من ٢٠٠ = ٣٠'] = (r == 'OK') and (pc == '30')
         close_modal(c)
 
+        # ٤٠) الاسم المستعار في القايمة
+        nick_set = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dcNick:')===0);if(!k)return false;return k.split(':')[1]}catch(e){return false}})()")
+        if nick_set:
+            c.ev("(()=>{const t=document.querySelector('[data-tab=chats]');if(t)t.click();return 1})()")
+            c.pump(3)
+            rowtxt = c.ev("(()=>{const r=document.querySelector('[data-chat-id=\"%s\"]');return r?r.innerText:''})()" % nick_set)
+            chk['اسم مستعار: بيظهر في القايمة'] = 'أحمد' in str(rowtxt)
+        else:
+            chk['اسم مستعار: بيظهر في القايمة'] = False
+
+        # ٤١) سبويلر في رسالة حقيقية
+        c.ev("(()=>{const r=document.querySelector('[data-chat-id=\"%s\"]');if(r)r.click();return 1})()" % UID)
+        c.until("document.body.dataset.screen==='#screen-chat'", 20)
+        c.pump(4)
+        spd = c.ev("!!document.querySelector('#messages .dc-spoiler')")
+        chk['نص مخفي: ظاهر في رسالة فعلية'] = spd is True
+
+        # ٤٢+٤٣) البلور والخط بيفضلوا بعد الريلود
+        c.ev("(()=>{location.reload();return 1})()")
+        c.pump(14)
+        bl = c.ev("(()=>{const m=document.getElementById('messages');return m?String(m.style.backdropFilter||''):''})()")
+        fo = c.ev("(()=>{const m=document.getElementById('messages');return m?String(m.style.fontFamily||''):''})()")
+        chk['خلفية مموّهة: بتفضل بعد الريلود'] = 'blur' in str(bl)
+        chk['الخط: بيفضل بعد الريلود'] = str(fo).strip() != ''
+
         # ٢٣) كلمة مرور للمحادثة
+        c.ev("(()=>{const b=document.getElementById('modal-cancel');if(b)b.click();return 1})()")
+        c.pump(1)
+        go_settings(c)
         r = row(c, 'كلمة مرور للمحادثة')
         t23 = str(modal_text(c))
         c.ev("(()=>{const i=document.getElementById('pin-set');if(!i)return 0;i.value='4321';return 1})()")
