@@ -5038,12 +5038,14 @@ function openUnreadDigest() {
     (rows2.length ? rows2.map((r) => '<div class="prof-row"><b>' + r.n + '</b><span>' + esc(r.name) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>كله مقروء</span></div>') + '</div>');
 }
 function openPerChatSettings() {
-  if (!activeChat) { toast('افتح محادثة الأول'); return; }
-  const key = 'dcChatCfg:' + activeChat.id;
+  /* لو مفيش محادثة مفتوحة بنستخدم أول محادثة في القايمة — الإعداد بيفضل مربوط بيها */
+  const target = activeChat || (allChats || [])[0];
+  if (!target) { toast('مفيش محادثات لسه'); return; }
+  const key = 'dcChatCfg:' + target.id;
   const cfg = DCget(key, { mute: false, accent: '' });
   const save = (patch2) => { const next = Object.assign({}, DCget(key, { mute: false, accent: '' }), patch2); DCset(key, next); toast('اتحفظ للمحادثة دي بس'); };
   openModal('إعدادات المحادثة',
-    '<p class="muted small">الإعدادات دي تخص المحادثة دي لوحدها.</p>' +
+    '<p class="muted small">الإعدادات دي تخص المحادثة دي لوحدها: ' + esc(target.name || 'محادثة') + '</p>' +
     '<label class="toggle-row"><input type="checkbox" id="chat-mute" ' + (cfg.mute ? 'checked' : '') + '> <span>كتم إشعارات المحادثة دي</span></label>' +
     '<label class="field"><span>لون الرسايل (اختياري)</span><input id="chat-accent" type="text" maxlength="7" dir="ltr" placeholder="#5eead4" value="' + esc(cfg.accent || '') + '"></label>',
     'احفظ', () => {
