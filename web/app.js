@@ -3751,6 +3751,8 @@ function applyMessagesSnap(chatId, snap) {
     lastSeenMsgId = newest.id;
   }
   lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
+  /* نسخة مابتتمسحش مع قفل المحادثة: الإعدادات بتقراها بعد ما الشات يتقفل */
+  try { window.__dcLastMsgs = docs; } catch (e) {}
   renderMessageList(lastMessagesSnap);
   try { scanSensitiveAsk(chatId); } catch (e) {}
   try { usageScanChat(chatId, docs); } catch (e) {}
@@ -5200,7 +5202,7 @@ function dchatPins() {
   if (!t) { toast('مفيش محادثات'); return; }
   const key = 'dcPins:' + t.id;
   const pins = DCget(key, []);
-  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const docs = (window.__dcLastMsgs || (lastMessagesSnap && lastMessagesSnap.docs) || []);
   const last = docs.length ? docs[docs.length - 1] : null;
   const list = pins.map((id, i) => {
     const d = docs.find((x) => x.id === id);
@@ -5376,7 +5378,7 @@ function dchatTopWords() {
 }
 
 function dchatExportText() {
-  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const docs = (window.__dcLastMsgs || (lastMessagesSnap && lastMessagesSnap.docs) || []);
   const lines = docs.map((d) => {
     const m = d.data() || {};
     let when = '';
@@ -5397,7 +5399,7 @@ function dchatExportText() {
       } catch (e) { toast('التنزيل مامشيش'); }
     });
 }
-window.__dcExportLines = () => ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
+window.__dcExportLines = () => (window.__dcLastMsgs || (lastMessagesSnap && lastMessagesSnap.docs) || []).length;
 
 function dchatStoryAudience() {
   const list = DCget('dcStoryAudience', null);
