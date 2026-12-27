@@ -5187,6 +5187,169 @@ function openMsgTags() {
       toast('اتوسمت');
     });
 }
+/* ---------- دفعة ٤: ١٠ بنود ---------- */
+function dchatStoryAudience() {
+  const list = DCget('dcStoryAudience', null);
+  const people = (allChats || []).slice(0, 12).map((c) => ({ id: (c.members || []).find((u) => u !== me.uid) || c.id, n: c.name || 'محادثة' })).filter((x) => x.id);
+  const on = Array.isArray(list) ? list : null;
+  openModal('ستوري لأشخاص مختارين',
+    '<p class="muted small">' + (on ? ('محدد ' + on.length + ' شخص — الستوري تظهر لهم بس.') : 'مفيش تحديد — الستوري للكل.') + '</p>' +
+    '<div class="prof-card">' + (people.length ? people.map((x) => '<div class="prof-row"><b>' + esc(x.n) + '</b><button type="button" class="btn ghost" data-aud="' + esc(x.id) + '">' + (on && on.indexOf(x.id) >= 0 ? 'مشمسوح' : 'مضاف') + '</button></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش ناس</span></div>') + '</div>',
+    'تمام', () => closeModal());
+  document.querySelectorAll('[data-aud]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.getAttribute('data-aud');
+    const cur = Array.isArray(DCget('dcStoryAudience', null)) ? DCget('dcStoryAudience', []) : [];
+    const i = cur.indexOf(id);
+    if (i >= 0) cur.splice(i, 1); else cur.push(id);
+    DCset('dcStoryAudience', cur.length ? cur : null);
+    dchatStoryAudience();
+  }));
+}
+/* الستوري بتظهر لو مفيش تحديد، أو اللي شايفها في القايمة */
+function dchatStoryVisible(fromUid) {
+  const list = DCget('dcStoryAudience', null);
+  if (!Array.isArray(list) || !list.length) return true;
+  return list.indexOf(fromUid) >= 0;
+}
+window.__dcStoryVisible = dchatStoryVisible;
+
+function dchatAttendance() {
+  const t = activeChat || (allChats || [])[0];
+  if (!t) { toast('مفيش محادثات'); return; }
+  const key = 'dcAttend:' + t.id;
+  const list = DCget(key, []);
+  openModal('قائمة حضور اختيارية',
+    '<p class="muted small">قايمة حضور للمحادثة دي — ' + list.length + ' اسم.</p>' +
+    '<label class="field"><span>اسم</span><input id="att-name" type="text" maxlength="30" placeholder="اكتب اسم"></label>' +
+    '<div class="prof-card">' + (list.length ? list.map((n, i) => '<div class="prof-row"><b>' + esc(n) + '</b><button type="button" class="btn ghost" data-att="' + i + '">شيل</button></div>').join('') : '<div class="prof-row"><b>فاضية</b><span>مفيش أسماء</span></div>') + '</div>',
+    'ضيف', () => {
+      const v = String((document.getElementById('att-name') || {}).value || '').trim();
+      if (!v) { toast('اكتب اسم'); return; }
+      const cur = DCget(key, []); cur.push(v); DCset(key, cur.slice(-100)); dchatAttendance();
+    });
+  document.querySelectorAll('[data-att]').forEach((b) => b.addEventListener('click', () => {
+    const cur = DCget(key, []); cur.splice(Number(b.getAttribute('data-att')), 1); DCset(key, cur); dchatAttendance();
+  }));
+}
+
+function dchatBlurBg() {
+  const on = !DCget('dcBlurBg', false);
+  DCset('dcBlurBg', on);
+  dchatApplyBlur();
+  toast(on ? 'خلفية مموّهة' : 'الخلفية العادية');
+}
+function dchatApplyBlur() {
+  try {
+    const el2 = document.getElementById('messages');
+    if (!el2) return;
+    el2.style.backdropFilter = DCget('dcBlurBg', false) ? 'blur(6px)' : '';
+    el2.style.webkitBackdropFilter = DCget('dcBlurBg', false) ? 'blur(6px)' : '';
+  } catch (e) {}
+}
+window.__dcApplyBlur = dchatApplyBlur;
+
+function dchatFriendship() {
+  const t = activeChat || (allChats || [])[0];
+  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  let first = 0, media = 0;
+  docs.forEach((d) => {
+    const m = d.data() || {};
+    const at = m.ts && m.ts.seconds ? m.ts.seconds * 1000 : 0;
+    if (at && (!first || at < first)) first = at;
+    if (m.file || m.type === 'file' || m.type === 'image') media++;
+  });
+  const days = first ? Math.max(1, Math.round((Date.now() - first) / 86400000)) : 0;
+  openModal('عدّاد صداقة وألبوم ذكريات',
+    '<div class="prof-card"><div class="prof-row"><b id="fr-days">' + (days || '—') + '</b><span>يوم من أول رسالة</span></div>' +
+    '<div class="prof-row"><b id="fr-media">' + media + '</b><span>وسيط في ألبوم الذكريات</span></div>' +
+    '<div class="prof-row"><b>' + esc((t && t.name) || 'محادثة') + '</b><span>المحادثة</span></div></div>');
+}
+window.__dcFriendDays = () => {
+  try { const d = document.getElementById('fr-days'); return d ? d.textContent : ''; } catch (e) { return ''; }
+};
+
+function dchatSpoiler(text) {
+  /* ||النص|| = نص مخفي: بيتغطى لحد ما تدوس عليه */
+  try {
+    const s2 = String(text || '');
+    if (s2.indexOf('||') < 0) return null;
+    return s2.replace(/\|\|([^|]{1,200})\|\|/g, function (_m, inner) {
+      return '<span class="dc-spoiler" style="background:#1b2735;color:transparent;border-radius:6px;padding:0 4px;cursor:pointer" onclick="this.style.background=\'transparent\';this.style.color=\'inherit\'">' + esc(inner) + '</span>';
+    });
+  } catch (e) { return null; }
+}
+window.__dcSpoiler = dchatSpoiler;
+
+function dchatHdMedia() {
+  const on = !DCget('dcHd', false);
+  DCset('dcHd', on);
+  toast(on ? 'جودة HD مفعّلة' : 'جودة عادية');
+}
+function dchatImageQuality() { return DCget('dcHd', false) ? 0.92 : 0.7; }
+window.__dcImgQuality = dchatImageQuality;
+
+function dchatMentionAll() {
+  const t = activeChat;
+  if (!t) { toast('افتح محادثة'); return; }
+  const members = (t.members || []).filter((u) => u !== me.uid);
+  const inp = document.getElementById('msg-input');
+  if (!inp) { toast('الخانة مش موجودة'); return; }
+  const names = members.map((u) => '@' + (senderName(u) || 'عضو')).join(' ');
+  inp.value = (inp.value ? inp.value + ' ' : '') + (names || '@الكل');
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  toast('اتعمل منشن للكل');
+}
+
+function dchatNickname() {
+  const t = activeChat || (allChats || [])[0];
+  if (!t) { toast('مفيش محادثات'); return; }
+  const key = 'dcNick:' + t.id;
+  const cur = DCget(key, '');
+  openModal('اسم مستعار لكل جهة',
+    '<p class="muted small">اسم بيظهرلك انت بس في القايمة وفي عنوان المحادثة.</p>' +
+    '<label class="field"><span>الاسم المستعار</span><input id="nick-in" type="text" maxlength="30" value="' + esc(cur) + '" placeholder="فاضي = الاسم الأصلي"></label>',
+    'احفظ', () => {
+      const v = String((document.getElementById('nick-in') || {}).value || '').trim();
+      if (v) DCset(key, v); else { try { localStorage.removeItem(key); } catch (e) {} }
+      toast(v ? 'اتحفظ الاسم المستعار' : 'اتشال');
+    });
+}
+window.__dcNick = (id) => DCget('dcNick:' + id, '');
+
+function dchatUnitConvert() {
+  const conv = (v, f, t2) => {
+    const m = { m: 1, km: 1000, cm: 0.01, ft: 0.3048, in: 0.0254 };
+    return v * m[f] / m[t2];
+  };
+  openModal('تحويل وحدات',
+    '<label class="field"><span>القيمة</span><input id="u-v" type="number" value="1" step="0.01"></label>' +
+    '<label class="field"><span>من</span><input id="u-f" type="text" value="m" maxlength="3" dir="ltr"></label>' +
+    '<label class="field"><span>إلى</span><input id="u-t" type="text" value="ft" maxlength="3" dir="ltr"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="u-out">—</b><span>النتيجة</span></div></div>' +
+    '<p class="muted small" dir="ltr">m · km · cm · ft · in</p>',
+    'حوّل', () => {
+      const v = Number((document.getElementById('u-v') || {}).value || 0);
+      const f = String((document.getElementById('u-f') || {}).value || 'm');
+      const t2 = String((document.getElementById('u-t') || {}).value || 'ft');
+      const out = document.getElementById('u-out');
+      const r = conv(v, f, t2);
+      if (out) out.textContent = isFinite(r) ? (Math.round(r * 1000) / 1000) : 'وحدة مش معروفة';
+    });
+}
+
+function dchatPercentCalc() {
+  openModal('حاسبة النسبة',
+    '<label class="field"><span>النسبة %</span><input id="pc-p" type="number" value="15" step="0.1"></label>' +
+    '<label class="field"><span>من الرقم</span><input id="pc-v" type="number" value="200" step="0.1"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="pc-out">—</b><span>الناتج</span></div></div>',
+    'احسب', () => {
+      const p = Number((document.getElementById('pc-p') || {}).value || 0);
+      const v = Number((document.getElementById('pc-v') || {}).value || 0);
+      const out = document.getElementById('pc-out');
+      if (out) out.textContent = String(Math.round((p * v / 100) * 100) / 100);
+    });
+}
+
 function openArabicFonts() {
   const cur = DCget('dcFont', 'system');
   const opts = [
@@ -13613,6 +13776,16 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ألبومات ذكية', s: (() => { const n = smartAlbums().length; return n ? (n + ' ألبوم بالشهر') : 'مفيش وسائط محمّلة'; })(), go: () => openSmartAlbums() },
       { t: 'الرسائل المحفوظة', s: (starredIds.size || 0) + ' رسالة', go: () => openSavedList() },
       { t: 'بطاقة تعريف تفاعلية', s: 'اسمك ورقمك وأزرار سريعة', go: () => openProfileCard() },
+      { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
+      { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
+      { t: 'خلفية مموّهة', s: DCget('dcBlurBg', false) ? 'مفعّلة' : 'مقفولة', go: () => dchatBlurBg() },
+      { t: 'عدّاد صداقة وألبوم ذكريات', s: 'أيام من أول رسالة + عدد الوسائط', go: () => dchatFriendship() },
+      { t: 'نص مخفي (سبويلر)', s: '||النص|| بيتغطى لحد ما تدوس', go: () => { openModal('نص مخفي', '<p class="muted small">اكتب النص بين شرطتين مائلتين: <b dir="ltr">||سر||</b> — هيظهر مغطى واللي يدوس عليه يشوفه.</p><div class="prof-card"><div class="prof-row"><b>مثال</b><span>' + dchatSpoiler('ده ||سر|| مخفي') + '</span></div></div>', 'تمام', () => closeModal()); } },
+      { t: 'جودة HD للصور', s: DCget('dcHd', false) ? 'مفعّلة (0.92)' : 'عادية (0.7)', go: () => dchatHdMedia() },
+      { t: 'منشن للكل', s: 'يحط أسماء الكل في الخانة', go: () => dchatMentionAll() },
+      { t: 'اسم مستعار لكل جهة', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcNick:' + t.id, '') : ''; return n || 'الاسم الأصلي'; })(), go: () => dchatNickname() },
+      { t: 'تحويل وحدات', s: 'متر · كيلو · سنتي · قدم · بوصة', go: () => dchatUnitConvert() },
+      { t: 'حاسبة النسبة', s: 'نسبة من رقم', go: () => dchatPercentCalc() },
       { t: 'كلمة مرور للمحادثة', s: (() => { const t = activeChat || (allChats || [])[0]; return t && DCget('dcPin:' + t.id, '') ? 'مقفولة' : 'مفتوحة'; })(), go: () => openChatPin() },
       { t: 'وسوم الرسايل', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? Object.keys(DCget('dcTags:' + t.id, {})).length : 0; return n ? (n + ' وسم') : 'مفيش وسوم'; })(), go: () => openMsgTags() },
       { t: 'رد آلي خارج أوقات العمل', s: (() => { const c = DCget('dcWorkHours', null); if (!c || !c.from) return 'مش مظبوط'; return (c.from + ' – ' + c.to); })(), go: () => openWorkHours() },
