@@ -5338,6 +5338,7 @@ function dchatNickname() {
     'احفظ', () => {
       const v = String((document.getElementById('nick-in') || {}).value || '').trim();
       if (v) DCset(key, v); else { try { localStorage.removeItem(key); } catch (e) {} }
+      try { renderChats(); } catch (e) {}
       toast(v ? 'اتحفظ الاسم المستعار' : 'اتشال');
     });
 }
@@ -5564,6 +5565,7 @@ async function openChat(chatId, peerUid, label, meta) {
   /* منشن معلّق من الإعدادات: بيتحط أول ما المحادثة تفتح */
   setTimeout(() => {
     try {
+      try { dchatApplyFont(); dchatApplyBlur(); } catch (e) {}
       if (!DCget('dcPendingMention', false)) return;
       const t2 = (allChats || []).find((x) => x.id === chatId) || { members: [me.uid] };
       const names = (t2.members || []).filter((u) => u !== me.uid).map((u) => '@' + (senderCache.get(u) || String(u || '').slice(0, 6))).join(' ');
