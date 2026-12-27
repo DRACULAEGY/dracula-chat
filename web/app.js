@@ -5086,6 +5086,65 @@ function openProfileCard() {
   const cp = document.getElementById('card-copy-phone'); if (cp) cp.onclick = async () => { await copyText(String(phone || '')); toast('اتنسخ الرقم'); };
   const sh = document.getElementById('card-share'); if (sh) sh.onclick = () => { try { shareApp(); } catch (e) {} };
 }
+function openArabicFonts() {
+  const cur = DCget('dcFont', 'system');
+  const opts = [
+    ['system', 'خط النظام', 'inherit'],
+    ['cairo', 'خط عريض واضح', '"Segoe UI", Tahoma, sans-serif'],
+    ['serif', 'خط بمُشرّفات', 'Amiri, "Times New Roman", serif'],
+    ['mono', 'خط ثابت العرض', '"Courier New", monospace'],
+  ];
+  openModal('خطوط عربية وأحجام',
+    '<p class="muted small">الخط ده بيتطبق على نص الرسايل في كل المحادثات.</p>' +
+    '<div class="prof-card">' + opts.map((o) => '<div class="prof-row"><b style="font-family:' + o[2] + '">' + esc(o[1]) + '</b><button type="button" class="btn ghost" data-font="' + o[0] + '">' + (cur === o[0] ? 'مختار' : 'اختار') + '</button></div>').join('') + '</div>');
+  document.querySelectorAll('[data-font]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.getAttribute('data-font');
+    const o = opts.find((x) => x[0] === id);
+    DCset('dcFont', id);
+    try { document.querySelectorAll('#messages .msg-body, #messages .msg').forEach((n) => { n.style.fontFamily = o[2]; }); } catch (e) {}
+    openArabicFonts();
+    toast('اتغير الخط');
+  }));
+}
+function openSelfChat() {
+  if (!me || !me.uid) { toast('سجّل الدخول الأول'); return; }
+  const id = me.uid;
+  openModal('دردشة ذاتية',
+    '<p class="muted small">محادثة مع نفسك: ملاحظات وروابط وإشارات مرجعية بتفضل معاك.</p>',
+    'افتح', async () => {
+      closeModal();
+      try {
+        await setDoc(doc(db, 'chats', id), { members: [me.uid], createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+        openChat(id, me.uid, 'أنا');
+      } catch (e) { toast('مش قادر أفتحها'); }
+    });
+}
+function openSafeDrive() {
+  openModal('وضع القيادة الآمنة',
+    '<p class="muted small">٣ أزرار كبيرة بس — أقل لمس وأقل تشتيت.</p>' +
+    '<div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">' +
+    '<button type="button" class="btn" id="drive-call" style="padding:18px;font-size:18px">اتصل بآخر محادثة</button>' +
+    '<button type="button" class="btn" id="drive-reply" style="padding:18px;font-size:18px">رد سريع: «أنا في الطريق»</button>' +
+    '<button type="button" class="btn" id="drive-home" style="padding:18px;font-size:18px">رجوع للرئيسية</button></div>',
+    'تمام', () => closeModal());
+  const dc2 = document.getElementById('drive-call');
+  if (dc2) dc2.onclick = () => {
+    const last = DCget('dcLastChat', null);
+    if (!last || !last.peerUid) { toast('مفيش محادثة أخيرة'); return; }
+    try { startCall(last.peerUid, last.name || ''); } catch (e) { toast('المكالمة مش متاحة دلوقتي'); }
+  };
+  const dr = document.getElementById('drive-reply');
+  if (dr) dr.onclick = async () => {
+    const last = DCget('dcLastChat', null);
+    if (!last || !last.id) { toast('مفيش محادثة أخيرة'); return; }
+    try {
+      await setDoc(doc(collection(db, 'chats', last.id, 'messages')), { from: me.uid, text: 'أنا في الطريق', ts: serverTimestamp(), type: 'text' });
+      toast('اتبعت الرد');
+    } catch (e) { toast('مابعثش'); }
+  };
+  const dh = document.getElementById('drive-home');
+  if (dh) dh.onclick = () => { closeModal(); try { setTab('chats'); } catch (e) {} };
+}
 function openDailyReminder() {
   const r = DCget('dcReminder', null);
   openModal('منبه يومي',
@@ -13423,6 +13482,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ألبومات ذكية', s: (() => { const n = smartAlbums().length; return n ? (n + ' ألبوم بالشهر') : 'مفيش وسائط محمّلة'; })(), go: () => openSmartAlbums() },
       { t: 'الرسائل المحفوظة', s: (starredIds.size || 0) + ' رسالة', go: () => openSavedList() },
       { t: 'بطاقة تعريف تفاعلية', s: 'اسمك ورقمك وأزرار سريعة', go: () => openProfileCard() },
+      { t: 'خطوط عربية وأحجام', s: (() => { const f = DCget('dcFont', 'system'); return f === 'system' ? 'خط النظام' : f; })(), go: () => openArabicFonts() },
+      { t: 'دردشة ذاتية', s: 'محادثة مع نفسك', go: () => openSelfChat() },
+      { t: 'وضع القيادة الآمنة', s: '٣ أزرار كبيرة', go: () => openSafeDrive() },
       { t: 'منبه يومي', s: (() => { const r = DCget('dcReminder', null); return r && r.on ? ('مفعّل — ' + r.time) : 'مقفول'; })(), go: () => openDailyReminder() },
       { t: 'قائمة مهام سريعة', s: (() => { const l = DCget('dcTasks', []); const d = l.filter((x) => x && x.done).length; return l.length ? (l.length + ' مهمة · ' + d + ' خلصت') : 'مفيش مهام'; })(), go: () => openQuickTasks() },
       { t: 'ملاحظة سريعة', s: (() => { const n = DCget('dcNote', ''); return n ? String(n).slice(0, 30) : 'فاضية'; })(), go: () => openQuickNote() },
