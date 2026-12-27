@@ -124,6 +124,7 @@ function renderServerBanner() {
 }
 function markServerOk() {
   serverState.lastOkAt = Date.now();
+  serverState.fails = 0;
   if (serverState.down) { serverState.down = false; renderServerBanner(); }
 }
 function markServerDown(err) {
@@ -133,6 +134,10 @@ function markServerDown(err) {
   } catch (e) {}
   const code = (err && (err.code || err.message)) || 'unknown';
   serverState.reason = String(code).slice(0, 120);
+  /* غلطة واحدة مابتقلبش الشاشة بانر: مستمع واحد بيرجع permission-denied مايعنيش إن السيرفر واقع.
+     البانر بيطلع بعد خطأين ورا بعض، وأي نجاح بيصفّر العدّاد. */
+  serverState.fails = (serverState.fails || 0) + 1;
+  if (serverState.fails < 2) return;
   if (!serverState.down) { serverState.down = true; }
   renderServerBanner();
 }
@@ -2016,7 +2021,8 @@ onAuthStateChanged(auth, async (user) => {
   if (permsDone === '1') show('#screen-home'); else openPermissionScreen();
   if (window.__fcmToken) window.__setPushToken(window.__fcmToken);
   watchChats();
-  /* الستوري على الطلب: مفيش قراءة عند الفتح — بيتحمّل لما المستخدم يدوس عليه */
+  /* الستوري زي الأول: بيتحمّل مع الفتح، مش لما المستخدم يدوس */
+  loadStories();
   renderStories();
   initCalls();
   try { loadHiddenUids(); } catch (e) {}
@@ -3334,7 +3340,9 @@ function buildMessageNodes(d, m) {
     }
     if (m.type === 'file' && m.file) {
       const fb = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'), '');
-      fb.appendChild(inlineFileBubble(m));
+      /* d.id لازم يوصل للفقاعة: من غيره مفتاح «اتفتحت» بيبقى '' لكل الرسايل،
+         فأول فتحة بتقفل كل رسايل «تُفتح مرة واحدة» في المحادثة. */
+      fb.appendChild(inlineFileBubble(Object.assign({}, m, { id: d.id })));
       const capTxt = (m.text && m.file && m.text !== m.file.name) ? String(m.text) : '';
       if (capTxt) fb.appendChild(el('div', 'file-caption', capTxt));
       fb.appendChild(el('span', 't', fmtTime(m.ts)));
@@ -14109,8 +14117,15 @@ function applyNoSave(on) {
     }, true);
     document.addEventListener('copy', (ev) => {
       if (!ux.nosave) return;
-      const sel = String(window.getSelection ? window.getSelection() : '');
-      if (sel && document.querySelector('#messages')) { ev.preventDefault(); try { toast('النسخ مقفول — «منع حفظ المحتوى» مفعّل'); } catch (e) {} }
+      const sel = window.getSelection ? window.getSelection() : null;
+      const text = String(sel || '');
+      if (!text) return;
+      /* الشرط: التحديد نفسه جوه شاشة الرسايل — مش إن الشاشة موجودة في الصفحة،
+         وإلا النسخ بيقفل في التطبيق كله. */
+      const node = sel && sel.anchorNode;
+      const host = node && (node.nodeType === 1 ? node : node.parentElement);
+      const insideMsgs = !!(host && host.closest && host.closest('#messages'));
+      if (insideMsgs) { ev.preventDefault(); try { toast('النسخ مقفول — «منع حفظ المحتوى» مفعّل'); } catch (e) {} }
     }, true);
   }
 }
@@ -14264,12 +14279,17 @@ async function deleteMyAccountData(user) {
       try { await deleteDoc(d.ref); report.privates++; } catch (e) { report.failed++; }
     }
   } catch (e) { report.failed++; }
-  const myChats = (allChats || []).slice(0, 40);
+  const myChats = (allChats || []);
   for (const ch of myChats) {
     try {
-      const snap = await getDocs(query(collection(db, 'chats', ch.id, 'messages'), where('from', '==', user.uid), limit(200)));
-      for (const d of snap.docs) {
-        try { await deleteDoc(d.ref); report.messages++; } catch (e) { report.failed++; }
+      /* كل المحادثات، وكل رسايلي فيها — بندور على دفعات لحد ما تخلص، مش أول ٢٠٠ بس */
+      for (let round = 0; round < 25; round++) {
+        const snap = await getDocs(query(collection(db, 'chats', ch.id, 'messages'), where('from', '==', user.uid), limit(200)));
+        if (!snap.docs.length) break;
+        for (const d of snap.docs) {
+          try { await deleteDoc(d.ref); report.messages++; } catch (e) { report.failed++; }
+        }
+        if (snap.docs.length < 200) break;
       }
       report.chats++;
     } catch (e) { report.failed++; }
@@ -14303,9 +14323,26 @@ function openDeleteAccount() {
         toast('اتمسحت بياناتك، بس حساب الدخول محتاج تسجيل دخول جديد عشان يتمسح — سجّل خروج ودخول وجرب تاني');
         return;
       }
-      try { localStorage.clear(); } catch (e) {}
-      try { location.reload(); } catch (e) {}
-      toast('اتمسح الحساب (' + rep.messages + ' رسالة · ' + rep.privates + ' مستند خاص)');
+      /* الحساب المحذوف بس: مفاتيحه هو، مش بيانات أي حساب تاني على نفس الجهاز. */
+      const gone = [];
+      try {
+        const uid = user.uid;
+        const kill = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.indexOf(uid) >= 0) kill.push(k);
+        }
+        kill.forEach((k) => { try { localStorage.removeItem(k); gone.push(k); } catch (e) {} });
+      } catch (e) {}
+      openModal('اتمسح الحساب',
+        '<div class="prof-card">' +
+        '<div class="prof-row"><b>' + rep.chats + '</b><span>محادثة اتفحصت</span></div>' +
+        '<div class="prof-row"><b>' + rep.messages + '</b><span>رسالة اتمسحت</span></div>' +
+        '<div class="prof-row"><b>' + rep.privates + '</b><span>مستند خاص اتمسح</span></div>' +
+        '<div class="prof-row"><b>' + rep.failed + '</b><span>عملية فشلت</span></div>' +
+        '<div class="prof-row"><b>' + gone.length + '</b><span>مفتاح محلي اتمسح</span></div>' +
+        '</div><p class="muted small">مفاتيح الحسابات التانية على الجهاز زي ما هي.</p>',
+        'تمام', () => { closeModal(); try { location.reload(); } catch (e) {} });
     });
   $('#modal').dataset.surface = 'delete-account';
 }
@@ -14326,17 +14363,20 @@ async function handleNotificationReply(chatId, text) {
   try {
     const chat = (allChats || []).find((c) => c.id === chatId);
     if (!chat) { toast('المحادثة مش موجودة'); return; }
+    /* allChats مافيهاش peerUid — الطرف التاني هو العضو اللي مش أنا */
+    const peerUid = ((chat.members || []).find((u) => u !== me.uid)) || chat.peerUid || '';
+    if (!peerUid) { toast('المحادثة مش موجودة'); return; }
     const clientId = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : ('R' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)));
     const payload = { from: me.uid, text: String(text).slice(0, 4000), ts: serverTimestamp(), type: 'text' };
     const ref = doc(db, 'chats', chatId, 'messages', clientId);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      await outboxAddLocked({ localId: clientId, clientId, chatId, peerUid: chat.peerUid, text: payload.text, silent: false, mentions: [], replyTo: null });
+      await outboxAddLocked({ localId: clientId, clientId, chatId, peerUid, text: payload.text, silent: false, mentions: [], replyTo: null });
       toast('الرد اتسجل في الطابور');
       return;
     }
     await setDoc(ref, payload);
     armMsgAck(chatId, clientId, null);
-    try { await touchChat(chatId, chat.peerUid, { lastMessage: String(payload.text).slice(0, 80), unread: { [chat.peerUid]: increment(1) } }); } catch (e) {}
+    try { await touchChat(chatId, peerUid, { lastMessage: String(payload.text).slice(0, 80), unread: { [peerUid]: increment(1) } }); } catch (e) {}
     toast('اتبعث الرد من الإشعار');
   } catch (e) { toast('الرد مابعتش'); }
 }
