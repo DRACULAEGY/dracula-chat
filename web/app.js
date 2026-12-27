@@ -6332,8 +6332,14 @@ if ($('#sel-quote')) $('#sel-quote').addEventListener('click', () => {
 
 if ($('#sel-forward')) $('#sel-forward').addEventListener('click', async () => {
   /* ملاحظة: forwardTexts بياخد عدّادات السلسلة عشان «محوّلة كتير» توصل ٣ من التحديد المتعدد كمان */
-  const texts = selectedTexts();
-  const counts = selectedDocs().map((d) => Number((d.data() || {}).fwdCount) || 0);
+  /* الأزواج بتتبني من نفس المصدر قبل أي فلترة: الصور والملفات مالهاش نص،
+     ولو الفلتر اتطبق على النصوص لوحدها العدّاد بيتزح لرسالة تانية. */
+  const pairs = selectedDocs().map((d) => {
+    const m = d.data() || {};
+    return { t: String(m.text || '').slice(0, 1000), c: Number(m.fwdCount) || 0 };
+  }).filter((x) => x.t);
+  const texts = pairs.map((x) => x.t);
+  const counts = pairs.map((x) => x.c);
   if (!texts.length) return toast('مفيش رسالة نصية في اللي اخترته');
   await forwardTexts(texts, counts);
 });
