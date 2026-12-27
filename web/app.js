@@ -13782,7 +13782,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'عدّاد صداقة وألبوم ذكريات', s: 'أيام من أول رسالة + عدد الوسائط', go: () => dchatFriendship() },
       { t: 'نص مخفي (سبويلر)', s: '||النص|| بيتغطى لحد ما تدوس', go: () => { openModal('نص مخفي', '<p class="muted small">اكتب النص بين شرطتين مائلتين: <b dir="ltr">||سر||</b> — هيظهر مغطى واللي يدوس عليه يشوفه.</p><div class="prof-card"><div class="prof-row"><b>مثال</b><span>' + dchatSpoiler('ده ||سر|| مخفي') + '</span></div></div>', 'تمام', () => closeModal()); } },
       { t: 'جودة HD للصور', s: DCget('dcHd', false) ? 'مفعّلة (0.92)' : 'عادية (0.7)', go: () => dchatHdMedia() },
-      { t: 'منشن للكل', s: 'يحط أسماء الكل في الخانة', go: () => dchatMentionAll() },
+      { t: 'منشن للكل', s: 'يحط أسماء الكل في الخانة', go: () => { const t = activeChat || (allChats || [])[0]; if (!t) { toast('مفيش محادثات'); return; } if (!document.getElementById('msg-input')) { openChat(t.id, t.peerUid || '', t.name || ''); setTimeout(() => { try { dchatMentionAll(); } catch (e) {} }, 900); } else dchatMentionAll(); } },
       { t: 'اسم مستعار لكل جهة', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcNick:' + t.id, '') : ''; return n || 'الاسم الأصلي'; })(), go: () => dchatNickname() },
       { t: 'تحويل وحدات', s: 'متر · كيلو · سنتي · قدم · بوصة', go: () => dchatUnitConvert() },
       { t: 'حاسبة النسبة', s: 'نسبة من رقم', go: () => dchatPercentCalc() },
