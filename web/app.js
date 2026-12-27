@@ -2156,6 +2156,8 @@ function homeGroups() {
   return (allChats || []).filter(c => !c.channel && (c.type === 'group' || (c.members || []).length > 2) && !c.archived?.[me.uid] && chatIsVisible(c))
     .filter(c => !queryText || ((c.name || c.title || '') + ' ' + (c.lastMessage || '')).toLocaleLowerCase('ar').includes(queryText));
 }
+/* إعادة رسم قايمة المحادثات — كانت بتنادى من مكانين ومش معرّفة، فالإخفاء مابيختفيش غير بالريلود */
+window.__rerenderChats = () => { try { renderChats(); } catch (e) {} };
 async function renderChats() {
   setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} try { paintTitleUnread(rowStats.unread); } catch (e) {} try { paintTodayCount(); } catch (e) {} }, 120);
   const box = $('#chat-list');
