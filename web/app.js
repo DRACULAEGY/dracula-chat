@@ -2057,7 +2057,7 @@ async function loadMoreChats() {
 }
 /* متقفول لحد ما الـcomposite index (members array-contains + lastAt desc) يتعمل من الـConsole.
    لما يتعمل: خليه true — والرجوع التلقائي هيمسك أي مشكلة. */
-let chatsOrderedOk = false;
+let chatsOrderedOk = true;   // الـcomposite index (members array-contains + lastAt desc) اتعمل ٢٧ ديسمبر — CICAgOjXh4EK
 function watchChats() {
   if (chatsUnsub) chatsUnsub();
   /* الترتيب على السيرفر بيجيب الأحدث فعلاً. لو الـcomposite index مش موجود، فايرستور بيرفض
