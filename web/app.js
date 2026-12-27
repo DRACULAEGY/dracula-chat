@@ -5086,6 +5086,90 @@ function openProfileCard() {
   const cp = document.getElementById('card-copy-phone'); if (cp) cp.onclick = async () => { await copyText(String(phone || '')); toast('اتنسخ الرقم'); };
   const sh = document.getElementById('card-share'); if (sh) sh.onclick = () => { try { shareApp(); } catch (e) {} };
 }
+function openDailyReminder() {
+  const r = DCget('dcReminder', null);
+  openModal('منبه يومي',
+    '<p class="muted small">وقت بتفتكره كل يوم إنك ترجع تطمن على رسايلك.</p>' +
+    '<label class="field"><span>الوقت (٢٤ ساعة)</span><input id="rem-time" type="time" value="' + esc((r && r.time) || '20:00') + '"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="rem-state">' + (r && r.on ? ('مفعّل — ' + esc(r.time)) : 'مقفول') + '</b><span>الحالة</span></div></div>',
+    'احفظ', () => {
+      const t = document.getElementById('rem-time');
+      DCset('dcReminder', { time: String((t && t.value) || '20:00'), on: true });
+      toast('اتحفظ المنبه');
+    });
+}
+function openQuickTasks() {
+  const list = DCget('dcTasks', []);
+  openModal('قائمة مهام سريعة',
+    '<p class="muted small">مهامك بتتحفظ على الجهاز، ومش بتتبعت لأي حد.</p>' +
+    '<label class="field"><span>مهمة جديدة</span><input id="task-new" type="text" maxlength="80" placeholder="اكتب مهمة"></label>' +
+    '<div class="prof-card" id="task-list">' + (list.length ? list.map((t, i) => '<div class="prof-row"><b>' + (t.done ? '✓ ' : '') + esc(t.t) + '</b><button type="button" class="btn ghost" data-task="' + i + '">' + (t.done ? 'شيل' : 'خلص') + '</button></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش مهام لسه</span></div>') + '</div>',
+    'ضيف', () => {
+      const el2 = document.getElementById('task-new');
+      const t = String((el2 && el2.value) || '').trim();
+      if (!t) { toast('اكتب مهمة'); return; }
+      const cur = DCget('dcTasks', []); cur.push({ t, done: false }); DCset('dcTasks', cur.slice(-50));
+      openQuickTasks();
+    });
+  document.querySelectorAll('[data-task]').forEach((b) => b.addEventListener('click', () => {
+    const cur = DCget('dcTasks', []); const i = Number(b.getAttribute('data-task'));
+    if (cur[i]) cur[i].done = !cur[i].done; DCset('dcTasks', cur); openQuickTasks();
+  }));
+}
+function openQuickNote() {
+  const n = DCget('dcNote', '');
+  openModal('ملاحظة سريعة',
+    '<p class="muted small">ملاحظة واحدة بتفضل على الجهاز.</p>' +
+    '<label class="field"><span>الملاحظة</span><input id="note-txt" type="text" maxlength="300" value="' + esc(n) + '" placeholder="اكتب حاجة"></label>',
+    'احفظ', () => {
+      const el2 = document.getElementById('note-txt');
+      DCset('dcNote', String((el2 && el2.value) || ''));
+      toast('اتحفظت الملاحظة');
+    });
+}
+function openAgeCalc() {
+  openModal('حاسبة العمر',
+    '<p class="muted small">اكتب تاريخ ميلادك ويطلعلك عمرك بالسنين والأيام.</p>' +
+    '<label class="field"><span>تاريخ الميلاد</span><input id="age-date" type="date"></label>' +
+    '<div class="prof-card"><div class="prof-row"><b id="age-out">—</b><span>العمر</span></div></div>',
+    'احسب', () => {
+      const i = document.getElementById('age-date');
+      const v = String((i && i.value) || '');
+      const out = document.getElementById('age-out');
+      if (!v || !out) { toast('اختار تاريخ'); return; }
+      const d = new Date(v + 'T00:00:00');
+      if (isNaN(d.getTime())) { toast('تاريخ غير صحيح'); return; }
+      const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+      if (days < 0) { out.textContent = 'التاريخ في المستقبل'; return; }
+      out.textContent = Math.floor(days / 365) + ' سنة و ' + (days % 365) + ' يوم (' + days + ' يوم)';
+    });
+}
+function openShortcuts() {
+  const rows2 = [
+    ['Esc', 'يقفل أي نافذة مفتوحة'],
+    ['Ctrl + F', 'بحث في المحادثة'],
+    ['↑', 'تعديل آخر رسالة بعتها'],
+    ['Ctrl + Enter', 'إرسال بدون ما تسيب الخانة'],
+    ['Shift + Enter', 'سطر جديد'],
+  ];
+  openModal('اختصارات لوحة المفاتيح',
+    '<div class="prof-card">' + rows2.map((r) => '<div class="prof-row"><b dir="ltr">' + esc(r[0]) + '</b><span>' + esc(r[1]) + '</span></div>').join('') + '</div>');
+}
+function openStorageState() {
+  let bytes = 0; const rows2 = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i); const v = localStorage.getItem(k) || '';
+      const n = (k.length + v.length) * 2;
+      bytes += n;
+      rows2.push({ k, n });
+    }
+  } catch (e) {}
+  rows2.sort((a, b) => b.n - a.n);
+  openModal('حالة التخزين',
+    '<p class="muted small">' + Math.round(bytes / 1024) + ' كيلو مستخدمة على الجهاز في ' + rows2.length + ' مفتاح.</p>' +
+    '<div class="prof-card">' + (rows2.slice(0, 8).map((r) => '<div class="prof-row"><b>' + Math.round(r.n / 1024 * 10) / 10 + ' ك.ب</b><span dir="ltr">' + esc(r.k.slice(0, 28)) + '</span></div>').join('') || '<div class="prof-row"><b>فاضي</b><span>مفيش حاجة محفوظة</span></div>') + '</div>');
+}
 function openPriorityChats() {
   const pr = DCget('dcPriority', []);
   const list = (allChats || []).slice(0, 20);
@@ -13335,6 +13419,12 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ألبومات ذكية', s: (() => { const n = smartAlbums().length; return n ? (n + ' ألبوم بالشهر') : 'مفيش وسائط محمّلة'; })(), go: () => openSmartAlbums() },
       { t: 'الرسائل المحفوظة', s: (starredIds.size || 0) + ' رسالة', go: () => openSavedList() },
       { t: 'بطاقة تعريف تفاعلية', s: 'اسمك ورقمك وأزرار سريعة', go: () => openProfileCard() },
+      { t: 'منبه يومي', s: (() => { const r = DCget('dcReminder', null); return r && r.on ? ('مفعّل — ' + r.time) : 'مقفول'; })(), go: () => openDailyReminder() },
+      { t: 'قائمة مهام سريعة', s: (() => { const l = DCget('dcTasks', []); const d = l.filter((x) => x && x.done).length; return l.length ? (l.length + ' مهمة · ' + d + ' خلصت') : 'مفيش مهام'; })(), go: () => openQuickTasks() },
+      { t: 'ملاحظة سريعة', s: (() => { const n = DCget('dcNote', ''); return n ? String(n).slice(0, 30) : 'فاضية'; })(), go: () => openQuickNote() },
+      { t: 'حاسبة العمر', s: 'بالسنين والأيام', go: () => openAgeCalc() },
+      { t: 'اختصارات لوحة المفاتيح', s: '٥ اختصارات', go: () => openShortcuts() },
+      { t: 'حالة التخزين', s: (() => { try { return Math.round(localStorage.length) + ' مفتاح على الجهاز'; } catch (e) { return '—'; } })(), go: () => openStorageState() },
       { t: 'محادثات الأولوية', s: (() => { const n = DCget('dcPriority', []).length; return n ? (n + ' محادثة فوق القائمة') : 'مفيش محادثة أولوية'; })(), go: () => openPriorityChats() },
     ];
     uxRows.forEach((r) => {
