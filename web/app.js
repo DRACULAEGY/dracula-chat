@@ -419,9 +419,7 @@ function show(screen, { keepChat = false } = {}) {
       if (messagesUnsub) { messagesUnsub(); messagesUnsub = null; }
       if (peerUnsub) { peerUnsub(); peerUnsub = null; }
       if (typeof chatDocUnsub !== 'undefined' && chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
-      lastMessagesSnap = null;
-      /* نفس المسح للنسخة التانية: محادثة مقفولة مالهاش رسايل محمّلة في الذاكرة */
-      try { window.__dcLastMsgs = null; } catch (e) {}
+      clearChatMemory();
       activeChat = null;
       chatMeta = {}; pollSig = '';
     }
@@ -6211,6 +6209,7 @@ $('#back-btn').addEventListener('click', () => {
   if (chatDocUnsub) { chatDocUnsub(); chatDocUnsub = null; }
   activeChat = null;
   chatMeta = {}; pollSig = '';
+  clearChatMemory();
   if (window.__shellTab) window.__shellTab(returnTab); else show('#screen-home');
 });
 
@@ -7556,6 +7555,13 @@ $('#chat-search-close').addEventListener('click', () => {
 });
 
 let lastMessagesSnap = null;
+/* قفل المحادثة: مفيش رسايل محمّلة تفضل في الذاكرة بعد ما الشات يتقفل —
+   المسارين (زرار الرجوع + أي خروج لشاشة تانية) بينادوا الدالة دي. */
+function clearChatMemory() {
+  lastMessagesSnap = null;
+  try { window.__dcLastMsgs = null; } catch (e) {}
+  try { renderLocalPins(); } catch (e) {}
+}
 // Scheduled deletes run on whichever device has the chat open.
 let sdTimer = null;
 function startDeleteSweeper() {
