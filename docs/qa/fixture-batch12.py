@@ -195,6 +195,43 @@ def sc_batch(profile):
         chk['بطاقة تعريف: ٣ أزرار'] = (r == 'OK') and btns is True
         close_modal(c)
 
+        # ٢٣) كلمة مرور للمحادثة
+        r = row(c, 'كلمة مرور للمحادثة')
+        t23 = str(modal_text(c))
+        c.ev("(()=>{const i=document.getElementById('pin-set');if(!i)return 0;i.value='4321';return 1})()")
+        ok_modal(c)
+        pin_set = c.ev("(()=>{try{return Object.keys(localStorage).filter(k=>k.indexOf('dcPin:')===0).length}catch(e){return -1}})()")
+        blocked = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dcPin:')===0);if(!k)return 'NOKEY';const id=k.split(':')[1];window.__dcAskPinOpen(id,'','');const m=document.getElementById('modal');return !!(m&&!m.hidden&&document.getElementById('pin-in'))}catch(e){return 'ERR'}})()")
+        c.ev("(()=>{const i=document.getElementById('pin-in');if(i)i.value='0000';const o=document.getElementById('modal-ok');if(o)o.click();return 1})()")
+        c.pump(1)
+        still_locked = c.ev("(()=>{const m=document.getElementById('modal');return !!(m&&!m.hidden&&document.getElementById('pin-in'))})()")
+        chk['قفل المحادثة: بيمنع الغلط'] = (r == 'OK') and ('كلمة سر' in t23) and (pin_set == 1) and (blocked is True) and (still_locked is True)
+        c.ev("(()=>{const i=document.getElementById('pin-in');if(i)i.value='4321';const o=document.getElementById('modal-ok');if(o)o.click();return 1})()")
+        c.pump(2)
+        unlocked = c.ev("(()=>{const m=document.getElementById('modal');return !(m&&!m.hidden)})()")
+        chk['قفل المحادثة: بيفتح بالصح'] = unlocked is True
+        close_modal(c)
+
+        # ٢٤) وسوم الرسايل
+        go_settings(c)
+        r = row(c, 'وسوم الرسايل')
+        c.ev("(()=>{const i=document.getElementById('tag-txt');if(!i)return 0;i.value='مهم';return 1})()")
+        ok_modal(c)
+        tg = c.ev("(()=>{try{const k=Object.keys(localStorage).find(x=>x.indexOf('dcTags:')===0);if(!k)return 0;return Object.keys(JSON.parse(localStorage.getItem(k)||'{}')).length}catch(e){return -1}})()")
+        t24 = str(modal_text(c))
+        chk['وسوم الرسايل: الوسم اتخزن وظهر'] = (r == 'OK') and (tg == 1) and ('مهم' in t24)
+        close_modal(c)
+
+        # ٢٥) رد آلي خارج أوقات العمل
+        r = row(c, 'رد آلي خارج أوقات العمل')
+        c.ev("(()=>{const now=new Date();const f=String(now.getHours()).padStart(2,'0')+':00';const t=String(Math.min(23,now.getHours()+1)).padStart(2,'0')+':59';const a=document.getElementById('wh-from'),b=document.getElementById('wh-to');if(a)a.value=f;if(b)b.value=t;return 1})()")
+        ok_modal(c)
+        inwork = c.ev("(()=>{try{return window.__dcInWorkHours()}catch(e){return 'ERR'}})()")
+        c.ev("(()=>{try{localStorage.setItem('dcWorkHours',JSON.stringify({from:'00:00',to:'00:01'}));return 1}catch(e){return 0}})()")
+        outwork = c.ev("(()=>{try{return window.__dcInWorkHours()}catch(e){return 'ERR'}})()")
+        chk['رد آلي خارج أوقات العمل: الشرط بيفرّق'] = (r == 'OK') and (inwork is True) and (outwork is False)
+        close_modal(c)
+
         # ٢٠) خطوط عربية
         r = row(c, 'خطوط عربية')
         t20 = str(modal_text(c))
