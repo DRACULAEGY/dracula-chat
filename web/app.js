@@ -5119,6 +5119,73 @@ function openProfileCard() {
   const cp = document.getElementById('card-copy-phone'); if (cp) cp.onclick = async () => { await copyText(String(phone || '')); toast('اتنسخ الرقم'); };
   const sh = document.getElementById('card-share'); if (sh) sh.onclick = () => { try { shareApp(); } catch (e) {} };
 }
+/* ---------- قفل محادثة بكلمة سر + وسوم الرسايل ---------- */
+const unlockedPins = {};
+function askPin(chatId, peerUid, label, meta) {
+  openModal('المحادثة مقفولة',
+    '<p class="muted small">المحادثة دي عليها كلمة سر.</p>' +
+    '<label class="field"><span>كلمة السر</span><input id="pin-in" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>',
+    'افتح', () => {
+      const v = String((document.getElementById('pin-in') || {}).value || '');
+      if (pinHash(v) !== DCget('dcPin:' + chatId, '')) { toast('كلمة السر غلط'); return; }
+      unlockedPins[chatId] = true;
+      closeModal();
+      openChat(chatId, peerUid, label, meta);
+    });
+}
+window.__dcAskPinOpen = (id, peer, label) => { try { askPin(id, peer, label, null); return true; } catch (e) { return false; } };
+
+function openWorkHours() {
+  const c = DCget('dcWorkHours', null) || { from: '09:00', to: '17:00' };
+  openModal('رد آلي خارج أوقات العمل',
+    '<p class="muted small">جوه الوقت ده التطبيق مايردّش آليًا. برّاه بيرد بالرسالة اللي في «رد آلي».</p>' +
+    '<label class="field"><span>من</span><input id="wh-from" type="time" value="' + esc(c.from) + '"></label>' +
+    '<label class="field"><span>لحد</span><input id="wh-to" type="time" value="' + esc(c.to) + '"></label>',
+    'احفظ', () => {
+      const f = String((document.getElementById('wh-from') || {}).value || '');
+      const t = String((document.getElementById('wh-to') || {}).value || '');
+      if (!f || !t) { toast('ظبط الوقتين'); return; }
+      DCset('dcWorkHours', { from: f, to: t });
+      toast('اتحفظت أوقات العمل');
+    });
+}
+function openChatPin() {
+  const target = activeChat || (allChats || [])[0];
+  if (!target) { toast('مفيش محادثات لسه'); return; }
+  const has = !!DCget('dcPin:' + target.id, '');
+  openModal('كلمة مرور للمحادثة',
+    '<p class="muted small">' + esc(target.name || 'محادثة') + ' — القفل على الجهاز ده.</p>' +
+    '<label class="field"><span>' + (has ? 'كلمة سر جديدة (فاضي = شيل القفل)' : 'كلمة سر (أرقام أو حروف)') + '</span><input id="pin-set" type="password" maxlength="8" autocomplete="off"></label>',
+    'احفظ', () => {
+      const v = String((document.getElementById('pin-set') || {}).value || '');
+      if (!v) { try { localStorage.removeItem('dcPin:' + target.id); } catch (e) {} toast('اتشال القفل'); return; }
+      DCset('dcPin:' + target.id, pinHash(v));
+      delete unlockedPins[target.id];
+      toast('اتقفلت المحادثة');
+    });
+}
+function openMsgTags() {
+  const target = activeChat || (allChats || [])[0];
+  if (!target) { toast('مفيش محادثات لسه'); return; }
+  const key = 'dcTags:' + target.id;
+  const tags = DCget(key, {});
+  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []).slice(-40);
+  const last = docs.length ? docs[docs.length - 1] : null;
+  const lastText = last ? String((last.data() || {}).text || (last.data() || {}).type || 'رسالة').slice(0, 40) : 'مفيش رسايل';
+  const list = Object.keys(tags).map((id) => '<div class="prof-row"><b>' + esc(tags[id]) + '</b><span dir="ltr">' + esc(id.slice(0, 12)) + '</span></div>').join('');
+  openModal('وسوم الرسايل',
+    '<p class="muted small">وسم بيخليك تلاقي الرسالة بعدين. الوسوم على الجهاز.</p>' +
+    '<label class="field"><span>وسم لآخر رسالة: ' + esc(lastText) + '</span><input id="tag-txt" type="text" maxlength="20" placeholder="مثال: مهم"></label>' +
+    '<div class="prof-card" id="tag-list">' + (list || '<div class="prof-row"><b>مفيش</b><span>مفيش وسوم لسه</span></div>') + '</div>',
+    'وسم', () => {
+      const v = String((document.getElementById('tag-txt') || {}).value || '').trim();
+      if (!v) { toast('اكتب وسم'); return; }
+      if (!last) { toast('مفيش رسالة تتحط عليها وسم'); return; }
+      const cur = DCget(key, {}); cur[last.id] = v; DCset(key, cur);
+      openMsgTags();
+      toast('اتوسمت');
+    });
+}
 function openArabicFonts() {
   const cur = DCget('dcFont', 'system');
   const opts = [
@@ -5303,6 +5370,11 @@ async function openChat(chatId, peerUid, label, meta) {
     /* فتحة من إشعار أو دعوة قبل تحميل القايمة: بنقرا المحادثة نفسها قبل ما نسمح */
     try { const _cs = await getDoc(doc(db, 'chats', chatId)); if (_cs.exists()) _childC = { id: chatId, ..._cs.data() }; } catch (e) {}
   }
+  /* قفل المحادثة بكلمة سر: قبل أي فتح */
+  try {
+    const _pin = DCget('dcPin:' + chatId, '');
+    if (_pin && !unlockedPins[chatId]) { askPin(chatId, peerUid, label, meta); return; }
+  } catch (e) {}
   /* «كمّل من حيث ما وقفت» + سجل اليوم: بعد فحص وضع الأطفال، مش قبله */
   try { localStorage.setItem('dcLastChat', JSON.stringify({ id: chatId, peerUid: peerUid || '', name: label || '', at: Date.now() })); } catch (e) {}
   if (childBlocks(_childC)) { try { toast('مقفول في وضع الأطفال'); } catch (e) {} return; }
@@ -10589,9 +10661,25 @@ function exportChat() {
    gets one canned reply, once per chat per hour, and never answers another auto reply. */
 let autoMeta = null;
 const autoLast = {};
+/* خارج أوقات العمل: لو الساعة جوه الشغل، مفيش رد آلي — برّه الشغل بس بيرد */
+function inWorkHours(cfg) {
+  try {
+    const c = cfg || DCget('dcWorkHours', null);
+    if (!c || !c.from || !c.to) return false;
+    const now = new Date();
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const a = Number(String(c.from).split(':')[0]) * 60 + Number(String(c.from).split(':')[1] || 0);
+    const b = Number(String(c.to).split(':')[0]) * 60 + Number(String(c.to).split(':')[1] || 0);
+    if (!isFinite(a) || !isFinite(b)) return false;
+    return a <= b ? (cur >= a && cur < b) : (cur >= a || cur < b);
+  } catch (e) { return false; }
+}
+window.__dcInWorkHours = inWorkHours;
+
 async function maybeAutoReply(chats) {
   const cfg = (myProfile && myProfile.autoReply) || null;
   if (!cfg || !cfg.on || !String(cfg.text || '').trim()) { autoMeta = {}; return; }
+  if (inWorkHours(null)) { autoMeta = {}; return; }   // جوه ساعات الشغل: مفيش رد آلي
   const prev = autoMeta || {};
   const now = Date.now();
   for (const c of chats) {
@@ -13524,6 +13612,9 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ألبومات ذكية', s: (() => { const n = smartAlbums().length; return n ? (n + ' ألبوم بالشهر') : 'مفيش وسائط محمّلة'; })(), go: () => openSmartAlbums() },
       { t: 'الرسائل المحفوظة', s: (starredIds.size || 0) + ' رسالة', go: () => openSavedList() },
       { t: 'بطاقة تعريف تفاعلية', s: 'اسمك ورقمك وأزرار سريعة', go: () => openProfileCard() },
+      { t: 'كلمة مرور للمحادثة', s: (() => { const t = activeChat || (allChats || [])[0]; return t && DCget('dcPin:' + t.id, '') ? 'مقفولة' : 'مفتوحة'; })(), go: () => openChatPin() },
+      { t: 'وسوم الرسايل', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? Object.keys(DCget('dcTags:' + t.id, {})).length : 0; return n ? (n + ' وسم') : 'مفيش وسوم'; })(), go: () => openMsgTags() },
+      { t: 'رد آلي خارج أوقات العمل', s: (() => { const c = DCget('dcWorkHours', null); if (!c || !c.from) return 'مش مظبوط'; return (c.from + ' – ' + c.to); })(), go: () => openWorkHours() },
       { t: 'خطوط عربية وأحجام', s: (() => { const f = DCget('dcFont', 'system'); return f === 'system' ? 'خط النظام' : f; })(), go: () => openArabicFonts() },
       { t: 'دردشة ذاتية', s: 'محادثة مع نفسك', go: () => openSelfChat() },
       { t: 'وضع القيادة الآمنة', s: '٣ أزرار كبيرة', go: () => openSafeDrive() },
