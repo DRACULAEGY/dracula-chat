@@ -3421,16 +3421,6 @@ function buildMessageNodes(d, m) {
         else _txt = wfMask(_txt);
       }
       const _long = _txt.length > 400 || _txt.split('\n').length > 8;
-      const _sp = dchatSpoiler(_txt);
-      if (_sp) {
-        const sw = el('div', 'msg-body msg-txt');
-        sw.setAttribute('dir', 'auto');
-        sw.innerHTML = _sp;
-        bubble.appendChild(sw);
-        bubble.appendChild(el('span', 't', fmtTime(m.ts)));
-        out.push(m.deleted ? deletedBubble(m) : wireBubble(bubble, d, m));
-        return out;
-      }
       if (_long) {
         const wrap = el('div', 'msg-body msg-txt clamp');
         wrap.setAttribute('dir', 'auto');
@@ -5294,17 +5284,6 @@ window.__dcFriendDays = () => {
   try { const d = document.getElementById('fr-days'); return d ? d.textContent : ''; } catch (e) { return ''; }
 };
 
-function dchatSpoiler(text) {
-  /* ||النص|| = نص مخفي: بيتغطى لحد ما تدوس عليه */
-  try {
-    const s2 = String(text || '');
-    if (s2.indexOf('||') < 0) return null;
-    return s2.replace(/\|\|([^|]{1,200})\|\|/g, function (_m, inner) {
-      return '<span class="dc-spoiler" style="background:#1b2735;color:transparent;border-radius:6px;padding:0 4px;cursor:pointer" onclick="this.style.background=\'transparent\';this.style.color=\'inherit\'">' + esc(inner) + '</span>';
-    });
-  } catch (e) { return null; }
-}
-window.__dcSpoiler = dchatSpoiler;
 
 function dchatHdMedia() {
   const on = !DCget('dcHd', false);
@@ -13823,7 +13802,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
       { t: 'خلفية مموّهة', s: DCget('dcBlurBg', false) ? 'مفعّلة' : 'مقفولة', go: () => dchatBlurBg() },
       { t: 'عدّاد صداقة وألبوم ذكريات', s: 'أيام من أول رسالة + عدد الوسائط', go: () => dchatFriendship() },
-      { t: 'نص مخفي (سبويلر)', s: '||النص|| بيتغطى لحد ما تدوس', go: () => { openModal('نص مخفي', '<p class="muted small">اكتب النص بين شرطتين مائلتين: <b dir="ltr">||سر||</b> — هيظهر مغطى واللي يدوس عليه يشوفه.</p><div class="prof-card"><div class="prof-row"><b>مثال</b><span>' + dchatSpoiler('ده ||سر|| مخفي') + '</span></div></div>', 'تمام', () => closeModal()); } },
+      { t: 'نص مخفي (سبويلر)', s: '||النص|| بيتغطى لحد ما تدوس', go: () => { openModal('نص مخفي', '<p class="muted small">اكتب النص بين شرطتين مائلتين: <b dir="ltr">||سر||</b> — هيظهر مغطى واللي يدوس عليه يشوفه. الرسم بيعدي على richFragment، مفيش HTML خام.</p>', 'تمام', () => closeModal()); } },
       { t: 'جودة HD للصور', s: DCget('dcHd', false) ? 'مفعّلة (0.92)' : 'عادية (0.7)', go: () => dchatHdMedia() },
       { t: 'منشن للكل', s: 'يحط أسماء الكل في الخانة', go: () => { const t = activeChat || (allChats || [])[0]; if (!t) { toast('مفيش محادثات'); return; } if (!document.getElementById('msg-input')) { openChat(t.id, t.peerUid || '', t.name || ''); setTimeout(() => { try { dchatMentionAll(); } catch (e) {} }, 900); } else dchatMentionAll(); } },
       { t: 'اسم مستعار لكل جهة', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcNick:' + t.id, '') : ''; return n || 'الاسم الأصلي'; })(), go: () => dchatNickname() },
