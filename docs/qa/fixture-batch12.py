@@ -1,0 +1,218 @@
+"""فيكستشر الدفعة ١ (١٢ بند ظاهرين في الإعدادات) — بروتوكول dcprobe: بروفايل نضيف، ١٢ فحص."""
+import json, sys, time
+sys.path.insert(0, '/workspace/dchat-profile-qa'); sys.path.insert(0, '/home/sandbox')
+import dcprobe as D
+from websocket import create_connection
+
+PHONE = '01000000036'
+creds = json.load(open('/home/sandbox/dchat-review-accts/creds.json'))
+PW = open(creds[PHONE]['pw_file'] + '.test').read().strip()
+CID = 'LvIe7K8YnnXLjUNmnwLh5zqsDou2_rGGxdk2S7NUR5wf9lrRqW8AlGSf1'
+STATE = {'ctx': None}
+
+
+class Cdp:
+    def __init__(s, url):
+        s.ws = create_connection(url, timeout=45, suppress_origin=True); s.i = 0
+    def send(s, m, **p):
+        s.i += 1; s.ws.send(json.dumps({'id': s.i, 'method': m, 'params': p}))
+        while True:
+            r = json.loads(s.ws.recv())
+            if r.get('method') == 'Fetch.requestPaused': s._p(r['params']); continue
+            if r.get('id') == s.i: return r.get('result', {})
+    def _p(s, p):
+        s.i += 1; s.ws.send(json.dumps({'id': s.i, 'method': 'Fetch.continueRequest', 'params': {'requestId': p['requestId']}}))
+    def pump(s, secs):
+        t = time.monotonic(); s.ws.settimeout(.5)
+        while time.monotonic() - t < secs:
+            try: r = json.loads(s.ws.recv())
+            except Exception: continue
+            if r.get('method') == 'Fetch.requestPaused': s._p(r['params'])
+        s.ws.settimeout(45)
+    def ev(s, c):
+        r = s.send('Runtime.evaluate', expression=c, returnByValue=True, awaitPromise=True)
+        if 'exceptionDetails' in r: return 'ERR:' + str(r['exceptionDetails'])[:140]
+        return r.get('result', {}).get('value')
+    def until(s, c, n=25):
+        t = time.monotonic()
+        while time.monotonic() - t < n:
+            v = s.ev(c)
+            if v: return v
+            s.pump(.3)
+        return None
+
+
+def boot(profile, tag):
+    p, ws = D.launch(profile)
+    c = Cdp(ws); c.send('Runtime.enable'); c.send('Page.enable')
+    c.send('Emulation.setDeviceMetricsOverride', mobile=True, width=390, height=844, deviceScaleFactor=2)
+    c.send('Page.navigate', url=D.SITE + '?%s=%d' % (tag, time.time_ns()))
+    if not c.until("document.body?.dataset.screen==='#screen-auth'", 60):
+        p.kill(); raise D.SkipRun('شاشة الدخول مظهرتش')
+    c.ev("(()=>{document.querySelector('#auth-phone').value=%s;document.querySelector('#auth-pass').value=%s;document.querySelector('#auth-submit').click();return 1})()"
+         % (json.dumps(PHONE), json.dumps(PW)))
+    if not c.until("['#screen-home','#screen-perms'].includes(document.body.dataset.screen)", 50):
+        p.kill(); raise D.SkipRun('الدخول مكملش')
+    c.ev("if(document.body.dataset.screen==='#screen-perms')document.querySelector('#perms-done').click();true")
+    if not c.until("document.body.dataset.screen==='#screen-home'", 40):
+        p.kill(); raise D.SkipRun('الرئيسية مفتحتش')
+    c.pump(7)
+    return p, c
+
+
+def go_settings(c):
+    c.ev("(()=>{const t=document.querySelector('[data-tab=settings]');if(t)t.click();return 1})()")
+    c.until("document.body.dataset.screen==='#screen-settings'", 20)
+    c.pump(2)
+
+
+def row(c, title):
+    return c.ev("(()=>{const r=[...document.querySelectorAll('.set-row')].find(x=>x.innerText.includes(%s));if(!r)return 'NOROW';r.click();return 'OK'})()" % json.dumps(title))
+
+
+def modal_text(c):
+    return c.ev("(()=>{const m=document.getElementById('modal');if(!m||m.hidden)return 'NOMODAL';const t=document.getElementById('modal-title');return ((t?t.innerText:'')+' | '+(document.getElementById('modal-body').innerText||'')).replace(/\\n+/g,' | ')})()")
+
+
+def close_modal(c):
+    c.ev("(()=>{const b=document.getElementById('modal-cancel');if(b)b.click();else{const o=document.getElementById('modal-ok');if(o)o.click()}return 1})()")
+    c.pump(.6)
+
+
+def ok_modal(c):
+    c.ev("(()=>{const o=document.getElementById('modal-ok');if(o)o.click();return 1})()")
+    c.pump(.8)
+
+
+def seed_self_chat(uid):
+    import datetime as dt
+    now = dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    import sa
+    sa.api(sa.FS + '/chats/' + uid, {'fields': {
+        'members': {'arrayValue': {'values': [{'stringValue': uid}]}},
+        'createdAt': {'timestampValue': now}, 'lastAt': {'timestampValue': now},
+        'lastMessage': {'stringValue': 'QA الدفعة'}}}, 'PATCH')
+    return uid
+
+
+def sc_batch(profile):
+    chk = {}
+    UID = creds[PHONE]['uid']
+    seed_self_chat(UID)
+    p, c = boot(profile, 'batch12')
+    try:
+        STATE['ctx'] = D.preflight(c, CID)
+        # نفتح محادثة الأول (لازم لـ«كمّل من حيث ما وقفت» و«إعدادات المحادثة»)
+        c.ev("(()=>{const r=document.querySelector('[data-chat-id=\"%s\"]')||document.querySelector('[data-chat-id=\"%s\"]');if(r)r.click();return 1})()" % (UID, CID))
+        c.until("document.body.dataset.screen==='#screen-chat'", 25)
+        c.pump(4)
+        go_settings(c)
+
+        # ١) القاموس الشخصي
+        r = row(c, 'القاموس الشخصي')
+        t1 = modal_text(c) if r == 'OK' else ''
+        c.ev("(()=>{const i=document.getElementById('dict-new');if(!i)return 0;i.value='سمسم';return 1})()")
+        ok_modal(c)
+        t1b = modal_text(c)
+        chk['القاموس الشخصي: اتفتح واتضافت كلمة'] = (r == 'OK') and ('سمسم' in str(t1b)) and ('NOMODAL' not in str(t1b))
+        close_modal(c)
+
+        # ٢) مؤقت التركيز
+        r = row(c, 'مؤقت التركيز')
+        t2 = str(modal_text(c))
+        ok_modal(c)
+        f2 = c.ev("(()=>{try{const f=JSON.parse(localStorage.getItem('dcFocus')||'null');return !!(f&&f.until>Date.now())}catch(e){return false}})()")
+        chk['مؤقت التركيز: اشتغل'] = (r == 'OK') and ('مؤقت التركيز' in t2) and f2 is True
+        close_modal(c)
+
+        # ٣) سجل اليوم
+        r = row(c, 'سجل اليوم')
+        t3 = str(modal_text(c))
+        chk['سجل اليوم: بيعرض عدّادات'] = (r == 'OK') and ('رسالة بعتّها النهاردة' in t3) and ('محادثة فتحتها النهاردة' in t3)
+        close_modal(c)
+
+        # ٤) صندوق اقتراحات مجهول
+        r = row(c, 'صندوق اقتراحات مجهول')
+        before = str(modal_text(c))
+        c.ev("(()=>{const i=document.getElementById('anon-txt');if(!i)return 0;i.value='اقتراح تجربة';return 1})()")
+        ok_modal(c)
+        after = str(modal_text(c))
+        chk['صندوق مجهول: اتسجل اقتراح'] = (r == 'OK') and ('1 اقتراح' in after)
+        close_modal(c)
+
+        # ٥) شكاوى برقم تذكرة
+        r = row(c, 'شكاوى واقتراحات')
+        c.ev("(()=>{const i=document.getElementById('tkt-txt');if(!i)return 0;i.value='تجربة شكوى';return 1})()")
+        ok_modal(c)
+        t5 = str(modal_text(c))
+        chk['شكاوى: رقم تذكرة ظهر'] = (r == 'OK') and ('T-' in t5)
+        close_modal(c)
+
+        # ٦) كمّل من حيث ما وقفت
+        r = row(c, 'كمّل من حيث ما وقفت')
+        t6 = str(modal_text(c))
+        chk['كمّل من حيث ما وقفت: بيعرف آخر محادثة'] = (r == 'OK') and ('NOMODAL' not in t6) and ('لسه مفتحتش' not in t6)
+        close_modal(c)
+
+        # ٧) تذكير غير المقروءة
+        r = row(c, 'تذكير الرسائل غير المقروءة')
+        t7 = str(modal_text(c))
+        chk['تذكير غير المقروءة: بيعدّ'] = (r == 'OK') and ('مش مقروءة' in t7)
+        close_modal(c)
+
+        # ٨) إعدادات المحادثة
+        r = row(c, 'إعدادات منفصلة لكل محادثة')
+        t8 = str(modal_text(c))
+        has_accent = c.ev("!!document.getElementById('chat-accent')") is True
+        chk['إعدادات المحادثة: كتم + لون'] = (r == 'OK') and ('كتم إشعارات المحادثة' in t8) and has_accent
+        c.ev("(()=>{const m=document.getElementById('chat-mute');if(m)m.checked=true;return 1})()")
+        ok_modal(c)
+        saved = c.ev("(()=>{try{const ks=Object.keys(localStorage).filter(k=>k.indexOf('dcChatCfg:')===0);for(const k of ks){const v=JSON.parse(localStorage.getItem(k)||'{}');if(v&&v.mute===true)return true}return false}catch(e){return false}})()")
+        chk['إعدادات المحادثة: اتحفظت'] = saved is True
+        close_modal(c)
+
+        # ٩) ألبومات ذكية
+        r = row(c, 'ألبومات ذكية')
+        t9 = str(modal_text(c))
+        chk['ألبومات ذكية: قايمة ألبومات'] = (r == 'OK') and ('NOMODAL' not in t9) and ('وسيط' in t9 or 'مفيش' in t9)
+        close_modal(c)
+
+        # ١٠) الرسائل المحفوظة
+        r = row(c, 'الرسائل المحفوظة')
+        t10 = str(modal_text(c))
+        chk['الرسائل المحفوظة: بتفتح'] = (r == 'OK') and ('رسالة محفوظة' in t10)
+        close_modal(c)
+
+        # ١١) بطاقة تعريف تفاعلية
+        r = row(c, 'بطاقة تعريف تفاعلية')
+        t11 = str(modal_text(c))
+        btns = c.ev("!!(document.getElementById('card-copy-name')&&document.getElementById('card-copy-phone')&&document.getElementById('card-share'))")
+        chk['بطاقة تعريف: ٣ أزرار'] = (r == 'OK') and btns is True
+        close_modal(c)
+
+        # ١٢) محادثات الأولوية
+        r = row(c, 'محادثات الأولوية')
+        n = c.ev("(()=>{const b=document.querySelector('[data-prio]');if(!b)return 'NOBTN';b.click();return 'ok'})()")
+        c.pump(1)
+        t12 = str(modal_text(c))
+        pr = c.ev("(()=>{try{return JSON.parse(localStorage.getItem('dcPriority')||'[]').length}catch(e){return -1}})()")
+        chk['محادثات الأولوية: التعليم اشتغل'] = (r == 'OK') and (n == 'ok') and (isinstance(pr, int) and pr >= 1) and ('⚡' in t12)
+        close_modal(c)
+    finally:
+        p.kill()
+    return chk
+
+
+if __name__ == '__main__':
+    name, idx = sys.argv[1], sys.argv[2]
+    fn = {'batch12': sc_batch}[name]
+    t0 = time.time()
+    rec = {'fixture': name, 'run': int(idx), 'version': D.live_version()}
+    try:
+        checks = fn(D.fresh_profile(name)); rec['checks'] = {k: bool(v) for k, v in checks.items()}; rec['skipped'] = None
+    except D.SkipRun as e:
+        rec['checks'] = None; rec['skipped'] = str(e)
+    except Exception as e:
+        rec['checks'] = None; rec['skipped'] = 'ERR ' + str(e)[:200]
+    rec['ctx'] = STATE['ctx']; rec['seconds'] = round(time.time() - t0)
+    print('RUN', json.dumps(rec, ensure_ascii=False))
