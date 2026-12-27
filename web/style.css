@@ -2004,3 +2004,7 @@ html.dc-wide .msg{ max-width:100%; }
 .server-bar.on{display:flex}
 .server-bar span{flex:1;min-width:0}
 .server-bar button{background:#7f1d1d;color:#fff;border:0;border-radius:9px;padding:6px 12px;font:inherit}
+/* نسخة تابلت وسطح مكتب: على الشاشات العريضة القايمة والرسايل بتقف عند عرض مقروء */
+@media (min-width:900px){
+  body.dc-tablet #chat-list{max-width:560px;margin-left:auto;margin-right:auto}
+}

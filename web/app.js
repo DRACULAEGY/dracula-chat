@@ -195,7 +195,7 @@ function checkDailyReminder() {
 setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
 setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
 setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
-[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyLandscape(); } catch (e) {} }, t));
+[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyLandscape(); dchatApplyTablet(); } catch (e) {} }, t));
 setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
@@ -2396,9 +2396,19 @@ let storyAnon = false;
 try { storyAnon = localStorage.getItem('anonStory') === '1'; } catch (e) {}
 let storyPick = null;   // the file chosen in the composer, kept until «انشر»
 let storyPreMedia = null;   // media carried in from a message, when the story starts from one
+/* الستوري الجاية من رسالة: الميديا دي كتبها اللي بعت الرسالة، فبنقبل بس data:image/ أو data:video/ */
+function dcStoryMediaOk(data, kind) {
+  const v = String(data || '');
+  if (!v) return false;
+  return kind === 'video' ? v.indexOf('data:video/') === 0 : v.indexOf('data:image/') === 0;
+}
 async function addStory(prefill) {
   storyPick = null;
   storyPreMedia = (prefill && prefill.media) ? { data: prefill.media, mime: prefill.mime || 'image/png', kind: prefill.kind || 'photo' } : null;
+  if (storyPreMedia && !dcStoryMediaOk(storyPreMedia.data, storyPreMedia.kind)) {
+    storyPreMedia = null;
+    try { toast('الميديا دي مش صورة أو فيديو صالح — اترفضت'); } catch (e) {}
+  }
   openModal('ستوري جديدة', `
     <label class="field"><span>عنوان الستوري</span><input id="story-title" placeholder="عنوان قصير"></label>
     <label class="field"><span>نص تحت العنوان (اختياري)</span><input id="story-text" placeholder="اكتب حاجة"></label>
@@ -2442,9 +2452,14 @@ async function addStory(prefill) {
       const box = document.getElementById('story-prev');
       if (box) {
         box.hidden = false;
-        box.innerHTML = storyPreMedia.kind === 'video'
-          ? '<video src="' + storyPreMedia.data + '" controls playsinline></video><p class="muted small">من الرسالة</p>'
-          : '<img src="' + storyPreMedia.data + '" alt=""><p class="muted small">من الرسالة</p>';
+        /* عنصر واحد مبني بـel() و.src — مفيش HTML نصي على قيمة جاية من رسالة */
+        box.replaceChildren();
+        const media = storyPreMedia.kind === 'video' ? el('video') : el('img');
+        media.src = storyPreMedia.data;
+        if (storyPreMedia.kind === 'video') { media.controls = true; media.setAttribute('playsinline', ''); }
+        else media.alt = '';
+        box.appendChild(media);
+        box.appendChild(el('p', 'muted small', 'من الرسالة'));
       }
     }
   }
@@ -2453,6 +2468,7 @@ async function addStory(prefill) {
     inp.accept = accept;
     inp.click();
   };
+  window.__dcAddStory = (p) => addStory(p);
   $('#story-pick-img').addEventListener('click', () => pick('image/*'));
   $('#story-pick-vid').addEventListener('click', () => pick('video/*'));
   $('#story-file').addEventListener('change', (ev) => {
@@ -5449,6 +5465,14 @@ function dchatAdminLog() {
       ? log.slice(-20).reverse().map((e) => '<div class="prof-row"><b>' + esc(e.a) + '</b><span>' + esc(new Date(e.t).toLocaleString('ar-EG-u-nu-latn')) + '</span></div>').join('')
       : '<div class="prof-row"><b>مفيش</b><span>لسه مفيش أفعال إدارية</span></div>') + '</div>');
 }
+
+/* ٤ب) نسخة تابلت وسطح مكتب — على الشاشات العريضة القايمة والرسايل بتقف عند عرض مقروء */
+function dchatApplyTablet() {
+  const wide = window.innerWidth >= 900;
+  document.body.classList.toggle('dc-tablet', wide);
+}
+window.__dcTablet = () => ({ on: document.body.classList.contains('dc-tablet'), w: window.innerWidth });
+window.addEventListener('resize', () => { try { dchatApplyTablet(); } catch (e) {} });
 
 /* ٥) شاشة أفقية — الرسايل بتتوسّط وتقف عند عرض مقروء */
 function dchatApplyLandscape() {
