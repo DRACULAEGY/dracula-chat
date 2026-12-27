@@ -5434,7 +5434,7 @@ window.__dcAdminLogAdd = (a) => { dcAdminLogAdd(a); return DCget('dcAdminLog', [
 window.__dcAdminLogCount = () => DCget('dcAdminLog', []).length;
 function dchatAdminLog() {
   const log = DCget('dcAdminLog', []);
-  openModal('سجل إدارة',
+  openModal('سجل إخفاء المحادثات',
     '<p class="muted small">' + log.length + ' فعل إداري على الجهاز ده.</p>' +
     '<div class="prof-card">' + (log.length
       ? log.slice(-20).reverse().map((e) => '<div class="prof-row"><b>' + esc(e.a) + '</b><span>' + esc(new Date(e.t).toLocaleString('ar-EG-u-nu-latn')) + '</span></div>').join('')
@@ -8662,6 +8662,7 @@ $('#mic-btn').addEventListener('click', async () => {
    carries no text: the server checks the ID token, reads the message and its chat, and tells
    the other members itself. */
 /* «عدم الإزعاج»: a window of the day when nothing buzzes. Messages still arrive; only the push is held. */
+window.__dcInDnd = (t) => { try { return !!inDndWindow(t || Date.now()); } catch (e) { return 'ERR'; } };
 function inDndWindow(now) {
   const d = (myProfile && myProfile.dnd) || null;
   if (!d || !d.on || !d.from || !d.to) return false;
@@ -11440,7 +11441,7 @@ function chatMenuAct(act) {
     const list = hiddenChatList();
     if (list.indexOf(cid) < 0) list.push(cid);
     saveHiddenChats(list);
-    try { dcAdminLogAdd('إخفاء محادثة'); } catch (e) {}
+    try { dcAdminLogAdd('إخفاء محادثة: ' + (activeChat.label || activeChat.name || cid).toString().slice(0, 24)); } catch (e) {}
     toast('المحادثة اتخفت — ترجّعها من الإعدادات');
     if (window.__shellTab) window.__shellTab(activeChat.returnTab || 'chats'); else show('#screen-home');
     setTimeout(() => { try { window.__rerenderChats?.(); } catch (e) {} }, 400);
@@ -12140,7 +12141,6 @@ async function openChatInfo() {
         promote.disabled = true;
         try {
           await updateDoc(doc(db, 'chats', chatId), { admins: isAdmin ? arrayRemove(uid) : arrayUnion(uid) });
-          try { dcAdminLogAdd(isAdmin ? 'تنزيل مشرف' : 'ترقية مشرف'); } catch (e) {}
           toast(isAdmin ? 'اتنزل من المشرفين' : 'بقى مشرف');
           void openChatInfo();
         } catch (e) { promote.disabled = false; toast('التغيير ماحصلش — المشرفين بس'); }
@@ -12155,7 +12155,6 @@ async function openChatInfo() {
         remove.disabled = true;
         try {
           await updateDoc(doc(db, 'chats', chatId), { members: arrayRemove(uid), admins: arrayRemove(uid) });
-          try { dcAdminLogAdd('إزالة عضو'); } catch (e) {}
           toast('العضو اتشال');
           void openChatInfo();
         } catch (e) { remove.disabled = false; toast('الإزالة ماحصلتش — المشرفين بس'); }
@@ -12180,7 +12179,6 @@ async function openChatInfo() {
         if (!ids.length) return toast('اختار حد');
         try {
           await updateDoc(doc(db, 'chats', chatId), { members: arrayUnion(...ids) });
-          try { dcAdminLogAdd('إضافة ' + ids.length + ' عضو'); } catch (e) {}
           toast('اتضافوا');
           void openChatInfo();
         } catch (e) { toast('الإضافة ماحصلتش — الإضافة للمشرفين بس'); }
@@ -13007,7 +13005,6 @@ if (profMute) profMute.addEventListener('click', async () => {
   const c = snap && snap.exists() ? snap.data() : {};
   const muted = !!(c.muted || {})[me.uid];
   await setDoc(doc(db, 'chats', activeChat.id), { muted: { [me.uid]: !muted } }, { merge: true });
-  try { dcAdminLogAdd(muted ? 'فك كتم' : 'كتم محادثة'); } catch (e) {}
   toast(muted ? 'اتفك الكتم' : 'اتكتمت');
 });
 const profMenu = document.getElementById('prof-menu');
@@ -14254,7 +14251,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
       { t: 'محرر ثيمات', s: (() => { const a = (uiPrefs && uiPrefs.accent) || ''; return a ? ('اللون ' + a) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
-      { t: 'سجل إدارة', s: (() => { const n = DCget('dcAdminLog', []).length; return n ? (n + ' فعل مسجّل') : 'مفيش أفعال'; })(), go: () => dchatAdminLog() },
+      { t: 'سجل إخفاء المحادثات', s: (() => { const n = DCget('dcAdminLog', []).length; return n ? (n + ' محادثة اتخفت من هنا') : 'مفيش محادثات مخفية'; })(), go: () => dchatAdminLog() },
       { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
       { t: 'قائمة حضور اختيارية', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? DCget('dcAttend:' + t.id, []).length : 0; return n ? (n + ' اسم') : 'فاضية'; })(), go: () => dchatAttendance() },
       { t: 'خلفية مموّهة', s: DCget('dcBlurBg', false) ? 'مفعّلة' : 'مقفولة', go: () => dchatBlurBg() },
