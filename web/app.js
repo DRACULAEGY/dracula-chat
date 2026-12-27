@@ -6335,7 +6335,7 @@ if ($('#sel-forward')) $('#sel-forward').addEventListener('click', async () => {
   const texts = selectedTexts();
   const counts = selectedDocs().map((d) => Number((d.data() || {}).fwdCount) || 0);
   if (!texts.length) return toast('مفيش رسالة نصية في اللي اخترته');
-  await forwardTexts(texts);
+  await forwardTexts(texts, counts);
 });
 
 $('#back-btn').addEventListener('click', () => {
