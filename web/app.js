@@ -14279,7 +14279,16 @@ async function deleteMyAccountData(user) {
       try { await deleteDoc(d.ref); report.privates++; } catch (e) { report.failed++; }
     }
   } catch (e) { report.failed++; }
-  const myChats = (allChats || []);
+  /* كل المحادثات من السيرفر، مش اللي متحمّل في القايمة: قايمة الجهاز فيها حد، والباقي بيتسحب
+     بالاستعلام ده. */
+  let myChats = (allChats || []);
+  try {
+    const q = query(collection(db, 'chats'), where('members', 'array-contains', user.uid));
+    const snap = await getDocs(q);
+    const fromServer = snap.docs.map((d) => ({ id: d.id }));
+    const seen = new Set(fromServer.map((c) => c.id));
+    myChats = fromServer.concat((allChats || []).filter((c) => c && !seen.has(c.id)));
+  } catch (e) { report.failed++; }
   for (const ch of myChats) {
     try {
       /* كل المحادثات، وكل رسايلي فيها — بندور على دفعات لحد ما تخلص، مش أول ٢٠٠ بس */
@@ -14323,7 +14332,7 @@ function openDeleteAccount() {
         toast('اتمسحت بياناتك، بس حساب الدخول محتاج تسجيل دخول جديد عشان يتمسح — سجّل خروج ودخول وجرب تاني');
         return;
       }
-      /* الحساب المحذوف بس: مفاتيحه هو، مش بيانات أي حساب تاني على نفس الجهاز. */
+      /* الحساب المحذوف بس: مفاتيحه هو، ومكانه في قايمة حسابات الجهاز، مش بيانات أي حساب تاني. */
       const gone = [];
       try {
         const uid = user.uid;
@@ -14333,6 +14342,12 @@ function openDeleteAccount() {
           if (k && k.indexOf(uid) >= 0) kill.push(k);
         }
         kill.forEach((k) => { try { localStorage.removeItem(k); gone.push(k); } catch (e) {} });
+        const rest = readAccounts().filter((a) => a.uid !== uid);
+        writeAccounts(rest);
+        if (rest.length && localStorage.getItem(ACTIVE_SLOT_KEY) === accountSlotName(uid)) {
+          try { localStorage.setItem(ACTIVE_SLOT_KEY, rest[0].slot); } catch (e) {}
+        }
+        gone.push('dcAccounts');
       } catch (e) {}
       openModal('اتمسح الحساب',
         '<div class="prof-card">' +
