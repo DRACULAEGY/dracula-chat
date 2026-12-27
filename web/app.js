@@ -13007,6 +13007,7 @@ if (profMute) profMute.addEventListener('click', async () => {
   const c = snap && snap.exists() ? snap.data() : {};
   const muted = !!(c.muted || {})[me.uid];
   await setDoc(doc(db, 'chats', activeChat.id), { muted: { [me.uid]: !muted } }, { merge: true });
+  try { dcAdminLogAdd(muted ? 'فك كتم' : 'كتم محادثة'); } catch (e) {}
   toast(muted ? 'اتفك الكتم' : 'اتكتمت');
 });
 const profMenu = document.getElementById('prof-menu');
