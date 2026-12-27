@@ -3412,7 +3412,11 @@ function buildMessageNodes(d, m) {
       qt.addEventListener('click', (ev) => { ev.stopPropagation(); jumpToMessage(m.replyTo.id); });
       bubble.appendChild(qt);
     }
-    if (m.forwarded && !m.deleted) bubble.appendChild(el('span', 'edited', '↪︎ محوّلة'));
+    if (m.forwarded && !m.deleted) {
+      /* «محوّلة كتير» لما سلسلة التحويل توصل ٣ — العلامة العادية قبل كده */
+      const _fc = Number(m.fwdCount) || 1;
+      bubble.appendChild(el('span', 'edited', _fc >= 3 ? '↪︎ محوّلة كتير' : '↪︎ محوّلة'));
+    }
     if (m.deleted) bubble.appendChild(document.createTextNode('تم حذف الرسالة'));
     else {
       let _txt = String(m.text || '');
@@ -3685,7 +3689,7 @@ async function forwardTexts(texts) {
       /* الرسايل كلها في دفعة واحدة بدل await لكل واحدة */
       const batch = writeBatch(db);
       for (const t of texts) {
-        batch.set(doc(collection(db, 'chats', cid, 'messages')), { from: me.uid, type: 'text', forwarded: true, text: t, ts: serverTimestamp() });
+        batch.set(doc(collection(db, 'chats', cid, 'messages')), { from: me.uid, type: 'text', forwarded: true, fwdCount: 1, text: t, ts: serverTimestamp() });
       }
       await batch.commit();
       if (peer) await touchChat(cid, peer, { lastMessage: '↪︎ ' + texts[0].slice(0, 60), unread: { [peer]: increment(1) } });
@@ -4079,7 +4083,8 @@ function messageActions(ref, m) {
       closeModal();
       try {
         await addDoc(collection(db, 'chats', cid, 'messages'), {
-          from: me.uid, type: 'text', forwarded: true, text: String(m.text || '').slice(0, 1000), ts: serverTimestamp(),
+          from: me.uid, type: 'text', forwarded: true, fwdCount: Number(m.fwdCount || 0) + 1,
+          text: String(m.text || '').slice(0, 1000), ts: serverTimestamp(),
         });
         if (peer && peer !== me.uid) await touchChat(cid, peer, { lastMessage: '↪︎ ' + String(m.text || '').slice(0, 60), unread: { [peer]: increment(1) } });
         else if (peer === me.uid) { try { await touchChat(cid, null, { lastMessage: '↪︎ ' + String(m.text || '').slice(0, 60) }); } catch (e3) {} }
