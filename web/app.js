@@ -175,6 +175,25 @@ async function serverHealthCheck() {
 setTimeout(() => { try { serverHealthCheck(); } catch (e) {} }, 40000);
 setInterval(() => { try { serverHealthCheck(); } catch (e) {} }, 300000);
 setTimeout(() => { try { renderServerBanner(); } catch (e) {} }, 3000);
+/* منبه يومي: فحص كل دقيقة — لو الوقت جه والنهاردة مافيش إشعار، نطلع إشعار محلي */
+function checkDailyReminder() {
+  try {
+    const r = DCget('dcReminder', null);
+    if (!r || !r.on || !r.time) return;
+    const now = new Date();
+    const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const day = now.toISOString().slice(0, 10);
+    if (hhmm < r.time) return;
+    if (r.lastFired === day) return;
+    DCset('dcReminder', Object.assign({}, r, { lastFired: day }));
+    try {
+      if (window.Notification && Notification.permission === 'granted') new Notification('دي شات', { body: 'افتكرت تطمن على رسايلك؟' });
+      else toast('منبه: افتكرت تطمن على رسايلك؟');
+    } catch (e) { try { toast('منبه: افتكرت تطمن على رسايلك؟'); } catch (e2) {} }
+  } catch (e) {}
+}
+setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
+setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
 /* عدّاد قراءات تقديري: كل مستند بييجي من السيرفر (مش من الكاش) بيتحسب.
@@ -2075,7 +2094,7 @@ function watchChats() {
     } catch (e) {}
     /* الترقيم ثابت على مستند مستقل: أي snapshot جديد مابيرجّعش المؤشر لورا */
     if (!chatsPageDoc && snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
-    chatsHasMore = snap.docs.length >= 30 || extraChats.length > 0;
+    chatsHasMore = snap.docs.length >= 50 || extraChats.length > 0;
     const firstPage = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const seen = new Set(firstPage.map((c) => c.id));
     allChats = firstPage.concat((extraChats || []).filter((c) => c && !seen.has(c.id)));
@@ -4963,6 +4982,15 @@ function openPersonalDictionary() {
     openPersonalDictionary();
   }));
 }
+/* مؤقت التركيز بيمسك كتم الكل طول ما شغال، وبيرجّعه زي ما كان بعده */
+function applyFocusMute() {
+  try {
+    const t = DCget('dcFocus', null);
+    const on = !!(t && t.until && t.until > Date.now());
+    if (on && !ux.muteAll) { ux._beforeFocus = false; ux.muteAll = true; uxSave(); applyUx(); }
+    else if (!on && ux.muteAll && ux._beforeFocus === false) { ux.muteAll = false; uxSave(); applyUx(); ux._beforeFocus = null; }
+  } catch (e) {}
+}
 function openFocusTimer() {
   const t = DCget('dcFocus', null);
   const left = t && t.until ? Math.max(0, Math.round((t.until - Date.now()) / 60000)) : 0;
@@ -4970,8 +4998,8 @@ function openFocusTimer() {
     '<p class="muted small">٢٥ دقيقة تركيز: الإشعارات بتتسكت والتطبيق بيفضل على المحادثة اللي انت فيها.</p>' +
     '<div class="prof-card"><div class="prof-row"><b id="focus-left">' + (left ? (left + ' دقيقة فاضلة') : 'مقفول') + '</b><span>الحالة</span></div></div>',
     left ? 'اقفل المؤقت' : 'ابدأ ٢٥ دقيقة', () => {
-      if (left) { DCset('dcFocus', null); toast('اتقفل مؤقت التركيز'); }
-      else { DCset('dcFocus', { until: Date.now() + 25 * 60000 }); toast('٢٥ دقيقة تركيز — يلا'); }
+      if (left) { DCset('dcFocus', null); applyFocusMute(); toast('اتقفل مؤقت التركيز'); }
+      else { DCset('dcFocus', { until: Date.now() + 25 * 60000 }); applyFocusMute(); toast('٢٥ دقيقة تركيز — يلا'); }
       try { tgRenderSettings(); } catch (e) {}
     });
 }
@@ -4989,7 +5017,7 @@ function openDayLog() {
 function openAnonBox() {
   const list = DCget('dcAnon', []);
   openModal('صندوق اقتراحات مجهول',
-    '<p class="muted small">مفيش اسم ولا رقم — بيتحفظ على الجهاز بس.</p>' +
+    '<p class="muted small">مفيش اسم ولا رقم، و<b>مفيش إرسال</b>: الاقتراح بيتحفظ على جهازك انت بس.</p>' +
     '<label class="field"><span>اقتراحك</span><input id="anon-txt" type="text" maxlength="200" placeholder="اكتب اقتراح"></label>' +
     '<p class="muted small" id="anon-count">' + list.length + ' اقتراح محفوظ</p>',
     'ابعت', () => {
@@ -5013,8 +5041,13 @@ function openTicketForm() {
       if (!t) { toast('اكتب الشكوى'); return; }
       const id = 'T-' + Date.now().toString(36).toUpperCase().slice(-6);
       const cur = DCget('dcTickets', []); cur.push({ id, t, at: Date.now() }); DCset('dcTickets', cur.slice(-50));
+      /* بتتكتب كمان في حسابك على السيرفر (users/<uid>/private/feedback) — القواعد بتسمح للمالك بس */
+      try {
+        setDoc(doc(db, 'users', me.uid, 'private', 'feedback'), { tickets: cur.slice(-50), updatedAt: serverTimestamp() }, { merge: true })
+          .then(() => toast('اتسجلت — رقم التذكرة ' + id + ' (في حسابك)'))
+          .catch(() => toast('اتسجلت على الجهاز — رقم ' + id));
+      } catch (e) { toast('اتسجلت على الجهاز — رقم ' + id); }
       openTicketForm();
-      toast('اتسجلت — رقم التذكرة ' + id);
     });
 }
 function openContinueNav() {
@@ -5153,7 +5186,7 @@ function openDailyReminder() {
     '<div class="prof-card"><div class="prof-row"><b id="rem-state">' + (r && r.on ? ('مفعّل — ' + esc(r.time)) : 'مقفول') + '</b><span>الحالة</span></div></div>',
     'احفظ', () => {
       const t = document.getElementById('rem-time');
-      DCset('dcReminder', { time: String((t && t.value) || '20:00'), on: true });
+      DCset('dcReminder', { time: String((t && t.value) || '20:00'), on: true, lastFired: '' });
       toast('اتحفظ المنبه');
     });
 }
@@ -5254,8 +5287,6 @@ function openPriorityChats() {
 }
 
 async function openChat(chatId, peerUid, label, meta) {
-  /* «كمّل من حيث ما وقفت»: بنسجل آخر محادثة اتفتحت على الجهاز */
-  try { localStorage.setItem('dcLastChat', JSON.stringify({ id: chatId, peerUid: peerUid || '', name: label || '', at: Date.now() })); } catch (e) {}
   /* سجل اليوم: عدّاد محادثات مفتوحة */
   try {
     const log = DCget('dcDayLog', {});
@@ -5272,6 +5303,8 @@ async function openChat(chatId, peerUid, label, meta) {
     /* فتحة من إشعار أو دعوة قبل تحميل القايمة: بنقرا المحادثة نفسها قبل ما نسمح */
     try { const _cs = await getDoc(doc(db, 'chats', chatId)); if (_cs.exists()) _childC = { id: chatId, ..._cs.data() }; } catch (e) {}
   }
+  /* «كمّل من حيث ما وقفت» + سجل اليوم: بعد فحص وضع الأطفال، مش قبله */
+  try { localStorage.setItem('dcLastChat', JSON.stringify({ id: chatId, peerUid: peerUid || '', name: label || '', at: Date.now() })); } catch (e) {}
   if (childBlocks(_childC)) { try { toast('مقفول في وضع الأطفال'); } catch (e) {} return; }
   try { if (chatId) localStorage.setItem('dchat.lastChat', chatId); } catch (e) {}
   setTimeout(() => { try { applyChatFont(chatId); } catch (e) {} try { applyChatWallpaper(chatId); } catch (e) {} }, 60);
@@ -7946,12 +7979,21 @@ function inDndWindow(now) {
   return a === b ? false : (a < b ? (at >= a && at < b) : (at >= a || at < b));
 }
 
+/* نفس قرار الإشعار بالظبط، مكشوف للقياس: بيقول هيتبعت إشعار ولا لأ */
+function shouldNotify(chatId) {
+  try { if (inDndWindow()) return false; } catch (e) {}
+  try { if (ux && ux.muteAll) return false; } catch (e) {}
+  try { if (DCget('dcChatCfg:' + chatId, {}).mute === true) return false; } catch (e) {}
+  return true;
+}
+window.__dcShouldNotify = shouldNotify;
+window.__dcCheckReminder = () => { try { checkDailyReminder(); return true; } catch (e) { return false; } };
+
 async function notifyMessage(chatId, msgId) {
   try {
     const u = auth.currentUser;
     if (!u || !chatId || !msgId) return;
-    if (inDndWindow()) return;   // quiet hours: the message is in the chat, the phone stays silent
-    try { if (ux && ux.muteAll) return; } catch (e) {}   // كتم الكل
+    if (!shouldNotify(chatId)) return;   // كتم المحادثة / كتم الكل / ساعات الهدوء
     const idToken = await u.getIdToken();
     fetch(PUSH_WORKER_URL, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
