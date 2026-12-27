@@ -2397,6 +2397,7 @@ try { storyAnon = localStorage.getItem('anonStory') === '1'; } catch (e) {}
 let storyPick = null;   // the file chosen in the composer, kept until «انشر»
 let storyPreMedia = null;   // media carried in from a message, when the story starts from one
 /* الستوري الجاية من رسالة: الميديا دي كتبها اللي بعت الرسالة، فبنقبل بس data:image/ أو data:video/ */
+window.__dcAddStory = (p) => addStory(p);
 function dcStoryMediaOk(data, kind) {
   const v = String(data || '');
   if (!v) return false;
@@ -2468,7 +2469,6 @@ async function addStory(prefill) {
     inp.accept = accept;
     inp.click();
   };
-  window.__dcAddStory = (p) => addStory(p);
   $('#story-pick-img').addEventListener('click', () => pick('image/*'));
   $('#story-pick-vid').addEventListener('click', () => pick('video/*'));
   $('#story-file').addEventListener('change', (ev) => {
