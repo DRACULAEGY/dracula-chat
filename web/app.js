@@ -5482,6 +5482,14 @@ function dcFrancoWord(w) {
   for (const ch of k) { if (DC_FRANCO_DIGITS[ch]) { out += DC_FRANCO_DIGITS[ch]; hit = true; } else out += ch; }
   return hit ? out : null;
 }
+/* كلمة مؤهلة للتحويل: لاتيني + أرقام فرنكو بس، فيها حرف علة، ومفيهاش أرقام مش فرنكو (2026 / mp4) */
+function dcFrancoEligible(core) {
+  if (!core || !/^[a-zA-Z0-9]+$/.test(core)) return false;
+  if (/[0148]/.test(core)) return false;
+  if (!/[aeiou]/i.test(core)) return false;
+  return /[235679]/.test(core) || !!DC_FRANCO_WORDS[core.toLowerCase()];
+}
+window.__dcFrancoEligible = dcFrancoEligible;
 function dcFrancoText(t) {
   return String(t || '').split(' ').map((w) => {
     const core = w.replace(/[.,!?؛،]+$/, '');
@@ -5495,14 +5503,33 @@ window.__dcFrancoText = dcFrancoText;
 (function wireFranco() {
   const inp = document.getElementById('msg-input');
   if (!inp) return;
+  /* بنحوّل بس لما الكلمة تخلص (مسافة)، وبس لو مؤهلة — مش أي رقم في أي كلمة */
   inp.addEventListener('input', () => {
     if (!ux || !ux.franco) return;
     const v = inp.value;
-    if (!/[235679]/.test(v)) return;
-    const out = dcFrancoText(v);
-    if (out !== v) { inp.value = out; try { inp.setSelectionRange(out.length, out.length); } catch (e) {} }
+    if (!/\s$/.test(v)) return;
+    const m = v.match(/([a-zA-Z0-9]{2,})\s$/);
+    if (!m) return;
+    const core = m[1];
+    if (!dcFrancoEligible(core)) return;
+    const conv = dcFrancoWord(core) || core;
+    if (conv === core) return;
+    const out = v.slice(0, v.length - 1 - core.length) + conv + ' ';
+    francoLast = { before: v, after: out };
+    inp.value = out;
+    try { inp.setSelectionRange(out.length, out.length); } catch (e) {}
+  });
+  inp.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'z' && francoLast) {
+      e.preventDefault();
+      inp.value = francoLast.before;
+      francoLast = null;
+      try { toast('رجع التحويل'); } catch (e2) {}
+    }
   });
 })();
+let francoLast = null;
+window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-input'); if (!francoLast || !i) return false; i.value = francoLast.before; francoLast = null; return true; } catch (e) { return false; } };
 
 /* ٤ب) نسخة تابلت وسطح مكتب — على الشاشات العريضة القايمة والرسايل بتقف عند عرض مقروء */
 function dchatApplyTablet() {
