@@ -193,6 +193,10 @@ function checkDailyReminder() {
   } catch (e) {}
 }
 setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
+setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
+setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
+setTimeout(() => { try { dchatApplyBlur(); } catch (e) {} }, 5000);
+setTimeout(() => { try { dchatApplyFont(); } catch (e) {} }, 5000);
 setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
@@ -2068,7 +2072,7 @@ async function loadMoreChats() {
     const have = new Set((allChats || []).map((c) => c.id));
     snap.docs.forEach((d) => { if (!have.has(d.id)) extraChats.push({ id: d.id, ...d.data() }); });
     if (snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
-    chatsHasMore = snap.docs.length >= 150;
+    chatsHasMore = snap.docs.length >= (chatsOrderedOk ? 50 : 150);
     allChats = (allChats || []).concat(extraChats.filter((c) => !have.has(c.id)));
     try { renderChats(); } catch (e) {}
     toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
@@ -2193,7 +2197,8 @@ async function renderChats() {
     if (shellMediaOnly && !chatHasMedia(c)) continue;
     if (chatTagFilter !== 'all' && (((c.tag || {})[me.uid] || autoTagFor(c)) !== chatTagFilter)) continue;
     const p = isGroup ? { name: c.name || 'جروب', photoURL: c.photo || '' } : await loadProfile(peerUid);
-    const label = isGroup ? (c.name || 'جروب') : solo ? 'رسالة لنفسك' : (c.title || p.name || prettyPhone(p.phone));
+    const _nick = DCget('dcNick:' + c.id, '');
+    const label = _nick || (isGroup ? (c.name || 'جروب') : solo ? 'رسالة لنفسك' : (c.title || p.name || prettyPhone(p.phone)));
     if (filter && !label.includes(filter) && !(c.lastMessage || '').includes(filter)) continue;
     shown++;
     const row = el('div', 'row');
@@ -2354,6 +2359,8 @@ function renderStories() {
   for (const s of stories) {
     if (s.from === me.uid) continue;
     if (isHiddenUid(s.from)) continue;
+    /* «ستوري لأشخاص مختارين»: اللي مش في القايمة مابيشوفهاش */
+    if (!dchatStoryVisible(s.from)) continue;
     if (!byAuthor.has(s.from)) byAuthor.set(s.from, []);
     byAuthor.get(s.from).push(s);
   }
@@ -3415,6 +3422,16 @@ function buildMessageNodes(d, m) {
         else _txt = wfMask(_txt);
       }
       const _long = _txt.length > 400 || _txt.split('\n').length > 8;
+      const _sp = dchatSpoiler(_txt);
+      if (_sp) {
+        const sw = el('div', 'msg-body msg-txt');
+        sw.setAttribute('dir', 'auto');
+        sw.innerHTML = _sp;
+        bubble.appendChild(sw);
+        bubble.appendChild(el('span', 't', fmtTime(m.ts)));
+        out.push(m.deleted ? deletedBubble(m) : wireBubble(bubble, d, m));
+        return out;
+      }
       if (_long) {
         const wrap = el('div', 'msg-body msg-txt clamp');
         wrap.setAttribute('dir', 'auto');
@@ -5193,7 +5210,7 @@ function dchatStoryAudience() {
   const people = (allChats || []).slice(0, 12).map((c) => ({ id: (c.members || []).find((u) => u !== me.uid) || c.id, n: c.name || 'محادثة' })).filter((x) => x.id);
   const on = Array.isArray(list) ? list : null;
   openModal('ستوري لأشخاص مختارين',
-    '<p class="muted small">' + (on ? ('محدد ' + on.length + ' شخص — الستوري تظهر لهم بس.') : 'مفيش تحديد — الستوري للكل.') + '</p>' +
+    '<p class="muted small">' + (on ? ('محدد ' + on.length + ' شخص — الستوري تظهر لهم بس.') : 'مفيش تحديد — الستوري للكل.') + ' <b>الفلتر ده على الجهاز ده</b> — مش قفل على السيرفر.</p>' +
     '<div class="prof-card">' + (people.length ? people.map((x) => '<div class="prof-row"><b>' + esc(x.n) + '</b><button type="button" class="btn ghost" data-aud="' + esc(x.id) + '">' + (on && on.indexOf(x.id) >= 0 ? 'مشمسوح' : 'مضاف') + '</button></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش ناس</span></div>') + '</div>',
     'تمام', () => closeModal());
   document.querySelectorAll('[data-aud]').forEach((b) => b.addEventListener('click', () => {
@@ -5237,6 +5254,16 @@ function dchatBlurBg() {
   DCset('dcBlurBg', on);
   dchatApplyBlur();
   toast(on ? 'خلفية مموّهة' : 'الخلفية العادية');
+}
+/* الخط: بيتطبق على حاوية الرسايل كلها (بما فيها الجديد) وبيتحفظ */
+function dchatApplyFont() {
+  try {
+    const map = { system: '', cairo: '"Segoe UI", Tahoma, sans-serif', serif: 'Amiri, "Times New Roman", serif', mono: '"Courier New", monospace' };
+    const f = map[DCget('dcFont', 'system')] || '';
+    const box = document.getElementById('messages');
+    if (box) box.style.fontFamily = f;
+    document.querySelectorAll('#messages .msg-body').forEach((n) => { n.style.fontFamily = f; });
+  } catch (e) {}
 }
 function dchatApplyBlur() {
   try {
@@ -5294,7 +5321,7 @@ function dchatMentionAll() {
   const members = (t.members || []).filter((u) => u !== me.uid);
   const inp = document.getElementById('msg-input');
   if (!inp) { DCset('dcPendingMention', true); toast('هيتحط أول ما تفتح المحادثة'); return; }
-  const names = members.map((u) => '@' + (senderName(u) || 'عضو')).join(' ');
+  const names = members.map((u) => '@' + (senderCache.get(u) || String(u || '').slice(0, 6))).join(' ');
   inp.value = (inp.value ? inp.value + ' ' : '') + (names || '@الكل');
   inp.dispatchEvent(new Event('input', { bubbles: true }));
   toast('اتعمل منشن للكل');
@@ -5365,7 +5392,7 @@ function openArabicFonts() {
     const id = b.getAttribute('data-font');
     const o = opts.find((x) => x[0] === id);
     DCset('dcFont', id);
-    try { document.querySelectorAll('#messages .msg-body, #messages .msg').forEach((n) => { n.style.fontFamily = o[2]; }); } catch (e) {}
+    try { dchatApplyFont(); } catch (e) {}
     openArabicFonts();
     toast('اتغير الخط');
   }));
@@ -5395,7 +5422,7 @@ function openSafeDrive() {
   if (dc2) dc2.onclick = () => {
     const last = DCget('dcLastChat', null);
     if (!last || !last.peerUid) { toast('مفيش محادثة أخيرة'); return; }
-    try { startCall(last.peerUid, last.name || ''); } catch (e) { toast('المكالمة مش متاحة دلوقتي'); }
+    try { startCall('voice', last.peerUid, last.name || ''); } catch (e) { toast('المكالمة مش متاحة دلوقتي'); }
   };
   const dr = document.getElementById('drive-reply');
   if (dr) dr.onclick = async () => {
@@ -5539,7 +5566,7 @@ async function openChat(chatId, peerUid, label, meta) {
     try {
       if (!DCget('dcPendingMention', false)) return;
       const t2 = (allChats || []).find((x) => x.id === chatId) || { members: [me.uid] };
-      const names = (t2.members || []).filter((u) => u !== me.uid).map((u) => '@' + (senderName(u) || 'عضو')).join(' ');
+      const names = (t2.members || []).filter((u) => u !== me.uid).map((u) => '@' + (senderCache.get(u) || String(u || '').slice(0, 6))).join(' ');
       const inp = document.getElementById('msg-input');
       if (inp) {
         inp.value = (inp.value ? inp.value + ' ' : '') + (names || '@الكل');
@@ -8591,7 +8618,7 @@ async function shrinkImage(f) {
     const png = c.toDataURL('image/png');
     if (png.length <= INLINE_MAX) return { data: png, mime: 'image/png' };
   }
-  let q = 0.82, out = c.toDataURL('image/jpeg', q);
+  let q = dchatImageQuality(), out = c.toDataURL('image/jpeg', q);
   while (out.length > INLINE_MAX && q > 0.3) { q -= 0.12; out = c.toDataURL('image/jpeg', q); }
   return { data: out, mime: 'image/jpeg' };
 }
@@ -10338,13 +10365,14 @@ window.__openCall = async (callId) => {
   } catch (e) { console.warn('openCall failed', e && e.message); }
 };
 
-async function startCall(kind) {
-  if (!activeChat) return;
+async function startCall(kind, peerArg, labelArg) {
+  /* الباراميتر بيفوز على المحادثة المفتوحة — «اتصل بآخر محادثة» بيعتمد عليه */
+  const peerUid = peerArg || (activeChat && activeChat.peerUid) || '';
+  if (!peerUid) { toast('مفيش حد أتصل بيه'); return; }
   if (call) return toast('فيه مكالمة شغالة');
-  const peerUid = activeChat.peerUid;
   const peer = await loadProfile(peerUid);
   const callId = doc(collection(db, 'calls')).id;
-  call = { id: callId, role: 'caller', peerUid, kind, peer, label: activeChat.label };
+  call = { id: callId, role: 'caller', peerUid, kind, peer, label: labelArg || (activeChat && activeChat.label) || '' };
   showCallUI();
   startGiveUpTimer();
   setCallStatus('بيرن…');
