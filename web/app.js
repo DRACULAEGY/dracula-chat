@@ -2997,7 +2997,7 @@ const dayCache = new Map(); // day label -> divider node
 function msgSignature(id, m) {
   return JSON.stringify([
     id, m.type || 'text', m.text || '', m.deleted ? 1 : 0, m.editedAt || 0,
-    m.reactions || null, m.secs || 0, m.audioId || '', m.file || null,
+    m.reactions || null, m.secs || 0, m.audioId || '', m.file || null, m.once ? 1 : 0,
     m.ts && m.ts.seconds ? m.ts.seconds : 0, starredIds.has(id) ? 1 : 0,
     /* أصوات الاستفتاء جزء من اللي الرسالة بتعرضه: من غير كده الكاش بيرجّع نفس العناصر
        فالأصوات بتتحفظ ومابتبانش */
@@ -8079,6 +8079,8 @@ function openMediaViewer(src, kind, name, opts) {
       '<label>تباين <input id="mv-contrast" type="range" min="50" max="150" value="100"></label>' +
       '<button class="mv-b" data-a="save" type="button">احفظ نسخة معدّلة</button></div>';
   document.body.appendChild(ov);
+  /* وسائط تُفتح مرة واحدة: مفيش تنزيل ولا تعديل — العرض بس. */
+  if (opts && opts.once) { const bar = ov.querySelector('.mv-bar'); if (bar) bar.hidden = true; }
   let angle = 0, zoom = 1, panX = 0, panY = 0;
   const body = ov.querySelector('.mv-body');
   const nameEl = ov.querySelector('.mv-name');
@@ -8891,7 +8893,58 @@ function outingBubble(m) {
   return card;
 }
 
+/* وسائط تُفتح مرة واحدة: البايتات في مستند لوحدها، والفقاعة مقفولة قبل الفتح وبعدها.
+   القفل على مستوى الجهاز (localStorage) لأن قواعد الرسايل بتسمح للمستلم يكتب «تفاعل» بس،
+   مش علامة فتح — يعني المنع الحقيقي على السيرفر محتاج سطر في القواعد. */
+const ONCE_KEY = 'dc_once_opened';
+function onceOpenedSet() {
+  try { return new Set(JSON.parse(localStorage.getItem(ONCE_KEY) || '[]')); } catch (e) { return new Set(); }
+}
+function onceMarkOpened(id) {
+  try { const s = onceOpenedSet(); s.add(String(id)); localStorage.setItem(ONCE_KEY, JSON.stringify(Array.from(s).slice(-400))); } catch (e) {}
+}
+function onceBubble(m) {
+  const f = m.file || {};
+  const name = f.name || 'وسائط';
+  const mime = f.mime || '';
+  const isVid = mime.indexOf('video') === 0;
+  const mine = m.from === me.uid;
+  const opened = onceOpenedSet().has(String(m.id || ''));
+  const card = el('div', 'drive-card');
+  const thumb = el('div', 'file-thumb');
+  thumb.appendChild(el('span', 'file-ext', opened ? 'فتحت' : 'مرة'));
+  card.appendChild(thumb);
+  const col = el('div', 'drive-col');
+  col.appendChild(el('div', 'drive-name', '🔒 ' + (isVid ? 'فيديو' : 'صورة') + ' تُفتح مرة واحدة'));
+  col.appendChild(el('div', 'drive-meta', opened ? 'اتفتحت — مش هتتفتح تاني' : ((fmtSize(f.size) ? fmtSize(f.size) + ' · ' : '') + 'القفل على الجهاز')));
+  const btn = el('button', 'drive-btn', opened ? 'اتفتحت' : (mine ? 'بعتها تُفتح مرة واحدة' : 'افتح مرة واحدة'));
+  btn.type = 'button';
+  if (opened) { btn.disabled = true; btn.style.opacity = '.55'; }
+  btn.onclick = async () => {
+    if (opened) { toast('اتفتحت مرة واحدة — مش هتتفتح تاني'); return; }
+    if (mine) { toast('انت بعتّها تُفتح مرة واحدة عند الطرف التاني'); return; }
+    if (!f.fileId) { toast('الوسائط مش متاحة'); return; }
+    btn.disabled = true; btn.textContent = 'بنفتح…';
+    try {
+      const snap = await getDoc(doc(db, 'fileNotes', f.fileId));
+      const data = snap.exists() ? String(snap.data().data || '') : '';
+      if (!data) throw new Error('empty');
+      onceMarkOpened(m.id);
+      openMediaViewer(data, isVid ? 'video' : 'image', name, { once: true });
+      btn.textContent = 'اتفتحت'; btn.style.opacity = '.55';
+      const meta = col.querySelector('.drive-meta'); if (meta) meta.textContent = 'اتفتحت — مش هتتفتح تاني';
+      toast('مرة واحدة — مش هتتفتح تاني');
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'افتح مرة واحدة';
+      toast('الوسائط مش متاحة');
+    }
+  };
+  col.appendChild(btn);
+  card.appendChild(col);
+  return card;
+}
 function inlineFileBubble(m) {
+  if (m.once) return onceBubble(m);
   const f = m.file || {};
   const name = f.name || m.text || 'ملف';
   const mime = f.mime || '';
@@ -9008,10 +9061,13 @@ function imageName(name, mime) {
   return base + ext;
 }
 
-async function sendFileBlob(f, caption) {
+async function sendFileBlob(f, caption, once) {
   if (!f || !activeChat) return;
   const { id, peerUid } = activeChat;
   const isImg = String(f.type || '').startsWith('image/');
+  /* «تُفتح مرة واحدة»: الصورة/الفيديو مابيتحطوش جوه الرسالة، البايتات بتروح مستند لوحدها
+     علشان الفقاعة تقفل قبل الفتح ومتبانش صورة جاهزة في الشات. */
+  const onceMedia = !!once && (isImg || String(f.type || '').startsWith('video/'));
   try {
     let data, mime = f.type || 'application/octet-stream';
     if (isImg) { const small = await shrinkImage(f); data = small.data; mime = small.mime; }
@@ -9024,7 +9080,7 @@ async function sendFileBlob(f, caption) {
     /* an image keeps its bytes in the message itself, so the other side sees a picture straight away
        instead of a file card it has to open. Everything else still gets its own payload document. */
     const name = isImg ? imageName(f.name, mime) : f.name;
-    if (!isImg) {
+    if (!isImg || onceMedia) {
       // payload first, for the same reason as a voice note
       await setDoc(doc(db, 'fileNotes', msgRef.id), {
         data, name, mime, size: Number(f.size || 0), from: me.uid, chatId: id, members: chatMembers(peerUid), ts: serverTimestamp(),
@@ -9032,17 +9088,18 @@ async function sendFileBlob(f, caption) {
     }
     try {
       await setDoc(msgRef, {
-        from: me.uid, type: 'file', text: (caption && String(caption).trim()) || (isImg ? '' : name),
-        file: isImg
+        from: me.uid, type: 'file', text: (caption && String(caption).trim()) || (isImg && !onceMedia ? '' : name),
+        file: (isImg && !onceMedia)
           ? { name, mime, size: Number(f.size || 0), data }
           : { name, mime, size: Number(f.size || 0), fileId: msgRef.id },
+        ...(onceMedia ? { once: true } : {}),
         ts: serverTimestamp(),
       });
     } catch (e) {
-      if (!isImg) await deleteDoc(doc(db, 'fileNotes', msgRef.id)).catch(() => {});
+      if (!isImg || onceMedia) await deleteDoc(doc(db, 'fileNotes', msgRef.id)).catch(() => {});
       throw e;
     }
-    await touchChat(id, peerUid, { lastMessage: (isImg ? '🖼 ' : '📎 ') + ((caption && String(caption).trim()) || name), hasMedia: true, unread: { [peerUid]: increment(1) } });
+    await touchChat(id, peerUid, { lastMessage: onceMedia ? '🔒 وسائط تُفتح مرة واحدة' : (isImg ? '🖼 ' : '📎 ') + ((caption && String(caption).trim()) || name), hasMedia: true, unread: { [peerUid]: increment(1) } });
     notifyMessage(id, msgRef.id);
     toast('اتبعت');
   } catch (e) {
@@ -9068,12 +9125,15 @@ function previewThenSend(f) {
     (tooBig ? ' — أكبر من حد الشات (٥٠٠ كيلو) فمش هينفع يتبعت' : '') + '</p>';
   openModal('ابعت الملف؟',
     media + sizeLine +
-    '<label class="field"><span>كابشن (اختياري)</span><input id="preview-caption" type="text" maxlength="300" placeholder="اكتب حاجة مع الملف"></label>',
+    '<label class="field"><span>كابشن (اختياري)</span><input id="preview-caption" type="text" maxlength="300" placeholder="اكتب حاجة مع الملف"></label>' +
+    ((isImg || isVid) ? '<label class="toggle-row"><input type="checkbox" id="preview-once"> <span>تُفتح مرة واحدة — الطرف التاني يفتحها مرة واحدة وبعدها تتقفل</span></label>' : ''),
     'إرسال', async () => {
       const cap = (document.getElementById('preview-caption') || {}).value || '';
+      const onceEl = document.getElementById('preview-once');
+      const once = !!(onceEl && onceEl.checked);
       closeModal();
       URL.revokeObjectURL(url);
-      await sendFileBlob(f, cap);
+      await sendFileBlob(f, cap, once);
     });
   if (tooBig) {
     const ok = document.getElementById('modal-ok');
