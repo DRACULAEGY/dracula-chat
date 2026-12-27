@@ -195,8 +195,7 @@ function checkDailyReminder() {
 setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
 setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
 setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
-setTimeout(() => { try { dchatApplyBlur(); } catch (e) {} }, 5000);
-setTimeout(() => { try { dchatApplyFont(); } catch (e) {} }, 5000);
+[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} }, t));
 setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
