@@ -6252,7 +6252,7 @@ async function openChat(chatId, peerUid, label, meta) {
       const comp = document.getElementById('composer');
       if (comp) comp.hidden = !canPost;
       const note = document.getElementById('announce-note');
-      if (note) note.hidden = canPost;
+      if (note) note.style.display = canPost ? 'none' : 'block';
     } catch (e) {}
     const pin = c.pinnedMessage;
     if (pin && pin.text) {
@@ -6267,7 +6267,7 @@ async function openChat(chatId, peerUid, label, meta) {
     const comp0 = document.getElementById('composer');
     if (comp0) comp0.hidden = false;
     const note0 = document.getElementById('announce-note');
-    if (note0) note0.hidden = true;
+    if (note0) note0.style.display = 'none';
   } catch (e) {}
   subscribeMessages(chatId);
   try { renderLocalPins(); } catch (e) {}
