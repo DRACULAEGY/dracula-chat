@@ -5171,7 +5171,9 @@ function openMsgTags() {
   const tags = DCget(key, {});
   const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []).slice(-40);
   const last = docs.length ? docs[docs.length - 1] : null;
-  const lastText = last ? String((last.data() || {}).text || (last.data() || {}).type || 'رسالة').slice(0, 40) : 'مفيش رسايل';
+  /* مفيش رسايل محمّلة؟ الوسم بيتحط على المحادثة نفسها بدل ما الميزة تقف */
+  const tagKey = last ? last.id : ('chat:' + target.id);
+  const lastText = last ? String((last.data() || {}).text || (last.data() || {}).type || 'رسالة').slice(0, 40) : 'المحادثة كلها';
   const list = Object.keys(tags).map((id) => '<div class="prof-row"><b>' + esc(tags[id]) + '</b><span dir="ltr">' + esc(id.slice(0, 12)) + '</span></div>').join('');
   openModal('وسوم الرسايل',
     '<p class="muted small">وسم بيخليك تلاقي الرسالة بعدين. الوسوم على الجهاز.</p>' +
@@ -5180,8 +5182,7 @@ function openMsgTags() {
     'وسم', () => {
       const v = String((document.getElementById('tag-txt') || {}).value || '').trim();
       if (!v) { toast('اكتب وسم'); return; }
-      if (!last) { toast('مفيش رسالة تتحط عليها وسم'); return; }
-      const cur = DCget(key, {}); cur[last.id] = v; DCset(key, cur);
+      const cur = DCget(key, {}); cur[tagKey] = v; DCset(key, cur);
       openMsgTags();
       toast('اتوسمت');
     });
