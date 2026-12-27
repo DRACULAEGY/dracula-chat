@@ -6275,7 +6275,8 @@ async function openChat(chatId, peerUid, label, meta) {
     /* قناة إعلان فقط: غير المشرفين مش بيكتبوا — الخانة نفسها بتتعطل، من غير أي DOM جديد */
     try {
       const adm = Array.isArray(c.admins) ? c.admins : [];
-      const canPost = !c.announceOnly || adm.indexOf(me.uid) >= 0 || c.createdBy === me.uid;
+      const ownerId = c.createdBy || c.owner || '';
+      const canPost = !c.announceOnly || adm.indexOf(me.uid) >= 0 || ownerId === me.uid;
       const inp = document.getElementById('msg-input');
       if (inp) {
         inp.disabled = !canPost;
@@ -12225,6 +12226,7 @@ async function openChatInfo() {
     (manager ? '<label class="field"><span>اسم ' + kind + '</span><input id="chat-info-name" value="' + esc(c.name || '') + '" maxlength="60"></label>' : '') +
     '<div class="group-pill">' + members.length + (isChannel ? ' مشترك' : ' عضو') + '</div>' +
     '<div id="chat-info-list" class="pick-list"><p class="muted small">بجيب الأعضاء…</p></div>' +
+    (manager && isChannel ? '<button class="btn ghost" id="chat-announce-toggle" type="button" style="margin-top:8px">' + (c.announceOnly ? 'قناة إعلان فقط: مفعّل — دوس للإلغاء' : 'قناة إعلان فقط: مقفول — دوس للتفعيل') + '</button>' : '') +
     (manager ? '<button class="btn ghost" id="chat-info-add" type="button" style="margin-top:10px">إضافة عضو</button>' : '') +
     (manager ? '<button class="btn ghost" id="chat-info-invite" type="button" style="margin-top:8px">دعوة انضمام</button>' : '') +
     (c.owner !== me.uid ? '<button class="btn ghost" id="chat-info-leave" type="button" style="margin-top:8px">خروج من ' + kind + '</button>' : ''),
@@ -12240,6 +12242,16 @@ async function openChatInfo() {
       closeModal();
     });
   $('#modal').dataset.surface = 'chat-info';
+  const _annBtn = document.getElementById('chat-announce-toggle');
+  if (_annBtn) _annBtn.addEventListener('click', async () => {
+    const next = !c.announceOnly;
+    try {
+      await updateDoc(doc(db, 'chats', chatId), { announceOnly: next });
+      toast(next ? 'القناة بقت إعلان فقط — الكتابة للمشرفين' : 'القناة بقت مفتوحة للكتابة');
+      closeModal();
+      setTimeout(() => { try { openChatInfo(); } catch (e) {} }, 250);
+    } catch (e) { toast('التغيير ماحصلش — لصاحب القناة أو المشرفين بس'); }
+  });
   const host = $('#chat-info-list');
   if (!host) return;
   host.replaceChildren();
