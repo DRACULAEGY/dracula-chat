@@ -190,6 +190,52 @@ def sc_batch(profile):
         chk['بطاقة تعريف: ٣ أزرار'] = (r == 'OK') and btns is True
         close_modal(c)
 
+        # ١٤) منبه يومي
+        r = row(c, 'منبه يومي')
+        t14 = str(modal_text(c))
+        ok_modal(c)
+        rm = c.ev("(()=>{try{const v=JSON.parse(localStorage.getItem('dcReminder')||'null');return !!(v&&v.on)}catch(e){return false}})()")
+        chk['منبه يومي: اتحفظ'] = (r == 'OK') and ('منبه يومي' in t14) and rm is True
+        close_modal(c)
+
+        # ١٥) قائمة مهام
+        r = row(c, 'قائمة مهام سريعة')
+        c.ev("(()=>{const i=document.getElementById('task-new');if(!i)return 0;i.value='مهمة تجربة';return 1})()")
+        ok_modal(c)
+        t15 = str(modal_text(c))
+        chk['قائمة مهام: اتضافت'] = (r == 'OK') and ('مهمة تجربة' in t15)
+        close_modal(c)
+
+        # ١٦) ملاحظة سريعة
+        r = row(c, 'ملاحظة سريعة')
+        c.ev("(()=>{const i=document.getElementById('note-txt');if(!i)return 0;i.value='ملاحظة تجربة';return 1})()")
+        ok_modal(c)
+        nt = c.ev("(()=>{try{const v=localStorage.getItem('dcNote')||'';return v.indexOf('ملاحظة تجربة')>=0}catch(e){return false}})()")
+        chk['ملاحظة سريعة: اتحفظت'] = (r == 'OK') and nt is True
+        close_modal(c)
+
+        # ١٧) حاسبة العمر
+        r = row(c, 'حاسبة العمر')
+        c.ev("(()=>{const i=document.getElementById('age-date');if(!i)return 0;i.value='2005-06-22';return 1})()")
+        ok_modal(c)
+        t17 = str(modal_text(c))
+        chk['حاسبة العمر: حسبت'] = (r == 'OK') and ('سنة' in t17) and ('يوم' in t17)
+        close_modal(c)
+
+        # ١٨) تقسيم الفاتورة
+        r = row(c, 'تقسيم الفاتورة')
+        c.ev("(()=>{const a=document.getElementById('bill-total'),b=document.getElementById('bill-people');if(a)a.value='100';if(b)b.value='4';return 1})()")
+        ok_modal(c)
+        t18 = str(modal_text(c))
+        chk['تقسيم الفاتورة: حسبت ٢٥'] = (r == 'OK') and ('25' in t18)
+        close_modal(c)
+
+        # ١٩) حالة التخزين
+        r = row(c, 'حالة التخزين')
+        t19 = str(modal_text(c))
+        chk['حالة التخزين: بتعدّ'] = (r == 'OK') and ('كيلو' in t19 or 'ك.ب' in t19)
+        close_modal(c)
+
         # ١٢) محادثات الأولوية
         r = row(c, 'محادثات الأولوية')
         n = c.ev("(()=>{const b=document.querySelector('[data-prio]');if(!b)return 'NOBTN';b.click();return 'ok'})()")
