@@ -8664,7 +8664,7 @@ $('#mic-btn').addEventListener('click', async () => {
    carries no text: the server checks the ID token, reads the message and its chat, and tells
    the other members itself. */
 /* «عدم الإزعاج»: a window of the day when nothing buzzes. Messages still arrive; only the push is held. */
-window.__dcInDnd = (t) => { try { return !!inDndWindow(t || Date.now()); } catch (e) { return 'ERR'; } };
+window.__dcInDnd = (t) => { try { return !!inDndWindow(t ? new Date(t) : new Date()); } catch (e) { return 'ERR'; } };
 function inDndWindow(now) {
   const d = (myProfile && myProfile.dnd) || null;
   if (!d || !d.on || !d.from || !d.to) return false;
