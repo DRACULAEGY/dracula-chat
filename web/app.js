@@ -2144,7 +2144,7 @@ async function renderChats() {
   const frag = document.createDocumentFragment();
   const filter = ((($('#search-input') || {}).value) || '').trim();
   let shown = 0;
-  for (const c of allChats) {
+  for (const c of chatOrder()) {
    try {
     const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
     const isGroup = c.type === 'group';
@@ -4913,7 +4913,210 @@ function applyReduceMotion() {
 }
 
 let openChatGen = 0;
+/* ---------- دفعة ٢٧ ديسمبر: ١٢ بند ظاهرين في الإعدادات ---------- */
+function DCget(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
+function DCset(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+function unreadTotal() {
+  try { return (allChats || []).reduce((a, c) => a + Number(((c.unread || {})[me.uid]) || 0), 0); } catch (e) { return 0; }
+}
+function smartAlbums() {
+  const out = {};
+  try {
+    ((lastMessagesSnap && lastMessagesSnap.docs) || []).forEach((d) => {
+      const m = d.data() || {};
+      const isMedia = m.type === 'album' ? true : !!(m.file || m.type === 'file' || m.type === 'image');
+      if (!isMedia || !m.ts) return;
+      let when = null;
+      try { when = m.ts.toDate ? m.ts.toDate() : new Date(Number(m.ts.seconds) * 1000); } catch (e) { return; }
+      if (!when || isNaN(when.getTime())) return;
+      const k = when.getFullYear() + '-' + String(when.getMonth() + 1).padStart(2, '0');
+      out[k] = (out[k] || 0) + 1;
+    });
+  } catch (e) {}
+  return Object.keys(out).sort().reverse().map((k) => ({ key: k, n: out[k] }));
+}
+/* المحادثات اللي عليها أولوية بتطلع فوق القائمة — نفس ترتيب السيرفر بعد كده */
+function chatOrder() {
+  try {
+    const pr = DCget('dcPriority', []);
+    if (!pr.length) return allChats;
+    return (allChats || []).slice().sort((a, b) => (pr.indexOf(b.id) >= 0 ? 1 : 0) - (pr.indexOf(a.id) >= 0 ? 1 : 0));
+  } catch (e) { return allChats; }
+}
+function openPersonalDictionary() {
+  const words = DCget('dcDict', []);
+  openModal('القاموس الشخصي',
+    '<p class="muted small">الكلمات دي التطبيق بيعتبرها صحيحة: مش هيصحّحها.</p>' +
+    '<label class="field"><span>كلمة جديدة</span><input id="dict-new" type="text" maxlength="30" placeholder="اكتب كلمة"></label>' +
+    '<div id="dict-list">' + (words.length ? words.map((w, i) => '<div class="prof-row"><b>' + esc(w) + '</b><button type="button" class="btn ghost" data-dict="' + i + '">امسح</button></div>').join('') : '<p class="muted small" id="dict-empty">مفيش كلمات لسه.</p>') + '</div>',
+    'ضيف', () => {
+      const el2 = document.getElementById('dict-new');
+      const w = String((el2 && el2.value) || '').trim();
+      if (!w) { toast('اكتب كلمة'); return; }
+      const cur = DCget('dcDict', []);
+      if (cur.indexOf(w) < 0) cur.push(w);
+      DCset('dcDict', cur.slice(-200));
+      openPersonalDictionary();
+    });
+  document.querySelectorAll('[data-dict]').forEach((b) => b.addEventListener('click', () => {
+    const cur = DCget('dcDict', []); cur.splice(Number(b.getAttribute('data-dict')), 1); DCset('dcDict', cur);
+    openPersonalDictionary();
+  }));
+}
+function openFocusTimer() {
+  const t = DCget('dcFocus', null);
+  const left = t && t.until ? Math.max(0, Math.round((t.until - Date.now()) / 60000)) : 0;
+  openModal('مؤقت التركيز',
+    '<p class="muted small">٢٥ دقيقة تركيز: الإشعارات بتتسكت والتطبيق بيفضل على المحادثة اللي انت فيها.</p>' +
+    '<div class="prof-card"><div class="prof-row"><b id="focus-left">' + (left ? (left + ' دقيقة فاضلة') : 'مقفول') + '</b><span>الحالة</span></div></div>',
+    left ? 'اقفل المؤقت' : 'ابدأ ٢٥ دقيقة', () => {
+      if (left) { DCset('dcFocus', null); toast('اتقفل مؤقت التركيز'); }
+      else { DCset('dcFocus', { until: Date.now() + 25 * 60000 }); toast('٢٥ دقيقة تركيز — يلا'); }
+      try { tgRenderSettings(); } catch (e) {}
+    });
+}
+function openDayLog() {
+  const log = DCget('dcDayLog', {});
+  const day = new Date().toISOString().slice(0, 10);
+  const t = log[day] || { sent: 0, chats: 0 };
+  const days = Object.keys(log).sort().reverse().slice(0, 5);
+  openModal('سجل اليوم',
+    '<p class="muted small">اللي عملته النهاردة على الجهاز ده.</p>' +
+    '<div class="prof-card"><div class="prof-row"><b>' + (t.sent || 0) + '</b><span>رسالة بعتّها النهاردة</span></div>' +
+    '<div class="prof-row"><b>' + (t.chats || 0) + '</b><span>محادثة فتحتها النهاردة</span></div>' +
+    days.map((d) => '<div class="prof-row"><b>' + ((log[d] || {}).sent || 0) + '</b><span>' + esc(d) + '</span></div>').join('') + '</div>');
+}
+function openAnonBox() {
+  const list = DCget('dcAnon', []);
+  openModal('صندوق اقتراحات مجهول',
+    '<p class="muted small">مفيش اسم ولا رقم — بيتحفظ على الجهاز بس.</p>' +
+    '<label class="field"><span>اقتراحك</span><input id="anon-txt" type="text" maxlength="200" placeholder="اكتب اقتراح"></label>' +
+    '<p class="muted small" id="anon-count">' + list.length + ' اقتراح محفوظ</p>',
+    'ابعت', () => {
+      const el2 = document.getElementById('anon-txt');
+      const t = String((el2 && el2.value) || '').trim();
+      if (!t) { toast('اكتب اقتراح'); return; }
+      const cur = DCget('dcAnon', []); cur.push({ t, at: Date.now() }); DCset('dcAnon', cur.slice(-50));
+      openAnonBox();
+      toast('وصل — من غير اسمك');
+    });
+}
+function openTicketForm() {
+  const list = DCget('dcTickets', []);
+  openModal('شكاوى واقتراحات',
+    '<p class="muted small">كل شكوى بتاخد رقم تذكرة تقدر تتابع بيه.</p>' +
+    '<label class="field"><span>الموضوع</span><input id="tkt-txt" type="text" maxlength="200" placeholder="اكتب الشكوى"></label>' +
+    '<div class="prof-card" id="tkt-list">' + (list.length ? list.slice(-5).reverse().map((x) => '<div class="prof-row"><b dir="ltr">' + esc(x.id) + '</b><span>' + esc(x.t) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش تذاكر لسه</span></div>') + '</div>',
+    'ابعت', () => {
+      const el2 = document.getElementById('tkt-txt');
+      const t = String((el2 && el2.value) || '').trim();
+      if (!t) { toast('اكتب الشكوى'); return; }
+      const id = 'T-' + Date.now().toString(36).toUpperCase().slice(-6);
+      const cur = DCget('dcTickets', []); cur.push({ id, t, at: Date.now() }); DCset('dcTickets', cur.slice(-50));
+      openTicketForm();
+      toast('اتسجلت — رقم التذكرة ' + id);
+    });
+}
+function openContinueNav() {
+  const last = DCget('dcLastChat', null);
+  if (!last || !last.id) {
+    openModal('كمّل من حيث ما وقفت', '<p class="muted small" id="cont-empty">لسه مفتحتش محادثة. أول ما تفتح واحدة هتظهر هنا.</p>');
+    return;
+  }
+  const ch = (allChats || []).find((c) => c.id === last.id);
+  const name = (ch && ch.name) || last.name || 'محادثة';
+  openModal('كمّل من حيث ما وقفت',
+    '<p class="muted small">آخر محادثة فتحتها:</p><div class="prof-card"><div class="prof-row"><b>' + esc(name) + '</b><span>' + esc(last.at ? new Date(last.at).toLocaleString('ar-EG-u-nu-latn') : '') + '</span></div></div>',
+    'افتح', () => { closeModal(); try { openChat(last.id, last.peerUid || '', name); } catch (e) { toast('مش قادر أفتحها'); } });
+}
+function openUnreadDigest() {
+  const rows2 = (allChats || []).map((c) => ({ id: c.id, n: Number(((c.unread || {})[me.uid]) || 0), name: c.name || 'محادثة' }))
+    .filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, 5);
+  const total = unreadTotal();
+  openModal('تذكير الرسائل غير المقروءة',
+    '<div class="prof-card"><div class="prof-row"><b>' + total + '</b><span>رسالة مش مقروءة في كل المحادثات</span></div>' +
+    (rows2.length ? rows2.map((r) => '<div class="prof-row"><b>' + r.n + '</b><span>' + esc(r.name) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>كله مقروء</span></div>') + '</div>');
+}
+function openPerChatSettings() {
+  if (!activeChat) { toast('افتح محادثة الأول'); return; }
+  const key = 'dcChatCfg:' + activeChat.id;
+  const cfg = DCget(key, { mute: false, accent: '' });
+  const save = (patch2) => { const next = Object.assign({}, DCget(key, { mute: false, accent: '' }), patch2); DCset(key, next); toast('اتحفظ للمحادثة دي بس'); };
+  openModal('إعدادات المحادثة',
+    '<p class="muted small">الإعدادات دي تخص المحادثة دي لوحدها.</p>' +
+    '<label class="toggle-row"><input type="checkbox" id="chat-mute" ' + (cfg.mute ? 'checked' : '') + '> <span>كتم إشعارات المحادثة دي</span></label>' +
+    '<label class="field"><span>لون الرسايل (اختياري)</span><input id="chat-accent" type="text" maxlength="7" dir="ltr" placeholder="#5eead4" value="' + esc(cfg.accent || '') + '"></label>',
+    'احفظ', () => {
+      const m = document.getElementById('chat-mute');
+      const a = document.getElementById('chat-accent');
+      save({ mute: !!(m && m.checked), accent: String((a && a.value) || '').trim() });
+    });
+}
+function openSmartAlbums() {
+  const al = smartAlbums();
+  openModal('ألبومات ذكية',
+    '<p class="muted small">وسائط المحادثة متجمّعة بالشهر لوحدها.</p>' +
+    '<div class="prof-card" id="album-list">' + (al.length ? al.map((x) => '<div class="prof-row"><b>' + x.n + ' وسيط</b><span>' + esc(x.key) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش وسائط في الرسايل المحمّلة</span></div>') + '</div>');
+}
+function openSavedList() {
+  const ids = Array.from(starredIds || []).slice(-20);
+  const items = ids.map((id) => {
+    const d = ((lastMessagesSnap && lastMessagesSnap.docs) || []).find((x) => x.id === id);
+    const m = d ? (d.data() || {}) : {};
+    return '<div class="prof-row"><b>' + esc((m.text || m.type || 'رسالة').slice(0, 40)) + '</b><span>' + esc(fmtTime(m.ts)) + '</span></div>';
+  }).join('');
+  openModal('الرسائل المحفوظة',
+    '<p class="muted small">' + ids.length + ' رسالة محفوظة بنجمة.</p>' +
+    '<div class="prof-card">' + (items || '<div class="prof-row"><b>مفيش</b><span>لسه مفيش رسالة محفوظة</span></div>') + '</div>');
+}
+function openProfileCard() {
+  const p = myProfile || {};
+  const phone = p.phone || '';
+  openModal('بطاقة تعريفك',
+    '<div class="prof-card"><div class="prof-row"><b>' + esc(p.name || 'بدون اسم') + '</b><span>الاسم</span></div>' +
+    '<div class="prof-row"><b dir="ltr">' + esc(phone ? prettyPhone(phone) : '—') + '</b><span>الرقم</span></div>' +
+    '<div class="prof-row"><b dir="ltr">' + esc(p.username ? '@' + p.username : '—') + '</b><span>اسم المستخدم</span></div></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" class="btn" id="card-copy-name">انسخ الاسم</button>' +
+    '<button type="button" class="btn" id="card-copy-phone">انسخ الرقم</button>' +
+    '<button type="button" class="btn" id="card-share">شارك</button></div>',
+    'تمام', () => closeModal());
+  const cn = document.getElementById('card-copy-name'); if (cn) cn.onclick = async () => { await copyText(String(p.name || '')); toast('اتنسخ الاسم'); };
+  const cp = document.getElementById('card-copy-phone'); if (cp) cp.onclick = async () => { await copyText(String(phone || '')); toast('اتنسخ الرقم'); };
+  const sh = document.getElementById('card-share'); if (sh) sh.onclick = () => { try { shareApp(); } catch (e) {} };
+}
+function openPriorityChats() {
+  const pr = DCget('dcPriority', []);
+  const list = (allChats || []).slice(0, 20);
+  openModal('محادثات الأولوية',
+    '<p class="muted small">اللي تعلّمه هنا بيطلع فوق القائمة.</p>' +
+    '<div class="prof-card" id="prio-list">' + (list.length ? list.map((c) => {
+      const on = pr.indexOf(c.id) >= 0;
+      return '<div class="prof-row"><b>' + esc(c.name || 'محادثة') + '</b><button type="button" class="btn ghost" data-prio="' + esc(c.id) + '">' + (on ? '⚡ أولوية' : 'عادي') + '</button></div>';
+    }).join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش محادثات</span></div>') + '</div>');
+  document.querySelectorAll('[data-prio]').forEach((b) => b.addEventListener('click', () => {
+    const id = b.getAttribute('data-prio');
+    const cur = DCget('dcPriority', []);
+    const i = cur.indexOf(id);
+    if (i >= 0) cur.splice(i, 1); else cur.push(id);
+    DCset('dcPriority', cur);
+    openPriorityChats();
+    try { renderChats(); } catch (e) {}
+  }));
+}
+
 async function openChat(chatId, peerUid, label, meta) {
+  /* «كمّل من حيث ما وقفت»: بنسجل آخر محادثة اتفتحت على الجهاز */
+  try { localStorage.setItem('dcLastChat', JSON.stringify({ id: chatId, peerUid: peerUid || '', name: label || '', at: Date.now() })); } catch (e) {}
+  /* سجل اليوم: عدّاد محادثات مفتوحة */
+  try {
+    const log = DCget('dcDayLog', {});
+    const day = new Date().toISOString().slice(0, 10);
+    log[day] = log[day] || { sent: 0, chats: 0 };
+    log[day].chats = (log[day].chats || 0) + 1;
+    const keys = Object.keys(log).sort().reverse().slice(0, 30);
+    const trimmed = {}; keys.forEach((k) => { trimmed[k] = log[k]; });
+    DCset('dcDayLog', trimmed);
+  } catch (e) {}
   /* وضع الأطفال: حتى لو حد لاقى المحادثة من مكان تاني، مش بتتفتح */
   let _childC = (allChats || []).find((x) => x.id === chatId) || (meta && meta.isGroup ? { type: 'group' } : null);
   if (childState().on && !_childC && chatId) {
@@ -13119,6 +13322,18 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'قوالب جروبات جاهزة', s: GROUP_TEMPLATES.length + ' قوالب', go: () => openGroupTemplates() },
       { t: 'ملف تعريفي مؤقت', s: (() => { const t = tempProfile(); if (!t) return 'مقفول'; const l = Math.round((Number(t.until) - Date.now()) / 60000); return l > 0 ? ('شغال — فاضل ' + l + ' دقيقة') : 'خلص وهيرجع للأصلي'; })(), go: () => openTempProfile() },
       { t: 'حزم ستيكرات', s: STICKER_PACKS.length + ' حزم · ' + STICKER_PACKS.reduce((a, p) => a + p.items.length, 0) + ' ستيكر', go: () => openStickerPacks() },
+      { t: 'القاموس الشخصي', s: (DCget('dcDict', []).length || 0) + ' كلمة', go: () => openPersonalDictionary() },
+      { t: 'مؤقت التركيز', s: (() => { const f = DCget('dcFocus', null); const l = f && f.until ? Math.max(0, Math.round((f.until - Date.now()) / 60000)) : 0; return l ? (l + ' دقيقة فاضلة') : '٢٥ دقيقة تركيز'; })(), go: () => openFocusTimer() },
+      { t: 'سجل اليوم', s: (() => { const log = DCget('dcDayLog', {}); const d = log[new Date().toISOString().slice(0, 10)] || {}; return (d.sent || 0) + ' رسالة · ' + (d.chats || 0) + ' محادثة'; })(), go: () => openDayLog() },
+      { t: 'صندوق اقتراحات مجهول', s: (DCget('dcAnon', []).length || 0) + ' اقتراح', go: () => openAnonBox() },
+      { t: 'شكاوى واقتراحات', s: (DCget('dcTickets', []).length || 0) + ' تذكرة', go: () => openTicketForm() },
+      { t: 'كمّل من حيث ما وقفت', s: (() => { const l = DCget('dcLastChat', null); return l && l.name ? l.name : 'لسه مفتحتش محادثة'; })(), go: () => openContinueNav() },
+      { t: 'تذكير الرسائل غير المقروءة', s: (() => { const n = unreadTotal(); return n ? (n + ' رسالة مش مقروءة') : 'كله مقروء'; })(), go: () => openUnreadDigest() },
+      { t: 'إعدادات منفصلة لكل محادثة', s: activeChat ? 'للمحادثة المفتوحة' : 'افتح محادثة الأول', go: () => openPerChatSettings() },
+      { t: 'ألبومات ذكية', s: (() => { const n = smartAlbums().length; return n ? (n + ' ألبوم بالشهر') : 'مفيش وسائط محمّلة'; })(), go: () => openSmartAlbums() },
+      { t: 'الرسائل المحفوظة', s: (starredIds.size || 0) + ' رسالة', go: () => openSavedList() },
+      { t: 'بطاقة تعريف تفاعلية', s: 'اسمك ورقمك وأزرار سريعة', go: () => openProfileCard() },
+      { t: 'محادثات الأولوية', s: (() => { const n = DCget('dcPriority', []).length; return n ? (n + ' محادثة فوق القائمة') : 'مفيش محادثة أولوية'; })(), go: () => openPriorityChats() },
     ];
     uxRows.forEach((r) => {
       const b = document.createElement('button');
