@@ -11056,9 +11056,14 @@ async function sweepExpiredLiveLoc() {
   }
 }
 window.__sweepExpiredLiveLoc = sweepExpiredLiveLoc;
-window.__dcLiveLocState = () => ((typeof myProfile !== 'undefined' && myProfile && myProfile.liveLoc) || null);
+/* هوكات الاختبار محصورة: مابتعملش حاجة غير لو ?qa=1 أو localStorage.dcQA=1 */
+function dcQaOn() {
+  try { return new URLSearchParams(location.search).has('qa') || localStorage.getItem('dcQA') === '1'; } catch (e) { return false; }
+}
+window.__dcLiveLocState = () => (dcQaOn() ? ((typeof myProfile !== 'undefined' && myProfile && myProfile.liveLoc) || null) : 'QA_ONLY');
 /* اختبار انتهاء المدة: بيكتب سجل منتهي على الوثيقة (زي ما ١٥ دقيقة عدّوا) — التطبيق لازم يمسحه لوحده */
 window.__dcExpireLiveLoc = async () => {
+  if (!dcQaOn()) return 'QA_ONLY';
   try {
     const cur = (myProfile && myProfile.liveLoc) || {};
     await setDoc(doc(db, 'users', me.uid), { liveLoc: Object.assign({}, cur, { until: Date.now() - 1000 }) }, { merge: true });
