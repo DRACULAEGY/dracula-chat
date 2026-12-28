@@ -5573,13 +5573,17 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
 
 /* ٤ح) تصفح بالإيماءات: سحب يمين/شمال جوه المحادثة ينقلك للمحادثة اللي بعدها أو اللي قبلها */
 (function wireSwipeNav() {
-  const el3 = document.getElementById('screen-chat');
+  /* الإيماءة محصورة على مساحة الرسايل الفاضية — مش على الهيدر ولا الكومبوزر ولا البانلات،
+     عشان أي سحب عابر مايودّيش المستخدم لمحادثة تانية ويضيّع مكانه. */
+  const el3 = document.getElementById('messages');
   if (!el3) return;
   let sx = 0, sy = 0, t0 = 0, ok = false;
   el3.addEventListener('touchstart', (ev) => {
     const t = ev.touches && ev.touches[0];
     if (!t) { ok = false; return; }
-    ok = !(ev.target && ev.target.closest && ev.target.closest('.msg'));
+    const tg = ev.target;
+    const empty = tg === el3 || (tg && tg.id === 'messages-inner') || (tg && tg.classList && tg.classList.contains('day-sep'));
+    ok = !!empty && !(tg && tg.closest && tg.closest('.msg, .composer, .msg-actions'));
     sx = t.clientX; sy = t.clientY; t0 = Date.now();
   }, { passive: true });
   el3.addEventListener('touchend', (ev) => {
@@ -5588,7 +5592,7 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
     if (!t) return;
     if (Date.now() - t0 > 700) return;
     const dx = t.clientX - sx, dy = t.clientY - sy;
-    if (Math.abs(dx) < 90 || Math.abs(dy) > 50) return;
+    if (Math.abs(dx) < 120 || Math.abs(dy) > 60) return;
     const list = (allChats || []).filter((c) => c && c.id);
     const i = list.findIndex((c) => c.id === activeChat.id);
     if (i < 0) return;
@@ -5600,9 +5604,9 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
 })();
 window.__dcSwipe = (dir) => {
   try {
-    const el4 = document.getElementById('screen-chat');
+    const el4 = document.getElementById('messages');
     const mk = (x) => new Touch({ identifier: 1, target: el4, clientX: x, clientY: 300 });
-    const a = mk(dir < 0 ? 320 : 60), b = mk(dir < 0 ? 60 : 320);
+    const a = mk(dir < 0 ? 360 : 40), b = mk(dir < 0 ? 40 : 360);
     el4.dispatchEvent(new TouchEvent('touchstart', { touches: [a], changedTouches: [a], bubbles: true }));
     el4.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [b], bubbles: true }));
     return true;
@@ -11773,7 +11777,7 @@ function chatMenuAct(act) {
     const mts = {};
     mem.forEach((u) => { mts[u] = Date.now(); });
     setDoc(doc(db, 'chats', cid), { mentions: mts }, { merge: true })
-      .then(() => toast('اتعمل منشن لـ ' + mem.length + ' عضو'))
+      .then(() => toast('اتعمل منشن لـ ' + mem.length + ' عضو — هيشوفوه لما يفتحوا التطبيق'))
       .catch(() => toast('المنشن ماحصلش'));
     return;
   }
