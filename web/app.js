@@ -15040,13 +15040,29 @@ setInterval(tgDropEmptyBubbles, 1500);
       onPhone.slice(0, 300).forEach((c) => list.appendChild(contactRow(c)));
     }
   }
+  /* أوسمة القنوات: وسم بيكتبه المستخدم على القناة، بيتحفظ على الجهاز، بيظهر جنب «قناة» وبيتفلتر بيه البحث */
+  function chanTagOf(id) { try { return String(localStorage.getItem('dcChanTag:' + id) || ''); } catch (e) { return ''; } }
+  function setChanTag(id, txt) { try { const v = String(txt || '').trim().slice(0, 24); if (v) localStorage.setItem('dcChanTag:' + id, v); else localStorage.removeItem('dcChanTag:' + id); } catch (e) {} }
+  function openChanTag(c) {
+    const cur = chanTagOf(c.id);
+    openModal('وسم القناة',
+      '<p class="muted small">الوسم بيظهر جنب اسم القناة في تاب القنوات، والبحث بيلاقيه بيه. بيتحفظ على الجهاز ده.</p>' +
+      '<label class="field"><span>الوسم</span><input id="chan-tag-in" maxlength="24" value="' + esc(cur) + '"></label>',
+      'حفظ', async () => {
+        const inp = document.getElementById('chan-tag-in');
+        setChanTag(c.id, inp ? inp.value : '');
+        closeModal();
+        try { tgRenderChannels(); } catch (e) {}
+        toast(chanTagOf(c.id) ? ('اتحط وسم «' + chanTagOf(c.id) + '»') : 'الوسم اتشال');
+      });
+  }
   function tgRenderChannels() {
     const list = $('#channels-list');
     if (!list || !me) return;
     const search = ($('#channels-search')?.value || '').trim().toLocaleLowerCase('ar');
     const channels = (allChats || []).filter(channelInTab);
     const labelFor = c => c.name || c.title || 'قناة';
-    const matches = channels.filter(c => !search || labelFor(c).toLocaleLowerCase('ar').includes(search));
+    const matches = channels.filter(c => !search || labelFor(c).toLocaleLowerCase('ar').includes(search) || chanTagOf(c.id).toLocaleLowerCase('ar').includes(search));
     list.replaceChildren();
     if (!matches.length) {
       const state = !chatsLoaded ? 'بجيب القنوات…' : !channels.length ? 'لسه مفيش قنوات' : 'مفيش قنوات بالاسم ده';
@@ -15061,10 +15077,17 @@ setInterval(tgDropEmptyBubbles, 1500);
       if (c.photo || c.photoURL) { const im = el('img'); im.src=c.photo || c.photoURL; im.alt=''; pic.replaceChildren(im); }
       const body = el('div','body');
       const heading = el('div','name'); heading.append(el('b','channel-name',name),el('span','ch-tag','قناة'));
+      const _tag = chanTagOf(c.id); if (_tag) { const ts2 = el('span','ch-tag',_tag); ts2.dataset.chantag = '1'; heading.append(ts2); }
       const prev = [c.lastMessage || '', channelSubs(c) + ' مشترك'].filter(Boolean).join(' · ');
       body.append(heading,el('div','prev muted small',prev)); row.append(pic,body);
       if (unread) row.append(el('span','badge',unread > 99 ? '99+' : String(unread)));
-      row.addEventListener('click', () => void openChat(c.id,null,name,{isGroup:true,members:c.members||[],photo:c.photo||c.photoURL||'',channel:true,owner:c.owner||null}));
+      row.addEventListener('click', () => { if (row.dataset.lp) { delete row.dataset.lp; return; } void openChat(c.id,null,name,{isGroup:true,members:c.members||[],photo:c.photo||c.photoURL||'',channel:true,owner:c.owner||null}); });
+      let _lpT = 0;
+      row.addEventListener('pointerdown', () => { _lpT = setTimeout(() => { _lpT = -1; row.dataset.lp = '1'; openChanTag(c); }, 550); });
+      const _lpCancel = () => { if (_lpT !== -1) clearTimeout(_lpT); };
+      row.addEventListener('pointerup', _lpCancel);
+      row.addEventListener('pointerleave', _lpCancel);
+      row.addEventListener('pointercancel', _lpCancel);
       list.append(row);
     }
   }
