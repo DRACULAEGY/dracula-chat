@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="style.css?v=197">
+<link rel="stylesheet" href="style.css?v=198">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -196,6 +196,7 @@
     <button class="sheet-row" type="button" data-act="export-txt">تصدير المحادثة نص</button>
     <button class="sheet-row" type="button" data-act="link-gallery">روابط المحادثة</button>
     <button class="sheet-row" type="button" data-act="tone">تحليل جودة النقاش والتوتر</button>
+    <button class="sheet-row" type="button" data-act="img-alt">وصف الصورة</button>
     <button class="sheet-row" type="button" data-act="mark-unread">علّم كغير مقروء</button>
     <button class="sheet-row" type="button" data-act="hide-chat">إخفاء المحادثة من القائمة</button>
   </div>
@@ -548,7 +549,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="qa-config.js"></script>
-<script type="module" src="app.js?v=479"></script>
+<script type="module" src="app.js?v=480"></script>
 <nav id="tabbar" class="tabbar">
   <button class="tab on" data-tab="chats" type="button">
     <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg><span class="tab-badge" id="tab-unread" hidden>0</span></span>

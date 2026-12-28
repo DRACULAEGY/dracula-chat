@@ -195,7 +195,7 @@ function checkDailyReminder() {
 setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
 setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
 setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
-[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyLandscape(); dchatApplyTablet(); } catch (e) {} }, t));
+[0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyLandscape(); dchatApplyTablet(); dchatApplyWatch(); } catch (e) {} }, t));
 setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
@@ -5530,6 +5530,37 @@ window.__dcFrancoText = dcFrancoText;
 })();
 let francoLast = null;
 window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-input'); if (!francoLast || !i) return false; i.value = francoLast.before; francoLast = null; return true; } catch (e) { return false; } };
+
+/* ٤ج) نسخة ساعة ذكية — على شاشة صغيرة جدًا القايمة بتتضغط */
+function dchatApplyWatch() {
+  const w = Math.min(window.innerWidth, window.innerHeight) <= 340;
+  document.body.classList.toggle('dc-watch', w);
+}
+window.__dcWatch = () => ({ on: document.body.classList.contains('dc-watch'), w: window.innerWidth, h: window.innerHeight });
+window.addEventListener('resize', () => { try { dchatApplyWatch(); } catch (e) {} });
+
+/* ٤د) وصف بديل لصورة في المحادثة — بيتكتب على الرسالة نفسها وبيترندر في alt */
+function dchatImageAlt() {
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  let target = null;
+  for (let i = docs.length - 1; i >= 0; i--) {
+    const m = docs[i].data() || {};
+    if (m.type === 'image' && !m.deleted) { target = docs[i]; break; }
+  }
+  if (!target) { toast('مفيش صورة في الرسايل المحمّلة'); return; }
+  const cur = (target.data() || {}).alt || '';
+  openModal('وصف الصورة',
+    '<p class="muted small">الوصف ده بيظهر لقارئ الشاشة ولمن الصورة مش بتفتح عنده.</p>' +
+    '<label class="field"><span>الوصف</span><input id="img-alt" maxlength="120" value="' + esc(cur) + '" placeholder="مثال: صورة الشهادة"></label>',
+    'احفظ', async () => {
+      const v = String((document.getElementById('img-alt') || {}).value || '').trim().slice(0, 120);
+      try {
+        await updateDoc(doc(db, 'chats', activeChat.id, 'messages', target.id), { alt: v });
+        closeModal();
+        toast('الوصف اتحفظ');
+      } catch (e) { toast('الوصف ماحفظش'); }
+    });
+}
 
 /* ٤ب) نسخة تابلت وسطح مكتب — على الشاشات العريضة القايمة والرسايل بتقف عند عرض مقروء */
 function dchatApplyTablet() {
@@ -11516,6 +11547,7 @@ function chatMenuAct(act) {
   if (act === 'local-pins') { dchatPins(); return; }
   if (act === 'link-gallery') { dchatLinkGallery(); return; }
   if (act === 'tone') { dchatTone(); return; }
+  if (act === 'img-alt') { dchatImageAlt(); return; }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
@@ -14344,6 +14376,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'كتابة عربية بالفرنكو', s: ux.franco ? 'مفعّلة — 7abiby بتتحول حبيبي' : 'مقفولة', go: () => { toggleUx('franco', 'كتابة الفرنكو'); tgRenderSettings(); } },
+      { t: 'نسخة ساعة ذكية', s: (Math.min(window.innerWidth, window.innerHeight) <= 340 ? 'شغالة على الشاشة دي' : 'بتشتغل لوحدها تحت ٣٤٠ بكسل'), go: () => modal('نسخة ساعة ذكية', '<p class="muted small">على الشاشات الصغيرة جدًا (٣٤٠ بكسل أو أقل) القايمة والرسايل بتتضغط لوحدها عشان تبان من غير تمرير أفقي.</p>') },
       { t: 'نسخة تابلت وسطح مكتب', s: (window.innerWidth >= 900 ? 'شغالة على الشاشة دي' : 'بتشتغل لوحدها فوق ٩٠٠ بكسل'), go: () => modal('نسخة تابلت وسطح مكتب', '<p class="muted small">على الشاشات العريضة (٩٠٠ بكسل وأكتر) قايمة المحادثات بتقف عند عرض مقروء وبتتوسّط لوحدها. مفيش إعداد تظبطه.</p>') },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
       { t: 'نسخ رابط البروفايل', s: 'للمشاركة', go: () => copyProfileLink() },

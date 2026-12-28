@@ -2008,3 +2008,6 @@ html.dc-wide .msg{ max-width:100%; }
 @media (min-width:900px){
   body.dc-tablet #chat-list{max-width:560px;margin-left:auto;margin-right:auto}
 }
+/* نسخة ساعة ذكية */
+body.dc-watch #chat-list .row{padding-top:6px;padding-bottom:6px}
+body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size:11px}
