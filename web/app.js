@@ -6128,6 +6128,56 @@ function dchatMentionAll() {
   toast('اتعمل منشن للكل');
 }
 
+/* بحث دلالي: كلمة المستخدم بتتوسّع لمرادفاتها قبل البحث، والنتائج بتترتب على قد ما الكلمات اتطابقت */
+const SEM_SYN = {
+  'فلوس': ['جنيه', 'مبلغ', 'سعر', 'دفع', 'حساب', 'قروش', 'ريال', 'دولار'],
+  'سيارة': ['عربية', 'عربيه', 'موتوسيكل', 'تاكسي', 'أوبر'],
+  'مشكلة': ['مشكله', 'عطل', 'مش شغال', 'باظ', 'واقف'],
+  'موعد': ['ميعاد', 'معاد', 'اجتماع', 'مقابلة', 'بكرة', 'النهاردة'],
+  'شغل': ['وظيفة', 'شغلانة', 'شركة', 'مدير', 'مرتب'],
+  'سفر': ['طيارة', 'تذكرة', 'فندق', 'مطار', 'رحلة'],
+  'صورة': ['صور', 'فوتو', 'كاميرا'],
+  'ملف': ['مستند', 'pdf', 'ورقة', 'شيت'],
+};
+function semExpand(q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const out = new Set(words);
+  words.forEach((w) => { (SEM_SYN[w] || []).forEach((x) => out.add(x)); });
+  return Array.from(out);
+}
+function dchatSmartSearch() {
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  openModal('بحث دلالي',
+    '<p class="muted small" style="margin-top:0">بيدوّر بالمعنى مش بالحرف: «فلوس» بيلاقي «جنيه» و«مبلغ» و«دفع» كمان.</p>' +
+    '<label class="field"><span>بتدوّر على إيه؟</span><input id="sem-q" placeholder="فلوس / موعد / سفر"></label>' +
+    '<div id="sem-out" class="muted small"></div>',
+    'تمام', () => closeModal());
+  const run = () => {
+    const q = String((document.getElementById('sem-q') || {}).value || '').trim();
+    const out = document.getElementById('sem-out');
+    if (!out) return;
+    if (!q) { out.textContent = ''; return; }
+    const terms = semExpand(q);
+    const hits = [];
+    docs.forEach((d) => {
+      const m = (d.data ? d.data() : d) || {};
+      const txt = String(m.text || '').toLowerCase();
+      if (!txt) return;
+      let score = 0;
+      terms.forEach((t) => { if (txt.indexOf(t) >= 0) score += (t === q.toLowerCase() ? 3 : 1); });
+      if (score) hits.push({ score, text: String(m.text || '').slice(0, 90) });
+    });
+    hits.sort((a, b) => b.score - a.score);
+    out.textContent = hits.length
+      ? ('لقيت ' + hits.length + ' رسالة:\n' + hits.slice(0, 6).map((h) => '• ' + h.text).join('\n'))
+      : 'مفيش رسالة فيها المعنى ده في المحادثة دي.';
+  };
+  const inp = document.getElementById('sem-q');
+  if (inp) { inp.addEventListener('input', run); inp.focus(); }
+  window.__dcSemSearch = (q) => { const i = document.getElementById('sem-q'); if (i) { i.value = q; } run(); return String((document.getElementById('sem-out') || {}).textContent || ''); };
+}
+window.__dcSemSearchOpen = () => dchatSmartSearch();
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -11841,6 +11891,7 @@ function chatMenuAct(act) {
       .catch(() => toast('المنشن ماحصلش'));
     return;
   }
+  if (act === 'smart-search') { dchatSmartSearch(); return; }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
