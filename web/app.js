@@ -6448,6 +6448,61 @@ function openCinema() {
 }
 window.__dcOpenCinema = openCinema;
 
+/* الناس القريبين: اختياري بالكامل — بنسأل الموقع مرة واحدة، بنخزّن إحداثيات خشنة على حسابك،
+   وبنعرض بس اللي فعّلوا الاختيار ومسافتهم أقل من ٥ كم. مفيش تتبّع في الخلفية. */
+function nearKm(a, b) {
+  const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLon = (b.lon - a.lon) * Math.PI / 180;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+function nearbyGetPos() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => resolve(null), { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
+  });
+}
+async function openNearby() {
+  const on = !!(myProfile && myProfile.nearbyOn);
+  openModal('الناس القريبين',
+    '<p class="muted small" style="margin-top:0">اختياري. بنستخدم موقعك مرة واحدة وقت ما تفتح الشاشة، وبنعرض بس المسافة التقريبية — مفيش تتبّع في الخلفية.</p>' +
+    '<label class="prof-row" style="cursor:pointer"><b>فعّل ظهوري للقريبين (٥ كم)</b><input id="nb-on" type="checkbox"' + (on ? ' checked' : '') + '></label>' +
+    '<div id="nb-out" class="muted small" style="margin-top:8px"></div>',
+    'تمام', () => closeModal());
+  const out = document.getElementById('nb-out');
+  const run = async () => {
+    const want = !!(document.getElementById('nb-on') || {}).checked;
+    if (!want) {
+      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+      if (myProfile) myProfile.nearbyOn = false;
+      if (out) out.textContent = 'مقفول — محدش بيشوفك.';
+      return;
+    }
+    if (out) out.textContent = 'بجيب موقعك…';
+    const pos = await nearbyGetPos();
+    if (!pos) { if (out) out.textContent = 'مش قادر أجيب موقعك — اتأكد من إذن الموقع.'; return; }
+    try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: true, nearby: { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100, at: Date.now() } }, { merge: true }); } catch (e) {}
+    if (myProfile) { myProfile.nearbyOn = true; myProfile.nearby = pos; }
+    if (out) out.textContent = 'بدوّر على ناس قريبة…';
+    let docs = [];
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), where('nearbyOn', '==', true), limit(50)));
+      docs = snap.docs.map((d) => ({ uid: d.id, ...(d.data() || {}) })).filter((u) => u.uid !== me.uid && u.nearby);
+    } catch (e) { if (out) out.textContent = 'مش قادر أجيب القايمة دلوقتي.'; return; }
+    const near = docs.map((u) => ({ ...u, km: nearKm(pos, u.nearby) })).filter((u) => u.km <= 5).sort((a, b) => a.km - b.km);
+    if (!out) return;
+    out.textContent = near.length
+      ? ('لقيت ' + near.length + ' قريب:\\n' + near.map((u) => '• ' + (u.name || 'مستخدم') + ' — ' + u.km.toFixed(1) + ' كم').join('\\n'))
+      : 'مفيش حد قريب فعّل الظهور دلوقتي.';
+  };
+  const cb = document.getElementById('nb-on');
+  if (cb) cb.addEventListener('change', run);
+  if (on) run();
+  window.__dcNearbyRun = () => { const c2 = document.getElementById('nb-on'); if (c2) c2.checked = true; return run(); };
+}
+window.__dcOpenNearby = openNearby;
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -15129,6 +15184,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
+      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? 'مفعّل — ٥ كم' : 'مقفول — اختياري', go: () => openNearby() },
       { t: 'دليل القنوات', s: ((allChats || []).filter((c) => c && (c.channel || c.type === 'channel')).length + ' قناة مشترك فيها'), go: () => openChannelsDir() },
       { t: 'ردود صوتية سريعة', s: (qvList().length ? (qvList().length + ' رد محفوظ') : 'سجّل رد قصير وابعته بضغطة'), go: () => openQuickVoice() },
       { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
