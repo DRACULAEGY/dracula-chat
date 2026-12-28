@@ -3267,17 +3267,29 @@ function cachedTranslation(text) { try { return localStorage.getItem(trKey(text)
 async function translateText(text) {
   const hit = cachedTranslation(text);
   if (hit) return hit;
+  const src = String(text).slice(0, 1200);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 6000);
-  const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(String(text).slice(0, 1200));
-  let r;
-  try { r = await fetch(u, { signal: ctl.signal }); }
+  try {
+    /* الأول جوجل (مابيسمحش دايمًا بطلب من المتصفح)، وبعده MyMemory كبديل مجاني */
+    try {
+      const u = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ar&dt=t&q=' + encodeURIComponent(src);
+      const r = await fetch(u, { signal: ctl.signal });
+      const j = await r.json();
+      const out = (j && j[0] && j[0].map) ? j[0].map((x) => (x && x[0]) || '').join('') : '';
+      if (out) { try { localStorage.setItem(trKey(text), out); } catch (e) {} return out; }
+    } catch (e) { /* نكمل على البديل */ }
+    const pair = /[a-zA-Z]/.test(src) ? 'en|ar' : 'ar|en';
+    const u2 = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(src.slice(0, 480)) + '&langpair=' + encodeURIComponent(pair);
+    const r2 = await fetch(u2, { signal: ctl.signal });
+    const j2 = await r2.json();
+    const out2 = (j2 && j2.responseData && j2.responseData.translatedText) || '';
+    if (out2) { try { localStorage.setItem(trKey(text), out2); } catch (e) {} }
+    return out2;
+  } catch (e) { return ''; }
   finally { clearTimeout(timer); }
-  const j = await r.json();
-  const out = (j && j[0] && j[0].map) ? j[0].map((x) => (x && x[0]) || '').join('') : '';
-  if (out) { try { localStorage.setItem(trKey(text), out); } catch (e) {} }
-  return out;
 }
+window.__dcTranslate = (t) => translateText(t);
 async function translateBubble(bubble, m, btn) {
   btn.disabled = true;
   const was = btn.textContent;
@@ -3797,6 +3809,7 @@ function applyMessagesSnap(chatId, snap) {
   try { renderLocalPins(); } catch (e) {}
   renderMessageList(lastMessagesSnap);
   try { dcApplyLocalAlts(); } catch (e) {}
+  try { dchatApplyFont(); } catch (e) {}
   try { scanSensitiveAsk(chatId); } catch (e) {}
   try { usageScanChat(chatId, docs); } catch (e) {}
 }
@@ -5948,6 +5961,11 @@ function dchatApplyFont() {
     const box = document.getElementById('messages');
     if (box) box.style.fontFamily = f;
     document.querySelectorAll('#messages .msg-body').forEach((n) => { n.style.fontFamily = f; });
+    /* نفس الخط للتطبيق كله — الـCSS بيقرا --dc-font */
+    try {
+      const root = document.documentElement;
+      if (f) root.style.setProperty('--dc-font', f); else root.style.removeProperty('--dc-font');
+    } catch (e) {}
   } catch (e) {}
 }
 function dchatApplyBlur() {
