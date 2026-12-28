@@ -6503,6 +6503,45 @@ async function openNearby() {
 }
 window.__dcOpenNearby = openNearby;
 
+/* ردود ذكية: قوالب جاهزة بتتاقلم مع كلام آخر رسالة — مش ذكاء اصطناعي، والقايمة معلنة في الشاشة */
+const SMART_RULES = [
+  { k: ['بكرة', 'النهاردة', 'ميعاد', 'موعد', 'اجتماع', 'نتقابل'], r: ['تمام، الميعاد مناسب', 'مش هينفع، نأجّلها؟', 'أنا جاي'] },
+  { k: ['فلوس', 'جنيه', 'مبلغ', 'دفع', 'حساب'], r: ['تمام، هحوّل', 'ابعتلي التفاصيل', 'استنى عليّ شوية'] },
+  { k: ['مشكلة', 'عطل', 'باظ', 'واقف', 'مش شغال'], r: ['هبص عليها دلوقتي', 'ابعتلي صورة', 'جرّب تقفل وتفتح'] },
+  { k: ['شكرا', 'متشكر', 'تسلم'], r: ['العفو', 'تحت أمرك', 'ولا يهمك'] },
+  { k: ['مستعجل', 'بسرعة', 'ضروري'], r: ['بشتغل عليها دلوقتي', 'هخلصها في أقرب وقت', 'محتاج وقت أكتر'] },
+];
+function smartRepliesFor(text) {
+  const t = String(text || '');
+  for (const rule of SMART_RULES) {
+    if (rule.k.some((w) => t.indexOf(w) >= 0)) return rule.r.slice();
+  }
+  return ['تمام', 'هرد عليك حالًا', 'ابعتلي تفاصيل أكتر'];
+}
+function openSmartReplies() {
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  const last = docs.length ? (docs[docs.length - 1].data ? docs[docs.length - 1].data() : {}) : {};
+  const incoming = String(last.text || '').slice(0, 80);
+  const list = smartRepliesFor(incoming);
+  openModal('ردود ذكية',
+    '<p class="muted small" style="margin-top:0">قوالب جاهزة على حسب آخر رسالة — مفيش ذكاء اصطناعي. آخر رسالة: «' + esc(incoming || '—') + '»</p>' +
+    list.map((r, i) => '<button type="button" class="btn ghost sr-row" data-i="' + i + '" style="display:block;width:100%;text-align:start;margin-top:8px">' + esc(r) + '</button>').join(''),
+    'تمام', () => closeModal());
+  document.querySelectorAll('.sr-row').forEach((b) => b.addEventListener('click', async () => {
+    const txt = list[Number(b.getAttribute('data-i'))];
+    closeModal();
+    try {
+      const inp = document.getElementById('msg-input');
+      if (inp) { inp.value = txt; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+      const send = document.getElementById('send-btn');
+      if (send) send.click();
+      toast('اتبعت: ' + txt);
+    } catch (e) { toast('مابعتش'); }
+  }));
+  window.__dcSmartReplies = list.slice();
+}
+window.__dcOpenSmartReplies = openSmartReplies;
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -12270,6 +12309,7 @@ function chatMenuAct(act) {
   if (act === 'smart-search') { dchatSmartSearch(); return; }
   if (act === 'walkie') { toggleWalkie(); return; }
   if (act === 'cinema') { openCinema(); return; }
+  if (act === 'smart-reply') { openSmartReplies(); return; }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
