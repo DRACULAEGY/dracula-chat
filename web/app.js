@@ -2207,7 +2207,7 @@ function homeGroups() {
 /* إعادة رسم قايمة المحادثات — كانت بتنادى من مكانين ومش معرّفة، فالإخفاء مابيختفيش غير بالريلود */
 window.__rerenderChats = () => { try { renderChats(); } catch (e) {} };
 async function renderChats() {
-  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} try { paintTitleUnread(rowStats.unread); } catch (e) {} try { paintTodayCount(); } catch (e) {} }, 120);
+  setTimeout(() => { try { applyPinnedOrder(); } catch (e) {} try { paintTodayCount(); } catch (e) {} }, 120);
   const box = $('#chat-list');
   if (!box) return;
   rowStats = { all: 0, unread: 0, media: 0, tags: {} };
@@ -2322,6 +2322,8 @@ async function renderChats() {
   // the folder pills are painted from the same pass that built these rows, so their numbers can
   // never disagree with what the list shows
   try { if (window.__paintFolders) window.__paintFolders(); } catch (e) {}
+  /* عدّاد العنوان بعد ما اللوب خلص عدّ — قبل كده كان timer ١٢٠ms بيقرا rowStats نصّها فيطلع رقم غلط لحظيًا */
+  try { paintTitleUnread(rowStats.unread); } catch (e) {}
 }
 /* ------------------------------------------------------------------ stories (24h) */
 let stories = [];
@@ -15042,8 +15044,20 @@ setInterval(tgDropEmptyBubbles, 1500);
     }
   }
   /* أوسمة القنوات: وسم بيكتبه المستخدم على القناة، بيتحفظ على الجهاز، بيظهر جنب «قناة» وبيتفلتر بيه البحث */
-  function chanTagOf(id) { try { return String(localStorage.getItem('dcChanTag:' + id) || ''); } catch (e) { return ''; } }
-  function setChanTag(id, txt) { try { const v = String(txt || '').trim().slice(0, 24); if (v) localStorage.setItem('dcChanTag:' + id, v); else localStorage.removeItem('dcChanTag:' + id); } catch (e) {} }
+  function chanTagOf(id) {
+    const fromProfile = (myProfile && myProfile.chanTags && myProfile.chanTags[id]) || '';
+    if (fromProfile) return String(fromProfile);
+    try { return String(localStorage.getItem('dcChanTag:' + id) || ''); } catch (e) { return ''; }
+  }
+  async function setChanTag(id, txt) {
+    const v = String(txt || '').trim().slice(0, 24);
+    try { if (v) localStorage.setItem('dcChanTag:' + id, v); else localStorage.removeItem('dcChanTag:' + id); } catch (e) {}
+    if (!me || !me.uid) return;
+    try {
+      const patch = {}; patch['chanTags.' + id] = v ? v : deleteField();
+      await updateDoc(doc(db, 'users', me.uid), patch);
+    } catch (e) { toast('الوسم اتحفظ على الجهاز بس — الحفظ على الحساب ماحصلش'); }
+  }
   function openChanTag(c) {
     const cur = chanTagOf(c.id);
     openModal('وسم القناة',
@@ -15051,7 +15065,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       '<label class="field"><span>الوسم</span><input id="chan-tag-in" maxlength="24" value="' + esc(cur) + '"></label>',
       'حفظ', async () => {
         const inp = document.getElementById('chan-tag-in');
-        setChanTag(c.id, inp ? inp.value : '');
+        await setChanTag(c.id, inp ? inp.value : '');
         closeModal();
         try { tgRenderChannels(); } catch (e) {}
         toast(chanTagOf(c.id) ? ('اتحط وسم «' + chanTagOf(c.id) + '»') : 'الوسم اتشال');
