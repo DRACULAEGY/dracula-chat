@@ -2056,3 +2056,6 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
   body[data-screen="#screen-chat"] #back-btn{display:none}
   body[data-screen="#screen-chat"] #chat-list{max-width:none;margin:0}
 }
+
+/* وسم شخصي على رسالة — شيب صغير جوه الفقاعة */
+.mtag{display:inline-block;margin-inline-start:6px;font-size:11px;padding:1px 6px;border-radius:8px;background:rgba(79,142,247,.22);color:#cfe1ff;vertical-align:middle}

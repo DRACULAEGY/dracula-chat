@@ -479,6 +479,52 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
+/* وسوم الرسايل: وسم شخصي على رسالة — على مستند المستخدم (users/{uid}.msgTags.<chatId>.<msgId>) وlocalStorage fallback */
+function msgTagGet(cid, mid) {
+  if (!cid || !mid) return '';
+  const p = (typeof myProfile !== 'undefined' && myProfile && myProfile.msgTags && myProfile.msgTags[cid] && myProfile.msgTags[cid][mid]) || '';
+  if (p) return String(p);
+  try { const l = JSON.parse(localStorage.getItem('dcMsgTags') || '{}'); return String(((l[cid] || {})[mid]) || ''); } catch (e) { return ''; }
+}
+async function msgTagSet(cid, mid, txt) {
+  if (!cid || !mid) return;
+  const v = String(txt || '').trim().slice(0, 20);
+  try {
+    const l = JSON.parse(localStorage.getItem('dcMsgTags') || '{}');
+    l[cid] = l[cid] || {};
+    if (v) l[cid][mid] = v; else delete l[cid][mid];
+    localStorage.setItem('dcMsgTags', JSON.stringify(l));
+  } catch (e) {}
+  try {
+    if (typeof myProfile !== 'undefined' && myProfile) {
+      myProfile.msgTags = myProfile.msgTags || {};
+      myProfile.msgTags[cid] = myProfile.msgTags[cid] || {};
+      if (v) myProfile.msgTags[cid][mid] = v; else delete myProfile.msgTags[cid][mid];
+    }
+  } catch (e) {}
+  try {
+    if (typeof me !== 'undefined' && me && me.uid) {
+      const patch = {}; patch['msgTags.' + cid + '.' + mid] = v ? v : deleteField();
+      await updateDoc(doc(db, 'users', me.uid), patch);
+    }
+  } catch (e) { toast('الوسم اتحفظ على الجهاز بس — الحفظ على الحساب ماحصلش'); }
+}
+function openMsgTag(ref, m) {
+  const cid = (typeof activeChat !== 'undefined' && activeChat && activeChat.id) || '';
+  const mid = (ref && ref.ref && ref.ref.id) || (ref && ref.id) || '';
+  if (!cid || !mid) { toast('مش عارف الرسالة'); return; }
+  const cur = msgTagGet(cid, mid);
+  openModal('وسم الرسالة',
+    '<p class="muted small">الوسم بيظهر على الرسالة عندك إنت بس، وبيتزامن على كل أجهزتك.</p>' +
+    '<label class="field"><span>الوسم</span><input id="msg-tag-in" maxlength="20" value="' + esc(cur) + '"></label>',
+    'حفظ', async () => {
+      const inp = document.getElementById('msg-tag-in');
+      await msgTagSet(cid, mid, inp ? inp.value : '');
+      closeModal();
+      try { rerenderMessages(); } catch (e) {}
+      toast(msgTagGet(cid, mid) ? 'اتحط وسم على الرسالة' : 'الوسم اتشال');
+    });
+}
 function workHoursGet() {
   const p = (typeof myProfile !== 'undefined' && myProfile && myProfile.workHours) || null;
   if (p && p.from && p.to) return { from: p.from, to: p.to };
@@ -3652,6 +3698,18 @@ function renderMessageList(snap) {
     }
     const _tsMs = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
     entry.nodes.forEach((n) => { if (n.dataset) n.dataset.ts = String(_tsMs); desired.push(n); });
+    try {
+      const _cid2 = (activeChat && activeChat.id) || '';
+      const _mt2 = _cid2 ? msgTagGet(_cid2, d.id) : '';
+      const _host = entry.nodes && entry.nodes[0];
+      if (_host && _host.classList && _host.classList.contains('msg')) {
+        let chip = _host.querySelector('.mtag');
+        if (_mt2) {
+          if (!chip) { chip = el('span', 'mtag'); _host.appendChild(chip); }
+          if (chip.textContent !== _mt2) chip.textContent = _mt2;
+        } else if (chip) chip.remove();
+      }
+    } catch (e) {}
     keep.add(d.id);
     if (m.from === me.uid && m.text) {
       /* التأكيد الحقيقي = snapshot من السيرفر. الإيكو المحلي (hasPendingWrites) مش تأكيد */
@@ -14303,6 +14361,11 @@ messageActions = function (ref, m) {
     const thRow = tgRow('reply', _reps ? ('الردود (' + _reps + ')') : 'الردود');
     thRow.onclick = () => { tgClosePanels(); openThread(ref, m); };
     rows.push(thRow);
+    const _mtId = (ref && ref.ref && ref.ref.id) || (ref && ref.id) || '';
+    const _mtCur = msgTagGet((activeChat && activeChat.id) || '', _mtId);
+    const mtRow = tgRow('info', _mtCur ? ('وسم الرسالة: ' + _mtCur) : 'وسم الرسالة');
+    mtRow.onclick = () => { tgClosePanels(); openMsgTag(ref, m); };
+    rows.push(mtRow);
   }
   if (false && ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || ''))))) {
     const altRow = tgRow('info', m.alt ? 'تعديل وصف الصورة' : 'وصف الصورة (Alt)');
