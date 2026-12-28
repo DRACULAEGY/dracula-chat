@@ -6289,6 +6289,35 @@ function openQuickVoice() {
 }
 window.__dcQuickVoice = { open: openQuickVoice, start: qvStart, stop: qvStop, send: qvSend, list: qvList };
 
+/* دليل القنوات: كل القنوات اللي انت مشترك فيها في مكان واحد، مع بحث سريع */
+function openChannelsDir() {
+  const all = (allChats || []).filter((c) => c && (c.channel || c.type === 'channel'));
+  const rows = (q) => {
+    const list = all.filter((c) => !q || String(c.name || c.title || '').toLowerCase().indexOf(String(q).toLowerCase()) >= 0);
+    if (!list.length) return '<p class="muted small">مفيش قناة بالاسم ده.</p>';
+    return list.map((c) => '<button type="button" class="btn ghost ch-dir-row" data-cid="' + esc(c.id) + '" style="display:block;width:100%;text-align:start;margin-top:8px">' +
+      '<b>📢 ' + esc(String(c.name || c.title || 'قناة').slice(0, 40)) + '</b>' +
+      '<span class="muted small" style="display:block">' + esc(String(c.lastMessage || '').slice(0, 50) || 'من غير رسايل') + '</span></button>').join('');
+  };
+  openModal('دليل القنوات',
+    '<p class="muted small" style="margin-top:0">كل القنوات اللي انت مشترك فيها (' + all.length + ').</p>' +
+    '<label class="field"><span>بحث</span><input id="ch-dir-q" placeholder="اسم القناة"></label>' +
+    '<div id="ch-dir-list">' + rows('') + '</div>', 'تمام', () => closeModal());
+  const paint = (q) => { const box = document.getElementById('ch-dir-list'); if (box) box.innerHTML = rows(q); bind(); };
+  const bind = () => {
+    document.querySelectorAll('.ch-dir-row').forEach((b) => b.addEventListener('click', () => {
+      const cid = b.getAttribute('data-cid');
+      closeModal();
+      try { openChatById(cid); } catch (e) {}
+    }));
+  };
+  bind();
+  const qi = document.getElementById('ch-dir-q');
+  if (qi) qi.addEventListener('input', () => paint(qi.value));
+  window.__dcChannelsDir = (q) => { paint(q); return String((document.getElementById('ch-dir-list') || {}).textContent || ''); };
+}
+window.__dcOpenChannelsDir = openChannelsDir;
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -14896,6 +14925,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
+      { t: 'دليل القنوات', s: ((allChats || []).filter((c) => c && (c.channel || c.type === 'channel')).length + ' قناة مشترك فيها'), go: () => openChannelsDir() },
       { t: 'ردود صوتية سريعة', s: (qvList().length ? (qvList().length + ' رد محفوظ') : 'سجّل رد قصير وابعته بضغطة'), go: () => openQuickVoice() },
       { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
       { t: 'محرر ثيمات', s: (() => { const a = (uiPrefs && uiPrefs.accent) || ''; return a ? ('اللون ' + a) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
