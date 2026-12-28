@@ -13146,7 +13146,6 @@ function camOverlay() {
   return ov;
 }
 function closeInAppCamera() {
-  camFilter = '';
   const ov = $('#cam-overlay');
   if (camState) {
     try { camState.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
@@ -13157,6 +13156,8 @@ function closeInAppCamera() {
   if (ov) { ov.remove(); }
 }
 async function openInAppCamera(kind, keepFacing) {
+  /* كل فتحة كاميرا بتبدأ من غير فلتر — التصفير هنا مش عند القفل، لأن القفل بيحصل قبل إرسال الفيديو */
+  if (!keepFacing) camFilter = '';
   const facing = keepFacing && camState ? camState.facing : 'user';
   closeInAppCamera();
   const ov = camOverlay();
