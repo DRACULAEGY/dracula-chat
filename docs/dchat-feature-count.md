@@ -1,8 +1,8 @@
 # عدّ الميزات — السجل
 
 - الإجمالي (قايمة dchat-missing-features.md): **262** بند
-- مكتوب أو متحقق: **169**
-- باقي للفرز/البناء: **91**
+- مكتوب أو متحقق: **170**
+- باقي للفرز/البناء: **90**
 - آخر تحديث للعدّ: ٢٥ ديسمبر، بعد فرز أول ٦ بنود لقيتها مبنية خلاص في الكود.
 
 ## آخر حركة (24 ديسمبر، بعد فيكستشر الاختفاء)
@@ -351,3 +351,8 @@ md5 لـ app.js على اللايف = `d58b2de0b66ad72595628305abde48be` (نفس
   `allow create: if request.auth != null && (get(/databases/$(database)/documents/chats/$(chatId)).data.announceOnly != true || request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.admins || request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)).data.createdBy || request.auth.uid == get(/databases/$(database)/documents/chats/$(chatId)).data.owner);`
   لما المستخدم ينشرها، البند يتحسب.
 - **قاعدة فيكستشر جديدة:** أي بند بيقوم على حقل أو إعداد، الفيكستشر بيشغّله من الواجهة زي المستخدم — مش بيزرع الحقل.
+
+## دفعة ليل ٧ (28 ديسمبر، v481 / 1cd6168d) — ١ بند
+الفيكستشر `fixture-night7.py`: **١/٢ مرتين** على v481 + guard ١٩/١٩ + smoke PASS. العدّاد ١٦٩ → **١٧٠**.
+- **نسخة ساعة ذكية** — `dchatApplyWatch` بتضيف `body.dc-watch` لما أصغر بُعد ≤ ٣٤٠ بكسل، والصفوف بتتضغط (padding 6px + خط أصغر). الأثر: عند 320×320 الكلاس موجود و`padding-top` المحسوب 6px؛ عند 390×844 اتشال.
+- **وصف بديل للصورة — مش محسوب.** الزرار في منيو المحادثة بيشتغل والوصف بيتحفظ على الجهاز (`dcAlt:<chatId>:<msgId>`)، بس الـ`alt` مابيوصلش لصورة الرسالة في العرض (الصور اللي في `#messages` بتترندر بمسار تاني). اتجرّب: `updateDoc` على مستند الرسالة مرفوض من القواعد، والمسار المحلي بيحفظ القيمة بس مابيربطهاش بالصورة. محتاج يشتغل على عنصر الصورة نفسه.
