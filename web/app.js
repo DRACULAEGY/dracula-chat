@@ -5532,6 +5532,36 @@ window.__dcFrancoText = dcFrancoText;
 let francoLast = null;
 window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-input'); if (!francoLast || !i) return false; i.value = francoLast.before; francoLast = null; return true; } catch (e) { return false; } };
 
+/* ٤ز) قوائم بث — رسالة واحدة لمجموعة محادثات مختارة */
+function openBroadcast() {
+  const list = (allChats || []).filter((c) => c && c.id).slice(0, 20);
+  if (!list.length) { toast('مفيش محادثات'); return; }
+  openModal('قوائم بث',
+    '<p class="muted small">اختار المحادثات، واكتب رسالة تتبعت لكل واحدة لوحدها.</p>' +
+    '<label class="field"><span>الرسالة</span><input id="bc-text" maxlength="200" placeholder="نص الرسالة"></label>' +
+    '<div class="pick-list">' + list.map((c) => '<label class="pick-row"><input type="checkbox" value="' + esc(c.id) + '"><span>' + esc(String(c.label || c.name || 'محادثة').slice(0, 30)) + '</span></label>').join('') + '</div>',
+    'ابعت', async () => {
+      const ids = Array.from(document.querySelectorAll('#modal-body .pick-row input:checked')).map((i) => i.value);
+      const txt = String((document.getElementById('bc-text') || {}).value || '').trim();
+      if (!ids.length) { toast('اختار محادثة واحدة على الأقل'); return; }
+      if (!txt) { toast('اكتب الرسالة'); return; }
+      let n = 0;
+      for (const cid of ids) {
+        try {
+          await addDoc(collection(db, 'chats', cid, 'messages'), { from: me.uid, type: 'text', text: txt, ts: serverTimestamp() });
+          const c = (allChats || []).find((x) => x.id === cid) || {};
+          const solo = (c.members || []).length === 1;
+          const peer = solo ? me.uid : ((c.members || []).find((u) => u !== me.uid) || null);
+          try { await touchChat(cid, peer, { lastMessage: txt.slice(0, 60) }); } catch (e) {}
+          n++;
+        } catch (e) {}
+      }
+      closeModal();
+      toast('اتبعت لـ' + n + ' محادثة');
+    });
+}
+window.__dcBroadcast = () => openBroadcast();
+
 /* ٤هـ) تذكير المناسبات وأعياد الميلاد — عيد ميلادك من البروفايل + مناسبات محفوظة على الجهاز */
 function dcDaysTo(iso) {
   try {
@@ -14461,6 +14491,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'كتابة عربية بالفرنكو', s: ux.franco ? 'مفعّلة — 7abiby بتتحول حبيبي' : 'مقفولة', go: () => { toggleUx('franco', 'كتابة الفرنكو'); tgRenderSettings(); } },
+      { t: 'قوائم بث', s: 'رسالة واحدة لمجموعة محادثات', go: () => openBroadcast() },
       { t: 'تذكير المناسبات وأعياد الميلاد', s: (() => { const n = (DCget('dcEvents', []) || []).length; const bd = (myProfile && myProfile.birthday) || ''; return n ? (n + ' مناسبة محفوظة') : (bd ? ('عيد ميلادك ' + bd) : 'أضف مناسبة'); })(), go: () => openEventsReminders() },
       { t: 'أدوات العمرة', s: (() => { const d = DCget('dcUmrah', {}) || {}; const n = Object.keys(d).filter((k) => d[k]).length; return n ? (n + ' من ' + UMRAH_STEPS.length + ' خطوة خلصت') : 'خطوات العمرة بالترتيب'; })(), go: () => openUmrahTools() },
       { t: 'نسخة ساعة ذكية', s: (Math.min(window.innerWidth, window.innerHeight) <= 340 ? 'شغالة على الشاشة دي' : 'بتشتغل لوحدها تحت ٣٤٠ بكسل'), go: () => modal('نسخة ساعة ذكية', '<p class="muted small">على الشاشات الصغيرة جدًا (٣٤٠ بكسل أو أقل) القايمة والرسايل بتتضغط لوحدها عشان تبان من غير تمرير أفقي.</p>') },
