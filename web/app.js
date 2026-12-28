@@ -5360,10 +5360,14 @@ async function openSmartAlbums() {
 }
 function openSavedList() {
   const ids = Array.from(starredIds || []).slice(-20);
+  const saved = ((myProfile && Array.isArray(myProfile.starred)) ? myProfile.starred : []).filter(Boolean);
   const items = ids.map((id) => {
+    const sv = saved.find((x) => x && x.id === id) || {};
     const d = ((lastMessagesSnap && lastMessagesSnap.docs) || []).find((x) => x.id === id);
     const m = d ? (d.data() || {}) : {};
-    return '<div class="prof-row"><b>' + esc((m.text || m.type || 'رسالة').slice(0, 40)) + '</b><span>' + esc(fmtTime(m.ts)) + '</span></div>';
+    const txt = String(m.text || sv.text || m.type || 'رسالة').slice(0, 40);
+    const when = m.ts ? fmtTime(m.ts) : (sv.ts ? new Date(Number(sv.ts)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+    return '<div class="prof-row"><b>' + esc(txt) + '</b><span>' + esc(when) + '</span></div>';
   }).join('');
   openModal('الرسائل المحفوظة',
     '<p class="muted small">' + ids.length + ' رسالة محفوظة بنجمة.</p>' +
@@ -5486,12 +5490,14 @@ window.__dcPinBar = () => {
   const t = document.getElementById('local-pins-text');
   return { hidden: !!bar.hidden, text: (t && t.textContent) || '', barBottom: b.bottom, msgTop: m.top, height: b.height, above: (!bar.hidden && b.height > 0 && b.bottom <= m.top + 1) };
 };
-function dchatPins() {
-  const t = activeChat || (allChats || [])[0];
+async function dchatPins() {
+  const _lc = DCget('dcLastChat', null);
+  const t = activeChat || (_lc && _lc.id ? (allChats || []).find((c) => c.id === _lc.id) : null) || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
   const key = 'dcPins:' + t.id;
   const pins = dcPinsOf(t.id);
-  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  let docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  if (!docs.length) { try { docs = (await dcLastChatDocs()).docs; } catch (e) {} }
   const last = docs.length ? docs[docs.length - 1] : null;
   const list = pins.map((en, i) => {
     const txt = dcPinText(en, docs).slice(0, 40);
@@ -5603,6 +5609,20 @@ window.__dcExportSize = () => {
 
 
 /* ---------- دفعة ٦ (أ): ٥ بنود ---------- */
+/* رسايل آخر محادثة اتفتحت. لو مفيش محادثة مفتوحة (زي ما بتوصل من الإعدادات) بنجيبها من فايرستور */
+async function dcLastChatDocs() {
+  if (activeChat && lastMessagesSnap && lastMessagesSnap.docs && lastMessagesSnap.docs.length) {
+    return { chat: activeChat, docs: lastMessagesSnap.docs };
+  }
+  const _last = DCget('dcLastChat', null);
+  const cid = (activeChat && activeChat.id) || (_last && _last.id) || '';
+  if (!cid) return { chat: null, docs: [] };
+  const chat = activeChat || (allChats || []).find((c) => c.id === cid) || { id: cid, name: (_last && _last.name) || '' };
+  try {
+    const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), limit(300)));
+    return { chat, docs: snap.docs };
+  } catch (e) { return { chat, docs: [] }; }
+}
 function dcDocs() { return (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || []; }
 function dcMsgText(d) { const m = (d && d.data) ? d.data() : (d || {}); return String(m.text || ''); }
 
@@ -6122,8 +6142,9 @@ function dchatHabit() {
 }
 window.__dcHabitDays = () => DCget('dcHabit', { days: [] }).days.length;
 
-function dchatChatSummary() {
-  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+async function dchatChatSummary() {
+  let docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  if (!docs.length) { try { docs = (await dcLastChatDocs()).docs; } catch (e) {} }
   let mine = 0, media = 0; const days = {};
   docs.forEach((d) => {
     const m = d.data() || {};
@@ -6138,8 +6159,9 @@ function dchatChatSummary() {
     '<div class="prof-row"><b>' + Object.keys(days).length + '</b><span>أيام فيها كلام</span></div></div>');
 }
 
-function dchatTopWords() {
-  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+async function dchatTopWords() {
+  let docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  if (!docs.length) { try { docs = (await dcLastChatDocs()).docs; } catch (e) {} }
   const stop = { 'في': 1, 'من': 1, 'على': 1, 'ان': 1, 'أن': 1, 'هو': 1, 'هي': 1, 'انا': 1, 'أنا': 1, 'انت': 1, 'إنت': 1, 'ما': 1, 'لا': 1, 'و': 1 };
   const freq = {};
   docs.forEach((d) => {
@@ -6156,10 +6178,11 @@ function dchatTopWords() {
     '<div class="prof-card">' + (top.length ? top.map((w) => '<div class="prof-row"><b>' + freq[w] + '</b><span>' + esc(w) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش كلام كفاية</span></div>') + '</div>');
 }
 
-function dchatExportText() {
-  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+async function dchatExportText() {
+  let docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  if (!docs.length) { try { docs = (await dcLastChatDocs()).docs; } catch (e) {} }
   if (!docs.length) {
-    openModal('تصدير المحادثة نص', '<p class="muted small">افتح المحادثة الأول. التصدير بيشتغل على المحادثة المفتوحة بس، ومابيفضلش محمّل في الذاكرة بعد ما تقفلها.</p>');
+    openModal('تصدير المحادثة نص', '<p class="muted small">مفيش محادثة اتفتحت لسه على الجهاز ده — افتح أي محادثة مرة واحدة والتصدير هيشتغل بعدها.</p>');
     return;
   }
   const lines = docs.map((d) => {
