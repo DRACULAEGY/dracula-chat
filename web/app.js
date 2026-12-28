@@ -13391,6 +13391,39 @@ async function createGroup(name, ids) {
   }
 }
 
+/* صلاحيات المشرفين: ٤ مفاتيح على مستند المحادثة — مين يضيف، مين يشيل، مين يغيّر البيانات، مين يعمل دعوة. */
+const DC_PERM_KEYS = [
+  ['add', 'إضافة أعضاء'],
+  ['remove', 'إزالة أعضاء'],
+  ['info', 'تغيير الاسم والبيانات'],
+  ['invites', 'روابط الدعوة'],
+];
+function openChatPerms(c, chatId) {
+  const ownerUid = c.createdBy || c.owner || '';
+  if (!me || ownerUid !== me.uid) return toast('الصلاحيات للمالك بس');
+  const cur = (c.perms && typeof c.perms === 'object') ? c.perms : {};
+  const rows = DC_PERM_KEYS.map(([k, label]) =>
+    '<label class="field"><span>' + esc(label) + '</span><select id="perm-' + k + '">' +
+    '<option value="admins"' + (cur[k] !== 'owner' ? ' selected' : '') + '>المشرفين</option>' +
+    '<option value="owner"' + (cur[k] === 'owner' ? ' selected' : '') + '>المالك بس</option>' +
+    '</select></label>').join('');
+  openModal('صلاحيات المشرفين',
+    '<p class="muted small">بتتحفظ على الجروب نفسه، فبتشتغل عند كل المشرفين على أي جهاز. الحفظ للمالك بس.</p>' + rows,
+    'احفظ', async () => {
+      const next = {};
+      DC_PERM_KEYS.forEach(([k]) => { const el2 = document.getElementById('perm-' + k); next[k] = el2 && el2.value === 'owner' ? 'owner' : 'admins'; });
+      try {
+        await updateDoc(doc(db, 'chats', chatId), { perms: next });
+        const changed = DC_PERM_KEYS.filter(([k]) => (cur[k] || 'admins') !== next[k])
+          .map(([k, label]) => label + ': ' + (next[k] === 'owner' ? 'المالك بس' : 'المشرفين'));
+        if (changed.length) void dcAdminEvent(chatId, 'تغيير الصلاحيات — ' + changed.join(' · '));
+        toast('الصلاحيات اتحفظت');
+      } catch (e) { toast('الصلاحيات ماحفظتش — للمالك بس'); }
+      closeModal();
+    });
+}
+window.__dcChatPerms = openChatPerms;
+
 async function openChatInfo() {
   if (!activeChat || !activeChat.isGroup) return;
   const chatId = activeChat.id;
@@ -13401,20 +13434,28 @@ async function openChatInfo() {
   } catch (e) {}
   const isChannel = !!c.channel;
   const manager = isCommunityManager(c);
+  /* صلاحيات تفصيلية: بتتخزن على مستند المحادثة نفسه (مفيش مجموعة جديدة).
+     كل مفتاح إما «admins» (المشرفين) أو «owner» (المالك بس). الافتراضي للمشرفين. */
+  const ownerUid = c.createdBy || c.owner || '';
+  const isOwner = !!me.uid && ownerUid === me.uid;
+  const perms = (c.perms && typeof c.perms === 'object') ? c.perms : {};
+  const may = (k) => manager && (perms[k] !== 'owner' || isOwner);
   const admins = Array.isArray(c.admins) ? c.admins.filter(Boolean) : (c.owner ? [c.owner] : []);
   const members = groupMembers(c.members || []);
   const kind = isChannel ? 'القناة' : 'الجروب';
   openModal(isChannel ? 'بيانات القناة' : 'بيانات الجروب',
-    (manager ? '<label class="field"><span>اسم ' + kind + '</span><input id="chat-info-name" value="' + esc(c.name || '') + '" maxlength="60"></label>' : '') +
+    (may('info') ? '<label class="field"><span>اسم ' + kind + '</span><input id="chat-info-name" value="' + esc(c.name || '') + '" maxlength="60"></label>' : '') +
     '<div class="group-pill">' + members.length + (isChannel ? ' مشترك' : ' عضو') + '</div>' +
     '<div id="chat-info-list" class="pick-list"><p class="muted small">بجيب الأعضاء…</p></div>' +
-    (manager && isChannel ? '<button class="btn ghost" id="chat-announce-toggle" type="button" style="margin-top:8px">' + (c.announceOnly ? 'قناة إعلان فقط: مفعّل — دوس للإلغاء' : 'قناة إعلان فقط: مقفول — دوس للتفعيل') + '</button>' : '') +
+    (may('info') && isChannel ? '<button class="btn ghost" id="chat-announce-toggle" type="button" style="margin-top:8px">' + (c.announceOnly ? 'قناة إعلان فقط: مفعّل — دوس للإلغاء' : 'قناة إعلان فقط: مقفول — دوس للتفعيل') + '</button>' : '') +
     (manager ? '<button class="btn ghost" id="chat-info-log" type="button" style="margin-top:10px">سجل الإدارة</button>' : '') +
-    (manager ? '<button class="btn ghost" id="chat-info-add" type="button" style="margin-top:8px">إضافة عضو</button>' : '') +
-    (manager ? '<button class="btn ghost" id="chat-info-invite" type="button" style="margin-top:8px">دعوة انضمام</button>' : '') +
+    (isOwner ? '<button class="btn ghost" id="chat-info-perms" type="button" style="margin-top:8px">صلاحيات المشرفين</button>' : '') +
+    (may('add') ? '<button class="btn ghost" id="chat-info-add" type="button" style="margin-top:8px">إضافة عضو</button>' : '') +
+    (may('invites') ? '<button class="btn ghost" id="chat-info-invite" type="button" style="margin-top:8px">دعوة انضمام</button>' : '') +
     (c.owner !== me.uid ? '<button class="btn ghost" id="chat-info-leave" type="button" style="margin-top:8px">خروج من ' + kind + '</button>' : ''),
     'تمام', async () => {
       if (!manager) return closeModal();
+      if (!may('info')) { closeModal(); return toast('تغيير بيانات ' + kind + ' للمالك بس'); }
       const nm = (($('#chat-info-name') || {}).value || '').trim();
       if (!nm || nm === (c.name || '')) return closeModal();
       try {
@@ -13483,7 +13524,7 @@ async function openChatInfo() {
       promote.style.whiteSpace = 'nowrap';
       remove.style.whiteSpace = 'nowrap';
       if (owner) acts.append(promote);
-      acts.append(remove);
+      if (may('remove')) acts.append(remove);
       row.append(acts);
     }
     host.append(row);
@@ -13521,6 +13562,7 @@ async function openChatInfo() {
     }).catch(() => {}));
   });
   $('#chat-info-log')?.addEventListener('click', () => { void dcAdminLogView(chatId); });
+  $('#chat-info-perms')?.addEventListener('click', () => openChatPerms(c, chatId));
   $('#chat-info-invite')?.addEventListener('click', () => openCommunityInvites(c));
   $('#chat-info-leave')?.addEventListener('click', async () => {
     if (!confirm('تخرج من ' + kind + '؟')) return;
