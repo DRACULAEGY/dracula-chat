@@ -480,8 +480,8 @@ const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
 function workHoursField() {
-  let w = {};
-  try { w = JSON.parse(localStorage.getItem('dcWorkHours') || 'null') || {}; } catch (e) {}
+  let w = (myProfile && myProfile.workHours) || null;
+  if (!w) { try { w = JSON.parse(localStorage.getItem('dcWorkHours') || 'null') || {}; } catch (e) { w = {}; } }
   return '<label class="field"><span>ساعات العمل (الرد الآلي بيشتغل برّاها)</span>' +
     '<div style="display:flex;gap:8px">' +
     '<input id="work-from" type="time" value="' + esc(w.from || '') + '">' +
@@ -2957,10 +2957,15 @@ async function openProfileModal(section) {
     if (aa !== null) patch.autoArchive = { days: Number(aa) || 0 };
     const wf = ($('#work-from') || {}).value, wt = ($('#work-to') || {}).value;
     if (wf !== undefined && wt !== undefined) {
+      const from = String(wf).trim(), to = String(wt).trim();
       try {
-        if (String(wf).trim() && String(wt).trim()) localStorage.setItem('dcWorkHours', JSON.stringify({ from: String(wf).trim(), to: String(wt).trim() }));
+        if (from && to) localStorage.setItem('dcWorkHours', JSON.stringify({ from, to }));
         else localStorage.removeItem('dcWorkHours');
       } catch (e) {}
+      /* على الحساب كمان — عشان الرد الآلي يشتغل بنفس الساعات على كل أجهزة المستخدم */
+      try {
+        await updateDoc(doc(db, 'users', me.uid), { workHours: (from && to) ? { from, to } : deleteField() });
+      } catch (e) { toast('ساعات العمل اتحفظت على الجهاز بس — الحفظ على الحساب ماحصلش'); }
     }
     const ds = chk('prof-data-saver');
     if (ds !== null) {
@@ -12348,7 +12353,7 @@ const autoLast = {};
 /* خارج أوقات العمل: لو الساعة جوه الشغل، مفيش رد آلي — برّه الشغل بس بيرد */
 function inWorkHours(cfg) {
   try {
-    const c = cfg || DCget('dcWorkHours', null);
+    const c = cfg || (typeof myProfile !== 'undefined' && myProfile && myProfile.workHours) || DCget('dcWorkHours', null);
     if (!c || !c.from || !c.to) return false;
     const now = new Date();
     const cur = now.getHours() * 60 + now.getMinutes();
