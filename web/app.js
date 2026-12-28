@@ -6466,7 +6466,7 @@ function nearbyGetPos() {
 async function openNearby() {
   const on = !!(myProfile && myProfile.nearbyOn);
   openModal('الناس القريبين',
-    '<p class="muted small" style="margin-top:0">اختياري. بنستخدم موقعك مرة واحدة وقت ما تفتح الشاشة، وبنعرض بس المسافة التقريبية — مفيش تتبّع في الخلفية.</p>' +
+    '<p class="muted small" style="margin-top:0">اختياري. موقعك التقريبي (≈١ كم) بيتحفظ على حسابك، وبيظهر لأي حد مفعّل الخاصية — لحد ما تقفلها. بيتقرا مرة واحدة وقت فتح الشاشة، ومفيش تتبّع في الخلفية.</p>' +
     '<label class="prof-row" style="cursor:pointer"><b>فعّل ظهوري للقريبين (٥ كم)</b><input id="nb-on" type="checkbox"' + (on ? ' checked' : '') + '></label>' +
     '<div id="nb-out" class="muted small" style="margin-top:8px"></div>',
     'تمام', () => closeModal());
@@ -6474,9 +6474,10 @@ async function openNearby() {
   const run = async () => {
     const want = !!(document.getElementById('nb-on') || {}).checked;
     if (!want) {
-      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
-      if (myProfile) myProfile.nearbyOn = false;
-      if (out) out.textContent = 'مقفول — محدش بيشوفك.';
+      /* القفل بيمسح الإحداثيات نفسها مش العلم بس — مفيش موقع قديم بيفضل على المستند */
+      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false, nearby: deleteField() }, { merge: true }); } catch (e) {}
+      if (myProfile) { myProfile.nearbyOn = false; delete myProfile.nearby; }
+      if (out) out.textContent = 'مقفول — محدش بيشوفك، وموقعك اتشال من حسابك.';
       return;
     }
     if (out) out.textContent = 'بجيب موقعك…';
@@ -6489,8 +6490,20 @@ async function openNearby() {
     try {
       const snap = await getDocs(query(collection(db, 'users'), where('nearbyOn', '==', true), limit(50)));
       docs = snap.docs.map((d) => ({ uid: d.id, ...(d.data() || {}) })).filter((u) => u.uid !== me.uid && u.nearby);
-    } catch (e) { if (out) out.textContent = 'مش قادر أجيب القايمة دلوقتي.'; return; }
-    const near = docs.map((u) => ({ ...u, km: nearKm(pos, u.nearby) })).filter((u) => u.km <= 5).sort((a, b) => a.km - b.km);
+    } catch (e) {
+      /* القراءة معتمدة على قواعد users — لو مرفوضة بنقولها صريح بدل ما ندّعي إن مفيش حد */
+      const code = String((e && (e.code || e.message)) || '');
+      if (out) out.textContent = /permission|insufficient/i.test(code)
+        ? 'قواعد فايرستور مابتسمحش للمتصفح يقرا قايمة المفعّلين — الخاصية محتاجة سطر في القواعد.'
+        : 'مش قادر أجيب القايمة دلوقتي.';
+      return;
+    }
+    /* أي إحداثيات أقدم من ٣٠ دقيقة بتتجاهل — محدش يفضل ظاهر بموقع قديم */
+    const fresh = docs.filter((u) => {
+      const at = Number((u.nearby || {}).at) || 0;
+      return at && (Date.now() - at) < 30 * 60 * 1000;
+    });
+    const near = fresh.map((u) => ({ ...u, km: nearKm(pos, u.nearby) })).filter((u) => u.km <= 5).sort((a, b) => a.km - b.km);
     if (!out) return;
     out.textContent = near.length
       ? ('لقيت ' + near.length + ' قريب:\\n' + near.map((u) => '• ' + (u.name || 'مستخدم') + ' — ' + u.km.toFixed(1) + ' كم').join('\\n'))
@@ -6532,7 +6545,13 @@ function openSmartReplies() {
     closeModal();
     try {
       const inp = document.getElementById('msg-input');
-      if (inp) { inp.value = txt; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+      const had = String((inp && inp.value) || '').trim();
+      if (!inp) return toast('مفيش خانة كتابة');
+      /* فيه كلام مكتوب؟ مفيش إرسال من غير تأكيد — الرد بيتحط في الخانة بس */
+      inp.value = had ? (had + ' ' + txt) : txt;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      try { inp.focus(); } catch (e) {}
+      if (had) { toast('الرد اتحط في الخانة — راجعه وابعته بنفسك'); return; }
       const send = document.getElementById('send-btn');
       if (send) send.click();
       toast('اتبعت: ' + txt);
