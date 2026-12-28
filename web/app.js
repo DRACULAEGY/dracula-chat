@@ -9868,7 +9868,7 @@ function openMediaViewer(src, kind, name, opts) {
     if (!img) return;
     const b = document.getElementById('mv-bright'), c = document.getElementById('mv-contrast');
     img.style.filter = 'brightness(' + (b ? b.value / 100 : 1) + ') contrast(' + (c ? c.value / 100 : 1) + ')';
-    img.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ') rotate(' + angle + 'deg)';
+    img.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ') rotate(' + angle + 'deg)' + (flipX ? ' scaleX(-1)' : '');
   };
   const go = (delta) => {
     if (!gallery || gallery.length < 2) return;
