@@ -192,11 +192,30 @@ function checkDailyReminder() {
     } catch (e) { try { toast('منبه: افتكرت تطمن على رسايلك؟'); } catch (e2) {} }
   } catch (e) {}
 }
-setInterval(() => { try { checkDailyReminder(); } catch (e) {} }, 60000);
+/* مناسبات النهاردة: إشعار مرة واحدة في اليوم لكل مناسبة */
+function checkEventReminders() {
+  try {
+    const list = DCget('dcEvents', []) || [];
+    const day = new Date().toISOString().slice(0, 10);
+    const done = DCget('dcEventsFired', {}) || {};
+    const due = list.filter((e) => dcDaysTo(e.d) === 0 && done[String(e.t) + '|' + day] !== true);
+    if (!due.length) return 0;
+    due.forEach((e) => { done[String(e.t) + '|' + day] = true; });
+    DCset('dcEventsFired', done);
+    const msg = 'النهاردة: ' + due.map((e) => String(e.t)).join('، ');
+    try {
+      if (window.Notification && Notification.permission === 'granted') new Notification('دي شات — مناسبة', { body: msg });
+      else toast(msg);
+    } catch (e) { try { toast(msg); } catch (e2) {} }
+    return due.length;
+  } catch (e) { return 0; }
+}
+window.__dcCheckEvents = () => checkEventReminders();
+setInterval(() => { try { checkDailyReminder(); } catch (e) {} try { checkEventReminders(); } catch (e) {} }, 60000);
 setInterval(() => { try { applyFocusMute(); } catch (e) {} }, 60000);
 setTimeout(() => { try { applyFocusMute(); } catch (e) {} }, 9000);
 [0, 400, 1500, 4000, 8000].forEach((t) => setTimeout(() => { try { dchatApplyBlur(); dchatApplyFont(); } catch (e) {} try { dchatApplyLandscape(); dchatApplyTablet(); dchatApplyWatch(); } catch (e) {} }, t));
-setTimeout(() => { try { checkDailyReminder(); } catch (e) {} }, 12000);
+setTimeout(() => { try { checkDailyReminder(); } catch (e) {} try { checkEventReminders(); } catch (e) {} }, 12000);
 
 /* ------------------------------------------------------------------ helpers */
 /* عدّاد قراءات تقديري: كل مستند بييجي من السيرفر (مش من الكاش) بيتحسب.
@@ -5545,19 +5564,25 @@ function openBroadcast() {
       const txt = String((document.getElementById('bc-text') || {}).value || '').trim();
       if (!ids.length) { toast('اختار محادثة واحدة على الأقل'); return; }
       if (!txt) { toast('اكتب الرسالة'); return; }
-      let n = 0;
+      let n = 0, skipped = 0;
       for (const cid of ids) {
+        const c = (allChats || []).find((x) => x.id === cid) || {};
+        /* نفس شرط قناة إعلان فقط اللي في شريط الكتابة */
+        const adm = Array.isArray(c.admins) ? c.admins : [];
+        const ownerId = c.createdBy || c.owner || '';
+        const canPost = !c.announceOnly || adm.indexOf(me.uid) >= 0 || ownerId === me.uid;
+        if (!canPost) { skipped++; continue; }
         try {
-          await addDoc(collection(db, 'chats', cid, 'messages'), { from: me.uid, type: 'text', text: txt, ts: serverTimestamp() });
-          const c = (allChats || []).find((x) => x.id === cid) || {};
+          const ref = await addDoc(collection(db, 'chats', cid, 'messages'), { from: me.uid, type: 'text', text: txt, ts: serverTimestamp() });
           const solo = (c.members || []).length === 1;
           const peer = solo ? me.uid : ((c.members || []).find((u) => u !== me.uid) || null);
-          try { await touchChat(cid, peer, { lastMessage: txt.slice(0, 60) }); } catch (e) {}
+          try { await touchChat(cid, peer, { lastMessage: txt.slice(0, 60), unread: peer ? { [peer]: increment(1) } : {} }); } catch (e) {}
+          try { notifyMessage(cid, ref.id); } catch (e) {}
           n++;
         } catch (e) {}
       }
       closeModal();
-      toast('اتبعت لـ' + n + ' محادثة');
+      toast('اتبعت لـ' + n + ' محادثة' + (skipped ? (' · اتخطت ' + skipped + ' قناة إعلان فقط') : ''));
     });
 }
 window.__dcBroadcast = () => openBroadcast();
@@ -8961,6 +8986,7 @@ window.__dcShouldNotify = shouldNotify;
 window.__dcCheckReminder = () => { try { checkDailyReminder(); return true; } catch (e) { return false; } };
 
 async function notifyMessage(chatId, msgId) {
+  try { window.__dcNotifyCount = (window.__dcNotifyCount || 0) + 1; } catch (e) {}
   try {
     const u = auth.currentUser;
     if (!u || !chatId || !msgId) return;
