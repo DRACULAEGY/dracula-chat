@@ -11461,7 +11461,9 @@ function previewThenSend(f) {
     : isVid
       ? '<video src="' + url + '" controls playsinline style="max-width:100%;max-height:42vh;border-radius:12px;display:block;margin:0 auto 10px"></video>'
       : '<p class="muted small">' + esc(f.name) + ' — ' + esc(fmtSize(f.size) || '') + '</p>';
-  const tooBig = Number(f.size || 0) > 500000;
+  /* الصورة بتتصغّر قبل الإرسال، فحجمها الأصلي مش سبب يمنعها: الحد ده للملفات اللي بتتبعت بايتاتها زي ما هي.
+     كل صورة موبايل عادية أكبر من ٥٠٠ كيلو، وكانت بتتقفل هنا رغم إن السطر فوقها بيقول إنها هتتصغّر. */
+  const tooBig = !isImg && Number(f.size || 0) > 500000;
   const sizeLine = '<p class="muted small file-size-line">الحجم: ' + esc(fmtSize(f.size) || '؟') +
     (isImg ? ' — هيتصغّر تلقائيًا قبل الإرسال' : '') +
     (tooBig ? ' — أكبر من حد الشات (٥٠٠ كيلو) فمش هينفع يتبعت' : '') + '</p>';
