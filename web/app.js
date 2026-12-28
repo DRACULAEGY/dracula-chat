@@ -5784,7 +5784,9 @@ function dchatImageAlt() {
   let target = null;
   for (let i = docs.length - 1; i >= 0; i--) {
     const m = docs[i].data() || {};
-    if (m.type === 'image' && !m.deleted) { target = docs[i]; break; }
+    /* الصور اللي التطبيق بيبعتها بتتخزن type:'file' مع file.mime — لازم تتقري من الشكلين */
+    const isPic = !m.deleted && (m.type === 'image' || (m.file && /^image\//i.test(String(m.file.mime || ''))));
+    if (isPic) { target = docs[i]; break; }
   }
   if (!target) { toast('مفيش صورة في الرسايل المحمّلة'); return; }
   const cur = (target.data() || {}).alt || '';
