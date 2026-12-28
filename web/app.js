@@ -5721,6 +5721,33 @@ function dcAdminLogAdd(action) {
   DCset('dcAdminLog', log.slice(-50));
 }
 window.__dcAdminLogAdd = (a) => { dcAdminLogAdd(a); return DCget('dcAdminLog', []).length; };
+/* سجل الإدارة المشترك: كل فعل إداري بيتكتب سطر نظام جوه المحادثة نفسها، فالمشرفين والأعضاء
+   بيشوفوه على أي جهاز — مش على الجهاز اللي عمله بس (ده كان الحد القديم). */
+async function dcAdminEvent(chatId, text) {
+  const line = String(text || '').trim().slice(0, 120);
+  if (!chatId || !line) return false;
+  try { dcAdminLogAdd('إدارة: ' + line); } catch (e) {}
+  try {
+    await addDoc(collection(db, 'chats', chatId, 'messages'), { from: me.uid, type: 'system', text: line, ts: serverTimestamp() });
+    return true;
+  } catch (e) { return false; }
+}
+window.__dcAdminEvent = (cid, t) => dcAdminEvent(cid, t);
+async function dcAdminLogView(chatId) {
+  let lines = [];
+  try {
+    const r = await dcLastChatDocs();
+    const docs = (r && r.docs) || [];
+    lines = docs.map((d) => d.data()).filter((v) => v && v.type === 'system' && v.text)
+      .map((v) => ({ text: String(v.text).slice(0, 160), ts: (v.ts && v.ts.toMillis) ? v.ts.toMillis() : Number(v.ts) || 0 }));
+  } catch (e) {}
+  const rows = lines.slice(-40).reverse().map((e) => '<div class="prof-row"><b>' + esc(e.text) + '</b><span>' +
+    esc(e.ts ? new Date(e.ts).toLocaleString('ar-EG-u-nu-latn') : '') + '</span></div>').join('');
+  openModal('سجل الإدارة',
+    '<p class="muted small">' + lines.length + ' فعل إداري متسجل في المحادثة دي، وظاهر لكل المشرفين والأعضاء على أي جهاز.</p>' +
+    '<div class="prof-card">' + (rows || '<div class="prof-row"><b>مفيش</b><span>لسه مفيش أفعال إدارية في المحادثة دي</span></div>') + '</div>', 'تمام', closeModal);
+}
+window.__dcAdminLogView = dcAdminLogView;
 window.__dcAdminLogCount = () => DCget('dcAdminLog', []).length;
 function dcHiddenLog() { return (DCget('dcAdminLog', []) || []).filter((e) => String((e && e.a) || '').indexOf('إخفاء') === 0); }
 window.__dcHiddenLogCount = () => dcHiddenLog().length;
@@ -13377,7 +13404,8 @@ async function openChatInfo() {
     '<div class="group-pill">' + members.length + (isChannel ? ' مشترك' : ' عضو') + '</div>' +
     '<div id="chat-info-list" class="pick-list"><p class="muted small">بجيب الأعضاء…</p></div>' +
     (manager && isChannel ? '<button class="btn ghost" id="chat-announce-toggle" type="button" style="margin-top:8px">' + (c.announceOnly ? 'قناة إعلان فقط: مفعّل — دوس للإلغاء' : 'قناة إعلان فقط: مقفول — دوس للتفعيل') + '</button>' : '') +
-    (manager ? '<button class="btn ghost" id="chat-info-add" type="button" style="margin-top:10px">إضافة عضو</button>' : '') +
+    (manager ? '<button class="btn ghost" id="chat-info-log" type="button" style="margin-top:10px">سجل الإدارة</button>' : '') +
+    (manager ? '<button class="btn ghost" id="chat-info-add" type="button" style="margin-top:8px">إضافة عضو</button>' : '') +
     (manager ? '<button class="btn ghost" id="chat-info-invite" type="button" style="margin-top:8px">دعوة انضمام</button>' : '') +
     (c.owner !== me.uid ? '<button class="btn ghost" id="chat-info-leave" type="button" style="margin-top:8px">خروج من ' + kind + '</button>' : ''),
     'تمام', async () => {
@@ -13386,6 +13414,7 @@ async function openChatInfo() {
       if (!nm || nm === (c.name || '')) return closeModal();
       try {
         await updateDoc(doc(db, 'chats', chatId), { name: nm });
+        void dcAdminEvent(chatId, 'تغيير الاسم إلى «' + nm + '»');
         if (activeChat && activeChat.id === chatId) { activeChat.label = nm; $('#peer-name').textContent = nm; }
         toast('الاسم اتغير');
       } catch (e) { toast('الاسم ماغيرش — تغيير الاسم للمشرفين بس'); }
@@ -13397,6 +13426,7 @@ async function openChatInfo() {
     const next = !c.announceOnly;
     try {
       await updateDoc(doc(db, 'chats', chatId), { announceOnly: next });
+      void dcAdminEvent(chatId, next ? 'القناة بقت إعلان فقط' : 'القناة بقت مفتوحة للكتابة');
       toast(next ? 'القناة بقت إعلان فقط — الكتابة للمشرفين' : 'القناة بقت مفتوحة للكتابة');
       closeModal();
       setTimeout(() => { try { openChatInfo(); } catch (e) {} }, 250);
@@ -13423,6 +13453,7 @@ async function openChatInfo() {
         promote.disabled = true;
         try {
           await updateDoc(doc(db, 'chats', chatId), { admins: isAdmin ? arrayRemove(uid) : arrayUnion(uid) });
+          void dcAdminEvent(chatId, (isAdmin ? 'تنزيل ' : 'ترقية ') + nameSpan.textContent + (isAdmin ? ' من المشرفين' : ' لمشرف'));
           toast(isAdmin ? 'اتنزل من المشرفين' : 'بقى مشرف');
           void openChatInfo();
         } catch (e) { promote.disabled = false; toast('التغيير ماحصلش — المشرفين بس'); }
@@ -13437,6 +13468,7 @@ async function openChatInfo() {
         remove.disabled = true;
         try {
           await updateDoc(doc(db, 'chats', chatId), { members: arrayRemove(uid), admins: arrayRemove(uid) });
+          void dcAdminEvent(chatId, 'إزالة ' + nameSpan.textContent + ' من ' + kind);
           toast('العضو اتشال');
           void openChatInfo();
         } catch (e) { remove.disabled = false; toast('الإزالة ماحصلتش — المشرفين بس'); }
@@ -13470,6 +13502,7 @@ async function openChatInfo() {
                 from: me.uid, type: 'system', text: 'انضم ' + (nm || 'عضو جديد') + ' للجروب', ts: serverTimestamp(),
               });
             } catch (e) {}
+            try { dcAdminLogAdd('إدارة: إضافة ' + (nm || 'عضو') + ' للجروب'); } catch (e) {}
           }
           try { await touchChat(chatId, null, { lastMessage: 'انضم عضو جديد للجروب' }); } catch (e) {}
           toast('اتضافوا');
@@ -13482,6 +13515,7 @@ async function openChatInfo() {
       if (n) n.textContent = (pr && (pr.name || prettyPhone(pr.phone))) || 'عضو';
     }).catch(() => {}));
   });
+  $('#chat-info-log')?.addEventListener('click', () => { void dcAdminLogView(chatId); });
   $('#chat-info-invite')?.addEventListener('click', () => openCommunityInvites(c));
   $('#chat-info-leave')?.addEventListener('click', async () => {
     if (!confirm('تخرج من ' + kind + '؟')) return;
