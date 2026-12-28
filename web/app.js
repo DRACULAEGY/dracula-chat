@@ -5651,7 +5651,7 @@ async function dcLastChatDocs() {
   } catch (e) { return { chat, docs: [] }; }
 }
 /* ---------- تاريخ المحادثة كامل: مسار واحد للبحث والتصدير والتقويم والقفز ---------- */
-const dcHistCache = { cid: '', at: 0, docs: [] };
+const dcHistCache = { cid: '', at: 0, max: 0, docs: [] };
 async function dcAllMessages(chatId, max = 5000, onPage) {
   const out = [];
   let cursor = null;
@@ -5670,9 +5670,11 @@ async function dcAllMessages(chatId, max = 5000, onPage) {
 async function dcHistory(chatId, opts) {
   const o = opts || {};
   const now = Date.now();
-  if (!o.force && dcHistCache.cid === chatId && now - dcHistCache.at < 120000 && dcHistCache.docs.length) return dcHistCache.docs;
-  const docs = await dcAllMessages(chatId, o.max || 5000, o.onPage);
-  dcHistCache.cid = chatId; dcHistCache.at = Date.now(); dcHistCache.docs = docs;
+  const want = o.max || 5000;
+  /* الكاش بيخدم بس لو اللي فيه يغطّي المطلوب — طلب أكبر من المخزّن لازم يقرا من جديد */
+  if (!o.force && dcHistCache.cid === chatId && now - dcHistCache.at < 120000 && dcHistCache.docs.length && dcHistCache.max >= want) return dcHistCache.docs;
+  const docs = await dcAllMessages(chatId, want, o.onPage);
+  dcHistCache.cid = chatId; dcHistCache.at = Date.now(); dcHistCache.max = want; dcHistCache.docs = docs;
   return docs;
 }
 window.__dcHistoryCount = () => (dcHistCache.docs || []).length;
@@ -8903,7 +8905,11 @@ async function dcSearchWholeChat(term) {
       const win = all.slice(Math.max(0, idx - 120), Math.min(all.length, idx + 180));
       const older = win.filter((d) => !liveIds.has(d.id)).slice().reverse();
       const _seen = new Set(olderDocs.map((d) => d.id));
-      olderDocs = older.filter((d) => !_seen.has(d.id)).concat(olderDocs).slice(-700);
+      const _rest = olderDocs.filter((d) => !_seen.has(d.id));
+      /* النافذة حوالين النتيجة متتقصّش أبدًا — الباقي بس اللي بيتحدد بـ٧٠٠ */
+      const _keep = Math.max(0, 700 - older.length);
+      olderDocs = (_keep ? _rest.slice(-_keep) : []).concat(older)
+        .sort((x, y) => msgMsOf(x.data()) - msgMsOf(y.data()));
       applyMessagesSnap(cid, { docs: liveDocs });
     }
     collectSearchHits();
@@ -14345,15 +14351,22 @@ async function jumpToDate(ms) {
   if (!snap) return toast('افتح محادثة الأول');
   let docs = snap.docs.filter((d) => { const x = d.data(); return x && !x.deleted; });
   /* القفز لازم يشوف التاريخ كله، وإلا «مفيش رسايل في اليوم ده» تطلع غلط */
+  let capped = false;
   if (activeChat) {
     try {
       const all = await dcHistory(activeChat.id, { max: 5000 });
+      capped = all.length >= 5000;
       if (all.length > docs.length) docs = all.filter((d) => { const x = d.data(); return x && !x.deleted; });
     } catch (e) {}
   }
   if (!docs.length) return toast('مفيش رسايل في المحادثة دي');
   const hit = docs.find((d) => msgMsOf(d.data()) >= ms);
-  if (!hit) return toast('مفيش رسايل في اليوم ده');
+  if (!hit) {
+    const _oldest = msgMsOf(docs[docs.length - 1].data());
+    /* لو اليوم أقدم من اللي حمّلناه، نقول السقف بدل ما نقول مفيش رسايل */
+    if (capped && ms < _oldest) return toast('اليوم ده أقدم من آخر ٥٠٠٠ رسالة — السقف ٥٠٠٠');
+    return toast('مفيش رسايل في اليوم ده');
+  }
   const go = () => { try { jumpToMessage(hit.id); } catch (e) {} };
   if (!msgCache.has(hit.id)) {
     /* نضمّ التاريخ للعرض نفسه (olderDocs) بدل زيادة msgPage — الزيادة لوحدها مش بتجيب رسايل */
@@ -14364,7 +14377,10 @@ async function jumpToDate(ms) {
       const liveIds = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id));
       const older = win.filter((d) => !liveIds.has(d.id)).slice().reverse();
       const _seen2 = new Set(olderDocs.map((d) => d.id));
-      olderDocs = older.filter((d) => !_seen2.has(d.id)).concat(olderDocs).slice(-700);
+      const _rest2 = olderDocs.filter((d) => !_seen2.has(d.id));
+      const _keep2 = Math.max(0, 700 - older.length);
+      olderDocs = (_keep2 ? _rest2.slice(-_keep2) : []).concat(older)
+        .sort((x, y) => msgMsOf(x.data()) - msgMsOf(y.data()));
       if (activeChat) applyMessagesSnap(activeChat.id, { docs: liveDocs });
     } catch (e) {}
     setTimeout(go, 400);
