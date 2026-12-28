@@ -3777,6 +3777,7 @@ function applyMessagesSnap(chatId, snap) {
   try { window.__dcLastMsgs = docs; } catch (e) {}
   try { renderLocalPins(); } catch (e) {}
   renderMessageList(lastMessagesSnap);
+  try { dcApplyLocalAlts(); } catch (e) {}
   try { scanSensitiveAsk(chatId); } catch (e) {}
   try { usageScanChat(chatId, docs); } catch (e) {}
 }
@@ -5540,6 +5541,22 @@ window.__dcWatch = () => ({ on: document.body.classList.contains('dc-watch'), w:
 window.addEventListener('resize', () => { try { dchatApplyWatch(); } catch (e) {} });
 
 /* ٤د) وصف بديل لصورة في المحادثة — بيتكتب على الرسالة نفسها وبيترندر في alt */
+/* الوصف البديل بيتحفظ على الجهاز (قواعد الرسايل مابتسمحش بتعديل مستند الرسالة من العميل) */
+function dcAltGet(chatId, msgId) { return DCget('dcAlt:' + chatId + ':' + msgId, '') || ''; }
+function dcApplyLocalAlts() {
+  try {
+    const cid = activeChat && activeChat.id;
+    if (!cid) return;
+    document.querySelectorAll('#messages .msg[data-mid]').forEach((n) => {
+      const mid = n.getAttribute('data-mid');
+      const a = dcAltGet(cid, mid);
+      if (!a) return;
+      const im = n.querySelector('img');
+      if (im) im.alt = a;
+    });
+  } catch (e) {}
+}
+window.__dcAltGet = (mid) => { try { return dcAltGet(activeChat && activeChat.id, mid); } catch (e) { return ''; } };
 function dchatImageAlt() {
   const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
   let target = null;
@@ -5550,14 +5567,15 @@ function dchatImageAlt() {
   if (!target) { toast('مفيش صورة في الرسايل المحمّلة'); return; }
   const cur = (target.data() || {}).alt || '';
   openModal('وصف الصورة',
-    '<p class="muted small">الوصف ده بيظهر لقارئ الشاشة ولمن الصورة مش بتفتح عنده.</p>' +
+    '<p class="muted small">الوصف ده بيظهر لقارئ الشاشة ولمن الصورة مش بتفتح عنده. <b>بيتحفظ على الجهاز ده.</b></p>' +
     '<label class="field"><span>الوصف</span><input id="img-alt" maxlength="120" value="' + esc(cur) + '" placeholder="مثال: صورة الشهادة"></label>',
     'احفظ', async () => {
       const v = String((document.getElementById('img-alt') || {}).value || '').trim().slice(0, 120);
       try {
-        await updateDoc(doc(db, 'chats', activeChat.id, 'messages', target.id), { alt: v });
+        DCset('dcAlt:' + activeChat.id + ':' + target.id, v);
+        dcApplyLocalAlts();
         closeModal();
-        toast('الوصف اتحفظ');
+        toast('الوصف اتحفظ على الجهاز');
       } catch (e) { toast('الوصف ماحفظش'); }
     });
 }
