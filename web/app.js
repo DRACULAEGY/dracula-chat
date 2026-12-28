@@ -2232,7 +2232,8 @@ async function renderChats() {
     row.dataset.chatId = c.id;
     if (localStorage.getItem('unreadMark:' + c.id)) row.classList.add('marked-unread');
     const pic = el('div', 'pic');
-    if (p.photoURL) { const i = el('img'); i.src = p.photoURL; pic.appendChild(i); } else pic.textContent = initial(label);
+    /* «إخفاء صورة الجهة»: الحرف الأول بدل الصورة، على الجهاز ده بس */
+    if (p.photoURL && !DCget('dcNoPic:' + c.id, false)) { const i = el('img'); i.src = p.photoURL; pic.appendChild(i); } else pic.textContent = initial(label);
     const body = el('div', 'body');
     const nameLine = el('div', 'name');
     if (!isGroup && isOnlineNow(p)) {
@@ -6115,10 +6116,14 @@ function dchatNickname() {
   const cur = DCget(key, '');
   openModal('اسم مستعار لكل جهة',
     '<p class="muted small">اسم بيظهرلك انت بس في القايمة وفي عنوان المحادثة.</p>' +
-    '<label class="field"><span>الاسم المستعار</span><input id="nick-in" type="text" maxlength="30" value="' + esc(cur) + '" placeholder="فاضي = الاسم الأصلي"></label>',
+    '<label class="field"><span>الاسم المستعار</span><input id="nick-in" type="text" maxlength="30" value="' + esc(cur) + '" placeholder="فاضي = الاسم الأصلي"></label>' +
+    '<label class="prof-row" style="cursor:pointer"><b>إخفاء صورة الجهة</b><input id="nick-nopic" type="checkbox"' + (DCget('dcNoPic:' + t.id, false) ? ' checked' : '') + '></label>' +
+    '<p class="muted small">لما تقفله، القايمة بتعرض الحرف الأول بدل الصورة — على جهازك انت بس.</p>',
     'احفظ', () => {
       const v = String((document.getElementById('nick-in') || {}).value || '').trim();
       if (v) DCset(key, v); else { try { localStorage.removeItem(key); } catch (e) {} }
+      const nopic = !!(document.getElementById('nick-nopic') || {}).checked;
+      if (nopic) DCset('dcNoPic:' + t.id, true); else { try { localStorage.removeItem('dcNoPic:' + t.id); } catch (e) {} }
       try { renderChats(); } catch (e) {}
       toast(v ? 'اتحفظ الاسم المستعار' : 'اتشال');
     });
