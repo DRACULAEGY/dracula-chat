@@ -5615,15 +5615,17 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
   }, { passive: true });
 })();
 window.__dcActive = () => { try { return (activeChat && activeChat.id) || ''; } catch (e) { return ''; } };
-window.__dcSwipeOn = (dir, target) => {
-  /* سحب بيبدأ من عنصر معيّن (رسالة) — للتأكد إن الإيماءة مابتتنقلش من فوق الرسايل */
+window.__dcSwipeOn = (dir, target, dy) => {
+  /* سحب بيبدأ من عنصر معيّن (رسالة/هيدر/كومبوزر) — للتأكد من شروط الإيماءة */
   try {
     const box = document.getElementById('messages');
     const tg = target ? document.querySelector(target) : box;
     if (!tg) return 'NOTARGET';
-    const mk = (x) => new Touch({ identifier: 2, target: tg, clientX: x, clientY: 300 });
-    const a = mk(dir < 0 ? 360 : 40), b = mk(dir < 0 ? 40 : 360);
+    const y0 = 300, y1 = y0 + Number(dy || 0);
+    const mk = (x, y) => new Touch({ identifier: 2, target: tg, clientX: x, clientY: y });
+    const a = mk(dir < 0 ? 360 : 40, y0), b = mk(dir < 0 ? 40 : 360, y1);
     tg.dispatchEvent(new TouchEvent('touchstart', { touches: [a], changedTouches: [a], bubbles: true }));
+    tg.dispatchEvent(new TouchEvent('touchmove', { touches: [b], changedTouches: [b], bubbles: true }));
     tg.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [b], bubbles: true }));
     return 'OK';
   } catch (e) { return String(e && e.message); }
