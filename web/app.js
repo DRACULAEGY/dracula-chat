@@ -4036,7 +4036,8 @@ async function loadOlderMessages() {
     if (activeChat && activeChat.id === cid) applyMessagesSnap(cid, { docs: liveDocs });
     window.__dcLoadOlderState.step = 'rendered';
     window.__dcLoadOlderState.total = ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
-    if (snap.docs.length < 100) put('دي كل الرسايل', true);
+    /* الزرار بيتعاد لحالته بعد كل صفحة ناجحة — قبل كده كان بيفضل «بنحمّل…» مقفول للأبد */
+    if (snap.docs.length < 100) put('دي كل الرسايل', true); else put('تحميل الرسايل الأقدم', false);
   } catch (e) {
     window.__dcLoadOlderState.step = 'error';
     window.__dcLoadOlderState.err = String((e && (e.code || e.message)) || e).slice(0, 140);
