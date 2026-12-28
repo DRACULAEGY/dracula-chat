@@ -2029,3 +2029,8 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
 @keyframes cnZoom{from{transform:scale(1)}to{transform:scale(1.12)}}
 .cinema .cn-bar{display:flex;gap:8px}
 .cinema .cn-b{background:rgba(255,255,255,.1);border:0;color:#e2e8f0;padding:8px 12px;border-radius:12px;font-size:13px}
+/* فلاتر الفيديو في الكاميرا */
+.cam-filters{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-bottom:10px}
+.cam-filters[hidden]{display:none}
+.cam-f{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);color:#e2e8f0;padding:6px 10px;border-radius:999px;font-size:12px}
+.cam-f.on{background:#38bdf8;color:#06121f;border-color:#38bdf8}

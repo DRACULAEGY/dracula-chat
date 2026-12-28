@@ -10869,6 +10869,7 @@ function inlineFileBubble(m) {
           const v = el('video', 'inline-video');
           v.controls = true; v.playsInline = true; v.preload = dataSaver ? 'none' : 'metadata'; v.src = d;
           v.style.maxWidth = '100%'; v.style.borderRadius = '12px';
+          if (m.vf) { try { v.style.filter = String(m.vf); } catch (e) {} }
           card.replaceChild(v, thumb);
           col.remove();
           attachVideoSpeed(v);
@@ -10988,6 +10989,7 @@ async function sendFileBlob(f, caption, once) {
           ? { name, mime, size: Number(f.size || 0), data }
           : { name, mime, size: Number(f.size || 0), fileId: msgRef.id },
         ...(onceMedia ? { once: true } : {}),
+        ...(camFilter ? { vf: camFilter } : {}),
         ts: serverTimestamp(),
       });
     } catch (e) {
@@ -13104,7 +13106,7 @@ try {
 /* ---------------- the real camera: a live preview, a shutter, a flip ----------------
    The file input stays as a last resort only: on Android a capture input goes through the
    app's file chooser, which opened the file picker instead of the camera. */
-let camState = null;
+let camState = null, camFilter = '';
 function camOverlay() {
   let ov = $('#cam-overlay');
   if (ov) return ov;
@@ -13112,11 +13114,25 @@ function camOverlay() {
   ov.id = 'cam-overlay';
   ov.innerHTML = '<video id="cam-preview" autoplay playsinline muted></video>' +
     '<div class="cam-top"><button type="button" id="cam-close" class="cam-btn" aria-label="إغلاق الكاميرا">✕</button><span id="cam-timer" aria-live="polite"></span><button type="button" id="cam-flip" class="cam-btn" aria-label="تبديل الكاميرا">⟲</button></div>' +
-    '<div class="cam-bottom"><button type="button" id="cam-shutter" class="cam-shutter" aria-label="التقاط صورة"></button></div>';
+    '<div class="cam-bottom"><div id="cam-filters" class="cam-filters" hidden>' +
+      [['', 'بدون'], ['grayscale(1)', 'أبيض وأسود'], ['sepia(1)', 'سيبيا'], ['saturate(1.6) contrast(1.1)', 'حيوي'], ['brightness(1.15) contrast(1.05)', 'ساطع']]
+        .map((f) => '<button type="button" class="cam-f" data-f="' + esc(f[0]) + '">' + esc(f[1]) + '</button>').join('') +
+      '</div>' +
+      '<button type="button" id="cam-shutter" class="cam-shutter" aria-label="التقاط صورة"></button></div>';
   document.body.appendChild(ov);
   $('#cam-close').addEventListener('click', () => closeInAppCamera());
   $('#cam-flip').addEventListener('click', () => { if (camState) { camState.facing = camState.facing === 'user' ? 'environment' : 'user'; openInAppCamera(camState.kind, true); } });
   $('#cam-shutter').addEventListener('click', () => { if (camState) takeShot(); });
+  /* فلاتر الفيديو: بتتطبق على المعاينة، وبتتحفظ مع الرسالة عشان تفضل عند الطرفين */
+  const fbox = document.getElementById('cam-filters');
+  if (fbox) {
+    const pv = document.getElementById('cam-preview');
+    fbox.querySelectorAll('.cam-f').forEach((b) => b.addEventListener('click', () => {
+      camFilter = b.getAttribute('data-f') || '';
+      if (pv) pv.style.filter = camFilter;
+      fbox.querySelectorAll('.cam-f').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+  }
   return ov;
 }
 function closeInAppCamera() {
@@ -13152,6 +13168,8 @@ async function openInAppCamera(kind, keepFacing) {
   video.srcObject = stream;
   video.play().catch(() => {});
   if (kind === 'video') {
+    const fbox2 = document.getElementById('cam-filters');
+    if (fbox2) { fbox2.hidden = false; const pv2 = document.getElementById('cam-preview'); if (pv2 && camFilter) pv2.style.filter = camFilter; }
     const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
     const st = camState;                    // the overlay clears camState while the recorder is still flushing
     camState.rec = rec;
