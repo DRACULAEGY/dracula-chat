@@ -11053,6 +11053,15 @@ async function sweepExpiredLiveLoc() {
   }
 }
 window.__sweepExpiredLiveLoc = sweepExpiredLiveLoc;
+window.__dcLiveLocState = () => ((typeof myProfile !== 'undefined' && myProfile && myProfile.liveLoc) || null);
+/* اختبار انتهاء المدة: بيكتب سجل منتهي على الوثيقة (زي ما ١٥ دقيقة عدّوا) — التطبيق لازم يمسحه لوحده */
+window.__dcExpireLiveLoc = async () => {
+  try {
+    const cur = (myProfile && myProfile.liveLoc) || {};
+    await setDoc(doc(db, 'users', me.uid), { liveLoc: Object.assign({}, cur, { until: Date.now() - 1000 }) }, { merge: true });
+    return true;
+  } catch (e) { return false; }
+};
 
 /* الإحداثيات جاية من الشبكة، مش من عندنا: لازم تتأكد إنها أرقام في المدى الصح
    وتترمّز قبل ما تدخل لينك، وإلا أي نص غريب يتحوّل لباراميتر في اللينك. */
@@ -11093,7 +11102,9 @@ function renderLiveLocBar() {
   const base = mineOn ? 'موقعك' : ((peerLive.name || 'الطرف التاني') + ' موقعه');
   const who = (stale || background) ? ('آخر موقع معروف — ' + base) : (mineOn ? 'انت بتشارك موقعك مباشر' : ((peerLive.name || 'الطرف التاني') + ' بيشارك موقعه مباشر'));
   const agoTxt = ago < 60 ? ('آخر تحديث قبل ' + ago + ' ثانية') : ('آخر تحديث قبل ' + Math.round(ago / 60) + ' دقيقة');
-  bar.innerHTML = '<span>📍 ' + esc(who) + (background ? ' · التطبيق في الخلفية' : '') + ' · ' + agoTxt + '</span>' +
+  const _minsLeft = Math.max(0, Math.ceil(((data.until || now) - now) / 60000));
+  bar.innerHTML = '<span>📍 ' + esc(who) + (background ? ' · التطبيق في الخلفية' : '') + ' · ' + agoTxt +
+    ' · ' + (mineOn ? 'بيظهر للمحادثة دي' : 'بيظهر في المحادثة دي') + ' · ' + _minsLeft + ' دقيقة فاضلة</span>' +
     '<button class="ll-open" type="button">افتح الخريطة</button>' +
     (mineOn ? '<button class="ll-stop" type="button">إيقاف</button>' : '');
   bar.hidden = false;
