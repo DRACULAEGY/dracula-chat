@@ -6237,13 +6237,20 @@ function dchatApplyBlur() {
 }
 window.__dcApplyBlur = dchatApplyBlur;
 
-function dchatFriendship() {
-  /* لو مفيش محادثة مفتوحة: نستخدم آخر محادثة اتفتحت (نفس اللي رسايلها محمّلة) */
+async function dchatFriendship() {
+  /* لو مفيش محادثة مفتوحة: نستخدم آخر محادثة اتفتحت، ولو رسايلها مش محمّلة بنجيبها */
   const _last = DCget('dcLastChat', null);
   const t = activeChat
     || (_last && _last.id ? (allChats || []).find((c) => c.id === _last.id) : null)
     || { id: '', name: (_last && _last.name) || '' };
-  const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  let docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
+  const _cid = (t && t.id) || '';
+  if (_cid && !docs.length) {
+    try {
+      const snap = await getDocs(query(collection(db, 'chats', _cid, 'messages'), orderBy('ts', 'desc'), limit(300)));
+      docs = snap.docs;
+    } catch (e) { docs = []; }
+  }
   let first = 0, media = 0;
   docs.forEach((d) => {
     const m = d.data() || {};
