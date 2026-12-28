@@ -17230,3 +17230,17 @@ function openImportChats() {
     } catch (e) { if (out) out.textContent = 'مقدرناش نقرا الملف: ' + String(e.message || e).slice(0, 80); }
   });
 }
+
+/* ---------- بوابة الهوكات: الهوكات اللي بتكتب ----------
+   الهوكات اللي بتغيّر بيانات أو إعدادات (بتكتب على الحساب أو على الجهاز) مابتشتغلش للمستخدم العادي:
+   بترجّع 'QA_ONLY' إلا لو الصفحة اتفتحت بـ?qa=1 أو localStorage.dcQA='1'.
+   هوكات القراءة سايبينها زي ما هي — القياس محتاجها. */
+const DC_QA_WRITE_HOOKS = ['__dcAdminEvent', '__dcAdminLogAdd', '__dcBackupRestore', '__dcBroadcast', '__dcChatPerms', '__dcCheckEvents', '__dcCheckReminder', '__dcExpireLiveLoc', '__dcMsgAct', '__dcOpenNearby', '__handleInviteLink', '__loadHiddenUids', '__markVoiceHeard', '__openContactPicker', '__openInviteLink', '__openRemindersList', '__openSignature', '__openWallpaperPicker', '__refreshSettings', '__sendLocation', '__setUiPref', '__shareTargetPicker', '__showLock', '__sweepExpiredLiveLoc', '__tgSelfChat'];
+try {
+  if (!dcQaOn()) {
+    DC_QA_WRITE_HOOKS.forEach((n) => {
+      try { if (typeof window[n] === 'function') window[n] = () => 'QA_ONLY'; } catch (e) {}
+    });
+  }
+} catch (e) {}
+window.__dcQaWriteHooks = () => DC_QA_WRITE_HOOKS.slice();
