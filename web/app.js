@@ -6383,6 +6383,7 @@ function cinemaImages() {
   });
   return out;
 }
+let cnRec = null, cnChunks = [];
 function openCinema() {
   const pics = cinemaImages();
   if (!pics.length) { toast('مفيش صور في المحادثة دي'); return; }
@@ -6415,11 +6416,31 @@ function openCinema() {
     if (a === 'next') { show(i + 1); auto(); return; }
     if (a === 'prev') { show(i - 1); auto(); return; }
     if (a === 'comment') {
-      if (b.getAttribute('data-rec') === '1') { const r = await qvStop(); b.setAttribute('data-rec', '0'); b.textContent = 'علّق صوتيًا'; toast(String(r).indexOf('SAVED') === 0 ? 'التعليق جاهز' : 'التسجيل ماحصلش'); return; }
-      const r = await qvStart();
-      if (r !== 'OK') return toast('الميكروفون مش متاح');
-      b.setAttribute('data-rec', '1'); b.textContent = 'وقّف التعليق';
-      toast('بيسجّل… دوس تاني لما تخلص');
+      /* التعليق بيتبعت في المحادثة نفسها مع الصورة — مش بيتحفظ في الردود السريعة */
+      if (cnRec && cnRec.state === 'recording') {
+        cnRec.stop();
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        cnChunks = [];
+        cnRec = new MediaRecorder(stream);
+        cnRec.ondataavailable = (e) => { if (e.data && e.data.size) cnChunks.push(e.data); };
+        cnRec.onstop = async () => {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+          await new Promise((r) => setTimeout(r, 200));
+          const blob = new Blob(cnChunks, { type: 'audio/webm' });
+          cnRec = null;
+          b.textContent = 'علّق صوتيًا';
+          if (blob.size < 200) return toast('التعليق قصير أوي');
+          try { await sendVoice(blob); toast('اتبعت التعليق في المحادثة'); }
+          catch (e) { toast('التعليق مابعتش'); }
+        };
+        cnRec.start(250);
+        b.textContent = 'وقّف التعليق';
+        toast('بيسجّل… دوس تاني لما تخلص');
+      } catch (e) { toast('الميكروفون مش متاح'); }
+      return;
     }
   }));
   show(0); auto();
