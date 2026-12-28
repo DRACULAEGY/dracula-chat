@@ -6164,10 +6164,13 @@ function dchatSmartSearch() {
       const txt = String(m.text || '').toLowerCase();
       if (!txt) return;
       let score = 0;
-      /* مطابقة من أول الكلمة مش من نصّها: «الدفعة» مش «دفع»، و«حسابي» بتتحسب «حساب» */
+      /* مطابقة كلمة بكلمة بعد توحيد الشكل: «الجنيه» = «جنيه»، «الدفعة» ≠ «دفع» */
+      const norm = (w) => String(w).toLowerCase().replace(/^(وال|بال|كال|فال|لل|ال)/, '').replace(/(ة|ه|ين|ون|ات|ي|ك|نا|ها|هم)$/, '');
+      const words = txt.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(norm);
       terms.forEach((t) => {
-        const re = new RegExp('(^|[\\s،,.؟!?:;\"\'()\\-])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        if (re.test(txt)) score += (t === q.toLowerCase() ? 3 : 1);
+        const tn = norm(t);
+        if (!tn) return;
+        if (words.indexOf(tn) >= 0) score += (t === q.toLowerCase() ? 3 : 1);
       });
       if (score) hits.push({ score, text: String(m.text || '').slice(0, 90) });
     });
