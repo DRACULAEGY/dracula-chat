@@ -509,7 +509,7 @@ function applyUx() {
   else { r.style.removeProperty('--tg-out'); r.style.removeProperty('--bubble-out'); }
   const pre = BUBBLE_PRESETS.find((b) => b.c === ux.bubble);
   if (pre) r.style.setProperty('--out-fg', pre.fg); else r.style.removeProperty('--out-fg');
-  if (ux.font) r.style.setProperty('--dc-font', ux.font); else r.style.removeProperty('--dc-font');
+  /* الخط بيتحكم فيه dchatApplyFont من dcFont — applyUx مايلمسوش */
   const inp = document.getElementById('msg-input');
   if (inp) { inp.spellcheck = !!ux.spell; inp.autocorrect = ux.spell ? 'on' : 'off'; inp.autocapitalize = ux.spell ? 'sentences' : 'none'; }
   const fx = document.getElementById('dc-focus-exit');
@@ -588,7 +588,10 @@ function resumeLastChat() {
   /* المحادثات بتوصل بعد التحميل — لو مش موجودة بعد، نسيبها للدورة الجاية بدل ما نحرق المحاولة */
   try { if (!(allChats || []).some((c) => c && c.id === id)) return; } catch (e) { return; }
   __resumedOnce = true;
-  try { if (typeof openChatById === 'function') openChatById(id); else openChat(id); } catch (e) {}
+  try {
+    const r = (typeof openChatById === 'function') ? openChatById(id) : openChat(id);
+    if (r && typeof r.catch === 'function') r.catch((e) => { window.__resumeErr = String((e && e.message) || e); });
+  } catch (e) { window.__resumeErr = String((e && e.message) || e); }
 }
 window.__dcResumeState = () => { let act = null; try { act = appActive(); } catch (e) {} let last = ''; try { last = localStorage.getItem('dchat.lastChat') || ''; } catch (e) {} return JSON.stringify({ once: __resumedOnce, resume: !!ux.resume, last: last, active: act }); };
 window.__dcResumeNow = () => { try { resumeLastChat(); return true; } catch (e) { return false; } };
