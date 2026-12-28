@@ -4034,6 +4034,16 @@ async function markChatRead() {
 }
 
 // Tap any message: reply, quote, star, react. Your own message can also be edited or deleted for both.
+/* هوك قياس: بيفتح شيت الرسالة لنفس الرسالة المحمّلة، عشان الفيكستشر يقدر يقيس من غير ضغطة مطوّلة صناعية */
+window.__dcMsgAct = (mid) => {
+  try {
+    const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+    const d = docs.find((x) => x && x.id === mid);
+    if (!d) return 'NOMSG';
+    messageActions(d, d.data() || {});
+    return 'OK';
+  } catch (e) { return String((e && e.message) || e); }
+};
 function messageActions(ref, m) {
   const mine = m.from === me.uid;
   const q = (s) => esc(s);
