@@ -5532,6 +5532,73 @@ window.__dcFrancoText = dcFrancoText;
 let francoLast = null;
 window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-input'); if (!francoLast || !i) return false; i.value = francoLast.before; francoLast = null; return true; } catch (e) { return false; } };
 
+/* ٤هـ) تذكير المناسبات وأعياد الميلاد — عيد ميلادك من البروفايل + مناسبات محفوظة على الجهاز */
+function dcDaysTo(iso) {
+  try {
+    const p = String(iso || '').split('-');
+    if (p.length < 3) return null;
+    const now = new Date();
+    let d = new Date(now.getFullYear(), Number(p[1]) - 1, Number(p[2]));
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (d < today) d = new Date(now.getFullYear() + 1, Number(p[1]) - 1, Number(p[2]));
+    return Math.round((d - today) / 86400000);
+  } catch (e) { return null; }
+}
+window.__dcDaysTo = dcDaysTo;
+function openEventsReminders() {
+  const bd = (myProfile && myProfile.birthday) || '';
+  const bdLeft = bd ? dcDaysTo(bd) : null;
+  const list = DCget('dcEvents', []) || [];
+  const rows = list.map((e, i) => {
+    const left = dcDaysTo(e.d);
+    return '<div class="prof-row"><b>' + esc(String(e.t || '').slice(0, 30)) + '</b><span>' +
+      (left === null ? esc(String(e.d || '')) : (left === 0 ? 'النهاردة' : ('باقي ' + left + ' يوم'))) +
+      '</span><button type="button" class="btn ghost" data-ev-del="' + i + '">شيل</button></div>';
+  }).join('');
+  openModal('تذكير المناسبات وأعياد الميلاد',
+    '<p class="muted small">' + (bd ? ('عيد ميلادك: ' + esc(bd) + ' — ' + (bdLeft === 0 ? 'النهاردة' : ('باقي ' + bdLeft + ' يوم'))) : 'مفيش تاريخ ميلاد محفوظ في البروفايل.') + '</p>' +
+    '<label class="field"><span>المناسبة</span><input id="ev-title" maxlength="40" placeholder="مثال: عيد ميلاد ماما"></label>' +
+    '<label class="field"><span>التاريخ</span><input id="ev-date" type="date"></label>' +
+    '<div class="prof-card">' + (rows || '<div class="prof-row"><b>مفيش</b><span>لسه مفيش مناسبات محفوظة</span></div>') + '</div>',
+    'أضف', () => {
+      const t = String((document.getElementById('ev-title') || {}).value || '').trim().slice(0, 40);
+      const d = String((document.getElementById('ev-date') || {}).value || '');
+      if (!t || !d) { toast('اكتب اسم المناسبة والتاريخ'); return; }
+      const cur = DCget('dcEvents', []) || [];
+      cur.push({ t: t, d: d });
+      DCset('dcEvents', cur.slice(-50));
+      closeModal();
+      setTimeout(() => { try { openEventsReminders(); } catch (e) {} }, 150);
+    });
+  document.querySelectorAll('[data-ev-del]').forEach((b) => b.addEventListener('click', () => {
+    const cur = DCget('dcEvents', []) || [];
+    cur.splice(Number(b.getAttribute('data-ev-del')), 1);
+    DCset('dcEvents', cur);
+    closeModal();
+    setTimeout(() => { try { openEventsReminders(); } catch (e) {} }, 150);
+  }));
+}
+window.__dcEvents = () => DCget('dcEvents', []);
+
+/* ٤و) أدوات العمرة — خطوات بترتيبها وعلامة على اللي خلص */
+const UMRAH_STEPS = ['الإحرام والتلبية', 'الطواف سبعة أشواط', 'ركعتان خلف المقام', 'السعي بين الصفا والمروة', 'الحلق أو التقصير'];
+function openUmrahTools() {
+  const done = DCget('dcUmrah', {}) || {};
+  openModal('أدوات العمرة',
+    '<p class="muted small">خطوات العمرة بالترتيب — علّم على اللي خلصته، بيتحفظ على الجهاز.</p>' +
+    '<div class="prof-card">' + UMRAH_STEPS.map((s, i) =>
+      '<div class="prof-row"><b>' + (i + 1) + '. ' + esc(s) + '</b><button type="button" class="btn ghost" data-um="' + i + '">' + (done[i] ? '✓ خلصت' : 'علّم') + '</button></div>').join('') + '</div>',
+    'تمام', () => closeModal());
+  document.querySelectorAll('[data-um]').forEach((b) => b.addEventListener('click', () => {
+    const i = Number(b.getAttribute('data-um'));
+    const cur = DCget('dcUmrah', {}) || {};
+    cur[i] = !cur[i];
+    DCset('dcUmrah', cur);
+    b.textContent = cur[i] ? '✓ خلصت' : 'علّم';
+  }));
+}
+window.__dcUmrah = () => DCget('dcUmrah', {});
+
 /* ٤ج) نسخة ساعة ذكية — على شاشة صغيرة جدًا القايمة بتتضغط */
 function dchatApplyWatch() {
   const w = Math.min(window.innerWidth, window.innerHeight) <= 340;
@@ -14394,6 +14461,8 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'أرشفة الخاملة تلقائيًا', s: 'أكتر من ٣٠ يوم', go: () => tgAutoArchiveIdle(30) },
       { t: 'أذكار وأدعية', s: 'عدّاد لكل ذكر', go: () => openAzkar() },
       { t: 'كتابة عربية بالفرنكو', s: ux.franco ? 'مفعّلة — 7abiby بتتحول حبيبي' : 'مقفولة', go: () => { toggleUx('franco', 'كتابة الفرنكو'); tgRenderSettings(); } },
+      { t: 'تذكير المناسبات وأعياد الميلاد', s: (() => { const n = (DCget('dcEvents', []) || []).length; const bd = (myProfile && myProfile.birthday) || ''; return n ? (n + ' مناسبة محفوظة') : (bd ? ('عيد ميلادك ' + bd) : 'أضف مناسبة'); })(), go: () => openEventsReminders() },
+      { t: 'أدوات العمرة', s: (() => { const d = DCget('dcUmrah', {}) || {}; const n = Object.keys(d).filter((k) => d[k]).length; return n ? (n + ' من ' + UMRAH_STEPS.length + ' خطوة خلصت') : 'خطوات العمرة بالترتيب'; })(), go: () => openUmrahTools() },
       { t: 'نسخة ساعة ذكية', s: (Math.min(window.innerWidth, window.innerHeight) <= 340 ? 'شغالة على الشاشة دي' : 'بتشتغل لوحدها تحت ٣٤٠ بكسل'), go: () => modal('نسخة ساعة ذكية', '<p class="muted small">على الشاشات الصغيرة جدًا (٣٤٠ بكسل أو أقل) القايمة والرسايل بتتضغط لوحدها عشان تبان من غير تمرير أفقي.</p>') },
       { t: 'نسخة تابلت وسطح مكتب', s: (window.innerWidth >= 900 ? 'شغالة على الشاشة دي' : 'بتشتغل لوحدها فوق ٩٠٠ بكسل'), go: () => modal('نسخة تابلت وسطح مكتب', '<p class="muted small">على الشاشات العريضة (٩٠٠ بكسل وأكتر) قايمة المحادثات بتقف عند عرض مقروء وبتتوسّط لوحدها. مفيش إعداد تظبطه.</p>') },
       { t: 'شارات الإنجاز', s: badgeList().length + ' شارة', go: () => openBadges() },
