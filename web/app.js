@@ -8388,8 +8388,18 @@ $('#chat-more-btn').addEventListener('click', async () => {
     <button class="btn ghost" id="opt-export" type="button" style="margin-top:8px">تصدير المحادثة</button>
     <button class="btn ghost" id="opt-tag" type="button" style="margin-top:8px">التصنيف: ${tagLabel(((c.tag || {})[me.uid]) || '')}</button>
     <button class="btn ghost" id="opt-tone" type="button" style="margin-top:8px">نغمة المحادثة: ${TONE_LABELS[chatTone(id)] || TONE_LABELS.default}</button>
+    ${(channel && (c.owner === me.uid || (Array.isArray(c.admins) && c.admins.indexOf(me.uid) >= 0))) ? `<button class="btn ghost" id="opt-announce" type="button" style="margin-top:8px">${c.announceOnly ? 'إلغاء «قناة إعلان فقط»' : 'قناة إعلان فقط (الكتابة للمشرفين)'}</button>` : ''}
     <button class="btn ghost" id="opt-block" type="button" style="margin-top:8px;color:#fca5a5">${(activeChat && blockEntry(activeChat.peerUid)) ? 'فك الحظر' : 'حظر المستخدم'}</button>
   `, 'تمام', async () => { closeModal(); });
+  const _annBtn2 = document.getElementById('opt-announce');
+  if (_annBtn2) _annBtn2.addEventListener('click', async () => {
+    const next = !c.announceOnly;
+    try {
+      await updateDoc(doc(db, 'chats', id), { announceOnly: next });
+      toast(next ? 'القناة بقت إعلان فقط — الكتابة للمشرفين' : 'القناة بقت مفتوحة للكتابة');
+      closeModal();
+    } catch (e) { toast('التغيير ماحصلش — لصاحب القناة أو المشرفين بس'); }
+  });
   $('#opt-pin-msg').addEventListener('click', async () => {
     closeModal();
     const msgs = lastMessagesSnap ? lastMessagesSnap.docs.filter((d) => !d.data().deleted) : [];
