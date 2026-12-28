@@ -478,6 +478,18 @@ function fmtDay(ts) {
 }
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
+/* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
+function workHoursField() {
+  let w = {};
+  try { w = JSON.parse(localStorage.getItem('dcWorkHours') || 'null') || {}; } catch (e) {}
+  return '<label class="field"><span>ساعات العمل (الرد الآلي بيشتغل برّاها)</span>' +
+    '<div style="display:flex;gap:8px">' +
+    '<input id="work-from" type="time" value="' + esc(w.from || '') + '">' +
+    '<input id="work-to" type="time" value="' + esc(w.to || '') + '">' +
+    '</div></label>' +
+    '<p class="muted small">سيبتها فاضية = مفيش ساعات عمل، فالرد الآلي بيشتغل في أي وقت.</p>';
+}
+
 /* ---------- تجربة الاستخدام: مفاتيح صغيرة بتتخزن على الجهاز ---------- */
 const UX_DEFAULT = { bubble: '', focus: false, contrast: false, effects: true, spell: true, keys: true, hijri: false, font: '', senior: false, onehand: false, notyping: false, datasaver: false, nophone: false, resume: false, nolastseen: false, autoload: true, noticks: false, noavatar: false, fs: '', autotheme: false, wide: false, sortOld: false, sortMode: 'new', muteAll: false, reduceMotion: false, nosave: false, dataAlert: 0, franco: false };
 let ux = Object.assign({}, UX_DEFAULT, (() => { try { return JSON.parse(localStorage.getItem('dchat.ux') || '{}') || {}; } catch (e) { return {}; } })());
@@ -15241,17 +15253,6 @@ setInterval(tgDropEmptyBubbles, 1500);
 
   function modal(title, body, okLabel, onOk) {
     openModal(title, body, okLabel || 'تمام', onOk || (() => closeModal()));
-  }
-  /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
-  function workHoursField() {
-    let w = {};
-    try { w = JSON.parse(localStorage.getItem('dcWorkHours') || 'null') || {}; } catch (e) {}
-    return '<label class="field"><span>ساعات العمل (الرد الآلي بيشتغل برّاها)</span>' +
-      '<div style="display:flex;gap:8px">' +
-      '<input id="work-from" type="time" value="' + esc(w.from || '') + '">' +
-      '<input id="work-to" type="time" value="' + esc(w.to || '') + '">' +
-      '</div></label>' +
-      '<p class="muted small">سيبتها فاضية = مفيش ساعات عمل، فالرد الآلي بيشتغل في أي وقت.</p>';
   }
   function tgRenderSettings() {
     const list = document.getElementById('settings-list');
