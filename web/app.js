@@ -12678,6 +12678,11 @@ async function openChatCalendar() {
   const days = {};
   docs.forEach((d) => {
     const v = d.data(); if (!v) return;
+    /* نفس استثناءات القايمة: إعلان اللوحة · رسالة اختفت · رسالة اتشالت عندي —
+       من غير كده التقويم بيعدّ رسايل المستخدم مش شايفها في الشات. */
+    if (v.type === 'board') return;
+    if (v.expiresAt && v.expiresAt < Date.now()) return;
+    try { if (hiddenMsgs.has(d.id)) return; } catch (e) {}
     const t = (v.ts && v.ts.toMillis) ? v.ts.toMillis() : (Number(v.ts) || 0);
     if (!t) return;
     const k = dcDayKey(t);
