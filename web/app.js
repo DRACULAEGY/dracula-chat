@@ -14458,6 +14458,24 @@ messageActions = function (ref, m) {
     const mtRow = tgRow('info', _mtCur ? ('وسم الرسالة: ' + _mtCur) : 'وسم الرسالة');
     mtRow.onclick = () => { tgClosePanels(); openMsgTag(ref, m); };
     rows.push(mtRow);
+    /* تثبيت الرسالة دي في المحادثة (مثبتات محلية على الجهاز) */
+    const _pinId = (ref && ref.ref && ref.ref.id) || (ref && ref.id) || '';
+    const _pinChat = (activeChat && activeChat.id) || '';
+    const _pinned = _pinChat ? dcPinsOf(_pinChat).some((x) => dcPinId(x) === _pinId) : false;
+    const pinRow = tgRow('save', _pinned ? 'شيل تثبيت الرسالة' : 'تثبيت الرسالة في المحادثة');
+    pinRow.onclick = () => {
+      tgClosePanels();
+      if (!_pinChat || !_pinId) { toast('مش عارف الرسالة'); return; }
+      const key = 'dcPins:' + _pinChat;
+      const cur = dcPinsOf(_pinChat);
+      const i = cur.findIndex((x) => dcPinId(x) === _pinId);
+      if (i >= 0) cur.splice(i, 1);
+      else cur.push({ id: _pinId, text: String(m.text || m.type || 'رسالة').slice(0, 80) });
+      DCset(key, cur.slice(-20));
+      try { renderLocalPins(); } catch (e) {}
+      toast(i >= 0 ? 'اتشال التثبيت من المحادثة' : 'اتثبتت في المحادثة');
+    };
+    rows.push(pinRow);
   }
   if (false && ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || ''))))) {
     const altRow = tgRow('info', m.alt ? 'تعديل وصف الصورة' : 'وصف الصورة (Alt)');
