@@ -6320,11 +6320,54 @@ async function qvDelete(id) {
   await qvDel(id);
   qvSaveMeta(qvList().filter((x) => x.id !== id));
 }
+/* اقتطاع مقطع صوتي: بيقص أول N ثانية ويحفظ نسخة WAV مكان المقطع */
+function qvEncodeWav(buf) {
+  const ch = buf.numberOfChannels, len = buf.length, rate = buf.sampleRate;
+  const data = new DataView(new ArrayBuffer(44 + len * ch * 2));
+  const wr = (o, str) => { for (let i = 0; i < str.length; i++) data.setUint8(o + i, str.charCodeAt(i)); };
+  wr(0, 'RIFF'); data.setUint32(4, 36 + len * ch * 2, true); wr(8, 'WAVE'); wr(12, 'fmt ');
+  data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true);
+  data.setUint32(24, rate, true); data.setUint32(28, rate * ch * 2, true);
+  data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true); wr(36, 'data');
+  data.setUint32(40, len * ch * 2, true);
+  const chans = [];
+  for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+  let off = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < ch; c++) {
+      const s2 = Math.max(-1, Math.min(1, chans[c][i]));
+      data.setInt16(off, s2 < 0 ? s2 * 0x8000 : s2 * 0x7FFF, true);
+      off += 2;
+    }
+  }
+  return new Blob([data.buffer], { type: 'audio/wav' });
+}
+async function qvTrimTo(id, seconds) {
+  try {
+    const blob = await qvGetBlob(id);
+    if (!blob) return 'NOTFOUND';
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = await ac.decodeAudioData(await blob.arrayBuffer());
+    const want = Math.max(0.5, Number(seconds) || 1);
+    const frames = Math.min(buf.length, Math.round(want * buf.sampleRate));
+    const cut = ac.createBuffer(buf.numberOfChannels, frames, buf.sampleRate);
+    for (let c = 0; c < buf.numberOfChannels; c++) cut.copyToChannel(buf.getChannelData(c).slice(0, frames), c);
+    const out = qvEncodeWav(cut);
+    await qvPut(id, out);
+    const l = qvList().map((x) => (x.id === id ? { ...x, secs: Math.max(1, Math.round(frames / buf.sampleRate)), size: out.size } : x));
+    qvSaveMeta(l);
+    try { ac.close(); } catch (e) {}
+    return 'TRIMMED:' + Math.round(frames / buf.sampleRate);
+  } catch (e) { return 'ERR:' + ((e && e.message) || e); }
+}
+window.__dcQvTrim = qvTrimTo;
+
 function openQuickVoice() {
   const list = qvList();
   const rows = list.length
     ? list.map((x) => '<div class="prof-row"><b>' + x.secs + ' ثانية</b><span style="display:flex;gap:6px">' +
         '<button type="button" class="btn ghost qv-send" data-qv="' + esc(x.id) + '">ابعت</button>' +
+        '<button type="button" class="btn ghost qv-trim" data-qv="' + esc(x.id) + '">اقتطع لثانية</button>' +
         '<button type="button" class="btn ghost qv-del" data-qv="' + esc(x.id) + '">امسح</button></span></div>').join('')
     : '<p class="muted small">مفيش ردود محفوظة لسه — سجّل واحد.</p>';
   openModal('ردود صوتية سريعة',
@@ -6366,6 +6409,11 @@ function openQuickVoice() {
     const r = await qvSend(b.getAttribute('data-qv'));
     toast(r === 'SENT' ? 'اتبعت' : 'مابعتش');
     if (r === 'SENT') closeModal();
+  }));
+  document.querySelectorAll('.qv-trim').forEach((b) => b.addEventListener('click', async () => {
+    const r = await qvTrimTo(b.getAttribute('data-qv'), 1);
+    toast(String(r).indexOf('TRIMMED') === 0 ? 'اتقطع لثانية' : 'الاقتطاع ماحصلش');
+    closeModal(); openQuickVoice();
   }));
   document.querySelectorAll('.qv-del').forEach((b) => b.addEventListener('click', async () => {
     await qvDelete(b.getAttribute('data-qv'));
