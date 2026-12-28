@@ -14360,7 +14360,9 @@ async function jumpToDate(ms) {
     } catch (e) {}
   }
   if (!docs.length) return toast('مفيش رسايل في المحادثة دي');
-  const hit = docs.find((d) => msgMsOf(d.data()) >= ms);
+  /* dcHistory بترجع تنازلي (الأحدث الأول) — القفز محتاج تصاعدي، وإلا بيلاقي الأحدث على طول */
+  const asc = docs.slice().reverse();
+  const hit = asc.find((d) => msgMsOf(d.data()) >= ms);
   if (!hit) {
     const _oldest = msgMsOf(docs[docs.length - 1].data());
     /* لو اليوم أقدم من اللي حمّلناه، نقول السقف بدل ما نقول مفيش رسايل */
@@ -14372,10 +14374,10 @@ async function jumpToDate(ms) {
     /* نضمّ التاريخ للعرض نفسه (olderDocs) بدل زيادة msgPage — الزيادة لوحدها مش بتجيب رسايل */
     try {
       /* نافذة ٣٠٠ حوالين اليوم المطلوب بس — دفع التاريخ كله في العرض بيعيد رسم آلاف العقد مع كل رسالة */
-      const idx = docs.findIndex((d) => d.id === hit.id);
-      const win = docs.slice(Math.max(0, idx - 60), Math.min(docs.length, idx + 240));
+      const idx = asc.findIndex((d) => d.id === hit.id);
+      const win = asc.slice(Math.max(0, idx - 60), Math.min(asc.length, idx + 240));
       const liveIds = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id));
-      const older = win.filter((d) => !liveIds.has(d.id)).slice().reverse();
+      const older = win.filter((d) => !liveIds.has(d.id));
       const _seen2 = new Set(olderDocs.map((d) => d.id));
       const _rest2 = olderDocs.filter((d) => !_seen2.has(d.id));
       const _keep2 = Math.max(0, 700 - older.length);
