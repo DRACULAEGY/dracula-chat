@@ -14363,8 +14363,8 @@ async function jumpToDate(ms) {
   /* اليوم أقدم من اللي حمّلناه: نقول السقف بدل ما نهبط على أقدم رسالة ونعدّيها كأنها أول اليوم */
   const _oldest = msgMsOf(docs[docs.length - 1].data());
   if (capped && ms < _oldest) return toast('اليوم ده أقدم من آخر ٥٠٠٠ رسالة — السقف ٥٠٠٠');
-  /* dcHistory بترجع تنازلي (الأحدث الأول) — القفز محتاج تصاعدي، وإلا بيلاقي الأحدث على طول */
-  const asc = docs.slice().reverse();
+  /* الترتيب مش مضمون: dcHistory تنازلي، وقايمة الشات الصغير بتيجي من الـsnapshot — بنرتّب بالوقت في الحالتين */
+  const asc = docs.slice().sort((a, b) => msgMsOf(a.data()) - msgMsOf(b.data()));
   const hit = asc.find((d) => msgMsOf(d.data()) >= ms);
   if (!hit) return toast('مفيش رسايل في اليوم ده');
   const go = () => { try { jumpToMessage(hit.id); } catch (e) {} };
