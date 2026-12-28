@@ -2039,3 +2039,20 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
 .list-filter{display:flex;gap:8px;padding:6px 12px 2px;overflow-x:auto}
 .list-filter button{border:1px solid var(--line,#22304a);background:transparent;color:inherit;font:inherit;font-size:13px;padding:5px 12px;border-radius:14px;white-space:nowrap;cursor:pointer}
 .list-filter button.on{background:var(--accent,#4f8ef7);border-color:var(--accent,#4f8ef7);color:#fff}
+
+/* نسخة تابلت/سطح مكتب: عمودين حقيقيين — القايمة ثابتة على الشمال والمحادثة تاخد الباقي.
+   بيغطي القاعدة القديمة اللي كانت بتوسّط العمودين وبتطلع القايمة بره الشاشة عند ٧٦٨px. */
+@media (min-width:768px){
+  body[data-screen="#screen-chat"] #screen-home{
+    display:flex !important; left:0 !important; right:auto !important; width:380px !important;
+    transform:none !important; margin:0 !important;
+    border-inline-end:1px solid var(--line); box-shadow:none !important;
+  }
+  body[data-screen="#screen-chat"] #screen-chat{
+    left:380px !important; right:0 !important; width:auto !important;
+    transform:none !important; margin:0 !important;
+    border-inline-start:1px solid var(--line); box-shadow:none !important;
+  }
+  body[data-screen="#screen-chat"] #back-btn{display:none}
+  body[data-screen="#screen-chat"] #chat-list{max-width:none;margin:0}
+}
