@@ -588,6 +588,8 @@ function resumeLastChat() {
   __resumedOnce = true;
   try { if (typeof openChatById === 'function') openChatById(id); else openChat(id); } catch (e) {}
 }
+window.__dcResumeState = () => { let act = null; try { act = appActive(); } catch (e) {} let last = ''; try { last = localStorage.getItem('dchat.lastChat') || ''; } catch (e) {} return JSON.stringify({ once: __resumedOnce, resume: !!ux.resume, last: last, active: act }); };
+window.__dcResumeNow = () => { try { resumeLastChat(); return true; } catch (e) { return false; } };
 setInterval(() => {
   if (!appActive()) return;
   if (__resumedOnce || !ux.resume) return;
