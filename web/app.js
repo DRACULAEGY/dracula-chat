@@ -6921,7 +6921,9 @@ function openChatById(id) {
   const c = (allChats || []).find((x) => x && x.id === id);
   if (!c) { setTab('chats'); return; }
   const isGroup = c.type === 'group';
-  const peerUid = isGroup ? null : (c.members || []).find((u) => u !== me.uid);
+  /* المحادثة الذاتية أعضاؤها [أنا] — لازم peerUid يبقى أنا، زي ما الصف في القايمة بيعمل */
+  const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
+  const peerUid = isGroup ? null : (solo ? me.uid : (c.members || []).find((u) => u !== me.uid));
   openChat(c.id, peerUid, c.label || c.name || 'المحادثة', isGroup ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null);
 }
 function fireReminder(it) {
