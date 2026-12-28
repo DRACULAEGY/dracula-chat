@@ -6211,6 +6211,84 @@ function openThemeStore() {
 }
 window.__dcThemeStore = openThemeStore;
 
+/* ردود صوتية سريعة: تسجيل قصير بيتحفظ على الجهاز، وضغطة واحدة بتبعته في المحادثة المفتوحة */
+function qvList() { try { return JSON.parse(localStorage.getItem('dcQuickVoice') || '[]') || []; } catch (e) { return []; } }
+function qvSave(l) { try { localStorage.setItem('dcQuickVoice', JSON.stringify((l || []).slice(-6))); } catch (e) {} }
+let qvRec = null, qvChunks = [], qvT0 = 0;
+async function qvStart() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    qvRec = new MediaRecorder(stream); qvChunks = []; qvT0 = Date.now();
+    qvRec.ondataavailable = (e) => { if (e.data && e.data.size) qvChunks.push(e.data); };
+    qvRec.start();
+    return 'OK';
+  } catch (e) { return 'ERR:' + ((e && e.name) || e); }
+}
+function qvStop() {
+  return new Promise((resolve) => {
+    if (!qvRec) return resolve('NOREC');
+    qvRec.onstop = () => {
+      try { qvRec.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
+      const blob = new Blob(qvChunks, { type: (qvChunks[0] && qvChunks[0].type) || 'audio/webm' });
+      const fr = new FileReader();
+      fr.onload = () => {
+        const l = qvList();
+        l.push({ id: 'qv' + Date.now(), data: String(fr.result), secs: Math.max(1, Math.round((Date.now() - qvT0) / 1000)) });
+        qvSave(l); qvRec = null;
+        resolve('SAVED:' + l.length);
+      };
+      fr.readAsDataURL(blob);
+    };
+    try { qvRec.stop(); } catch (e) { resolve('ERR'); }
+  });
+}
+async function qvSend(id) {
+  const it = qvList().find((x) => x.id === id);
+  if (!it) return 'NOTFOUND';
+  try {
+    const blob = await (await fetch(it.data)).blob();
+    await sendVoice(blob);
+    return 'SENT';
+  } catch (e) { return 'ERR:' + ((e && e.message) || e); }
+}
+function openQuickVoice() {
+  const list = qvList();
+  const rows = list.length
+    ? list.map((x) => '<div class="prof-row"><b>' + x.secs + ' ثانية</b><span style="display:flex;gap:6px">' +
+        '<button type="button" class="btn ghost qv-send" data-qv="' + esc(x.id) + '">ابعت</button>' +
+        '<button type="button" class="btn ghost qv-del" data-qv="' + esc(x.id) + '">امسح</button></span></div>').join('')
+    : '<p class="muted small">مفيش ردود محفوظة لسه — سجّل واحد.</p>';
+  openModal('ردود صوتية سريعة',
+    '<p class="muted small" style="margin-top:0">سجّل رد قصير مرة، وبعدها ضغطة واحدة تبعته في أي محادثة مفتوحة.</p>' +
+    '<button type="button" class="btn ghost" id="qv-rec">سجّل رد سريع</button>' +
+    '<div id="qv-state" class="muted small" style="margin-top:8px"></div>' + rows, 'تمام', () => closeModal());
+  const st = document.getElementById('qv-state');
+  const rec = document.getElementById('qv-rec');
+  if (rec) rec.addEventListener('click', async () => {
+    if (qvRec) return;
+    const r = await qvStart();
+    if (st) st.textContent = (r === 'OK') ? 'بيسجّل… دوس تاني لما تخلص' : ('الميكروفون مش متاح (' + r + ')');
+    if (r === 'OK') rec.textContent = 'وقّف واحفظ';
+    else return;
+    const stop = async () => {
+      const res = await qvStop();
+      if (st) st.textContent = (String(res).indexOf('SAVED') === 0) ? 'اتحفظ الرد' : 'التسجيل ماحصلش';
+      closeModal(); openQuickVoice();
+    };
+    rec.onclick = stop;
+  });
+  document.querySelectorAll('.qv-send').forEach((b) => b.addEventListener('click', async () => {
+    const r = await qvSend(b.getAttribute('data-qv'));
+    toast(r === 'SENT' ? 'اتبعت' : 'مابعتش');
+    if (r === 'SENT') closeModal();
+  }));
+  document.querySelectorAll('.qv-del').forEach((b) => b.addEventListener('click', () => {
+    qvSave(qvList().filter((x) => x.id !== b.getAttribute('data-qv')));
+    closeModal(); openQuickVoice();
+  }));
+}
+window.__dcQuickVoice = { open: openQuickVoice, start: qvStart, stop: qvStop, send: qvSend, list: qvList };
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -14818,6 +14896,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
+      { t: 'ردود صوتية سريعة', s: (qvList().length ? (qvList().length + ' رد محفوظ') : 'سجّل رد قصير وابعته بضغطة'), go: () => openQuickVoice() },
       { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
       { t: 'محرر ثيمات', s: (() => { const a = (uiPrefs && uiPrefs.accent) || ''; return a ? ('اللون ' + a) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
       { t: 'سجل إخفاء المحادثات', s: (() => { const n = dcHiddenLog().length; return n ? (n + ' محادثة اتخفت من هنا') : 'مفيش محادثات مخفية'; })(), go: () => dchatAdminLog() },
