@@ -9251,8 +9251,21 @@ $('#loc-btn').addEventListener('click', () => {
 });
 
 /* voice messages: hold the mic to record, tap again to send */
-$('#mic-btn').addEventListener('click', async () => {
+/* وضع ووكي توكي: اضغط واتكلم، سيب تبعتها — نفس مسار التسجيل والإرسال، من غير خطوة تأكيد */
+function walkieMode() { try { return localStorage.getItem('dcWalkie') === '1'; } catch (e) { return false; } }
+function toggleWalkie() {
+  const on = !walkieMode();
+  try { localStorage.setItem('dcWalkie', on ? '1' : '0'); } catch (e) {}
+  const b = document.getElementById('mic-btn');
+  if (b) b.classList.toggle('walkie', on);
+  toast(on ? 'ووكي توكي شغال — اضغط واتكلم وسيب تبعتها' : 'ووكي توكي اتقفل');
+}
+window.__dcWalkie = () => walkieMode();
+$('#mic-btn').addEventListener('click', async (ev) => {
   if (!activeChat) return;
+  /* في وضع ووكي توكي الضغط والسيب هما اللي بيشغّلوا التسجيل — الكليك العادي بيتجاهل */
+  const self = ev && ev.currentTarget;
+  if (walkieMode() && !(self && self.__dcW)) return;
   if (recorder && recorder.state === 'recording') {
     recorder.stop();
     return;
@@ -9280,6 +9293,25 @@ $('#mic-btn').addEventListener('click', async () => {
     toast('محتاج إذن المايك');
   }
 });
+(function wireWalkie() {
+  const b = document.getElementById('mic-btn');
+  if (!b) return;
+  const fire = () => { b.__dcW = true; try { b.click(); } finally { b.__dcW = false; } };
+  const start = () => {
+    if (!walkieMode() || !activeChat) return;
+    if (recorder && recorder.state === 'recording') return;
+    fire();
+  };
+  const stop = () => {
+    if (!walkieMode()) return;
+    if (recorder && recorder.state === 'recording') fire();
+  };
+  b.addEventListener('pointerdown', (ev) => { if (!walkieMode()) return; ev.preventDefault(); start(); });
+  b.addEventListener('pointerup', (ev) => { if (!walkieMode()) return; ev.preventDefault(); stop(); });
+  b.addEventListener('pointercancel', () => stop());
+  b.addEventListener('pointerleave', () => stop());
+  if (walkieMode()) b.classList.add('walkie');
+})();
 
 
 /* One push per recipient, sent by the sender's own client. The worker verifies the ID token,
@@ -12032,6 +12064,7 @@ function chatMenuAct(act) {
     return;
   }
   if (act === 'smart-search') { dchatSmartSearch(); return; }
+  if (act === 'walkie') { toggleWalkie(); return; }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
