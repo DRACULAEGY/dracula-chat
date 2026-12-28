@@ -481,11 +481,17 @@ const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
 /* وسوم الرسايل: وسم شخصي على رسالة — على مستند المستخدم (users/{uid}.msgTags.<chatId>.<msgId>) وlocalStorage fallback */
 let _dcMsgTagsLocal = null;   /* كاش: بنقرا localStorage مرة واحدة بدل parse لكل رسالة في كل رندر */
+let _dcMsgTagParses = 0;      /* عدّاد للقياس: كام مرة عملنا parse فعليًا */
 function msgTagsLocal() {
   if (_dcMsgTagsLocal) return _dcMsgTagsLocal;
+  _dcMsgTagParses++;
   try { _dcMsgTagsLocal = JSON.parse(localStorage.getItem('dcMsgTags') || '{}') || {}; } catch (e) { _dcMsgTagsLocal = {}; }
   return _dcMsgTagsLocal;
 }
+try {
+  window.__msgTagParses = () => _dcMsgTagParses;
+  window.__msgTagResetCache = () => { _dcMsgTagsLocal = null; };
+} catch (e) {}
 function msgTagGet(cid, mid) {
   if (!cid || !mid) return '';
   const p = (typeof myProfile !== 'undefined' && myProfile && myProfile.msgTags && myProfile.msgTags[cid] && myProfile.msgTags[cid][mid]) || '';
