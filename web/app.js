@@ -6185,6 +6185,32 @@ function dchatSmartSearch() {
 }
 window.__dcSemSearchOpen = () => dchatSmartSearch();
 
+/* متجر ثيمات محلي: باليتات جاهزة بتتطبق على نفس مسار اللون الوحيد (accent + theme) */
+const THEME_STORE = [
+  { id: 'sky', name: 'سماوي', accent: '#38bdf8', theme: 'dark' },
+  { id: 'grape', name: 'عنبي', accent: '#a78bfa', theme: 'dark' },
+  { id: 'mint', name: 'نعناعي', accent: '#34d399', theme: 'dark' },
+  { id: 'sun', name: 'شمسي', accent: '#f59e0b', theme: 'light' },
+  { id: 'rose', name: 'وردي', accent: '#f472b6', theme: 'dark' },
+  { id: 'mono', name: 'رمادي هادي', accent: '#94a3b8', theme: 'amoled' },
+];
+function openThemeStore() {
+  const cur = (uiPrefs && uiPrefs.accent) || '';
+  const rows = THEME_STORE.map((t) => '<button type="button" class="btn ghost th-store-row" data-th="' + t.id + '" style="display:flex;align-items:center;gap:10px;width:100%;margin-top:8px">' +
+    '<span style="width:18px;height:18px;border-radius:50%;background:' + t.accent + ';display:inline-block"></span>' +
+    '<b>' + esc(t.name) + '</b>' + (cur.toLowerCase() === t.accent ? ' <span class="muted small">مختار</span>' : '') + '</button>').join('');
+  openModal('متجر الثيمات', '<p class="muted small" style="margin-top:0">باليتات جاهزة — بتتطبق على كل الواجهة وبتفضل معاك.</p>' + rows, 'تمام', () => closeModal());
+  document.querySelectorAll('.th-store-row').forEach((b) => b.addEventListener('click', () => {
+    const t = THEME_STORE.find((x) => x.id === b.getAttribute('data-th'));
+    if (!t) return;
+    setUiPref('accent', t.accent);
+    setUiPref('theme', t.theme);
+    closeModal();
+    toast('اتطبق ثيم ' + t.name);
+  }));
+}
+window.__dcThemeStore = openThemeStore;
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -14792,6 +14818,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
+      { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
       { t: 'محرر ثيمات', s: (() => { const a = (uiPrefs && uiPrefs.accent) || ''; return a ? ('اللون ' + a) : 'اللون الافتراضي'; })(), go: () => dchatThemeEditor() },
       { t: 'سجل إخفاء المحادثات', s: (() => { const n = dcHiddenLog().length; return n ? (n + ' محادثة اتخفت من هنا') : 'مفيش محادثات مخفية'; })(), go: () => dchatAdminLog() },
       { t: 'ستوري لأشخاص مختارين', s: (() => { const a = DCget('dcStoryAudience', null); return Array.isArray(a) && a.length ? (a.length + ' شخص بس') : 'للكل'; })(), go: () => dchatStoryAudience() },
