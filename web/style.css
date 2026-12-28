@@ -2042,7 +2042,7 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
 
 /* نسخة تابلت/سطح مكتب: عمودين حقيقيين — القايمة ثابتة على الشمال والمحادثة تاخد الباقي.
    بيغطي القاعدة القديمة اللي كانت بتوسّط العمودين وبتطلع القايمة بره الشاشة عند ٧٦٨px. */
-@media (min-width:768px){
+@media (min-width:768px) and (min-height:600px){
   body[data-screen="#screen-chat"] #screen-home{
     display:flex !important; left:0 !important; right:auto !important; width:380px !important;
     transform:none !important; margin:0 !important;
