@@ -9828,6 +9828,8 @@ function openMediaViewer(src, kind, name, opts) {
     '<div class="mv-bar">' +
       '<button class="mv-b" data-a="rot" type="button">تدوير</button>' +
       '<button class="mv-b" data-a="edit" type="button">تعديل</button>' +
+      '<button class="mv-b" data-a="flip" type="button">قلب</button>' +
+      '<button class="mv-b" data-a="crop" type="button">قص مربّع</button>' +
       '<button class="mv-b" data-a="dl" type="button">تنزيل</button>' +
     '</div>' +
     '<div class="mv-edit" hidden><label>سطوع <input id="mv-bright" type="range" min="50" max="150" value="100"></label>' +
@@ -9836,7 +9838,7 @@ function openMediaViewer(src, kind, name, opts) {
   document.body.appendChild(ov);
   /* وسائط تُفتح مرة واحدة: مفيش تنزيل ولا تعديل — العرض بس. */
   if (opts && opts.once) { const bar = ov.querySelector('.mv-bar'); if (bar) bar.hidden = true; }
-  let angle = 0, zoom = 1, panX = 0, panY = 0;
+  let angle = 0, zoom = 1, panX = 0, panY = 0, flipX = false, cropSq = false;
   const body = ov.querySelector('.mv-body');
   const nameEl = ov.querySelector('.mv-name');
   const countEl = ov.querySelector('.mv-count');
@@ -9883,6 +9885,8 @@ function openMediaViewer(src, kind, name, opts) {
   ov.querySelectorAll('.mv-b').forEach((b) => b.addEventListener('click', async () => {
     const a = b.getAttribute('data-a');
     if (a === 'rot') { angle = (angle + 90) % 360; applyFilter(); return; }
+    if (a === 'flip') { flipX = !flipX; applyFilter(); toast(flipX ? 'اتقلبت' : 'رجعت زي ما كانت'); return; }
+    if (a === 'crop') { cropSq = !cropSq; try { body.querySelector('.mv-img')?.classList.toggle('mv-sq', cropSq); } catch (e) {} toast(cropSq ? 'قص مربّع' : 'قص اتشال'); return; }
     if (a === 'edit') { const box = ov.querySelector('.mv-edit'); box.hidden = !box.hidden; return; }
     if (a === 'dl') {
       const link = document.createElement('a');
@@ -9897,12 +9901,16 @@ function openMediaViewer(src, kind, name, opts) {
       const cv = document.createElement('canvas');
       const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
       const rot = angle % 180 !== 0;
-      cv.width = rot ? h : w; cv.height = rot ? w : h;
+      const bw = rot ? h : w, bh = rot ? w : h;
+      /* القص المربّع: أقصر ضلع هو اللي بيحدد المقاس النهائي */
+      cv.width = cropSq ? Math.min(bw, bh) : bw;
+      cv.height = cropSq ? Math.min(bw, bh) : bh;
       const ctx = cv.getContext('2d');
       const b2 = document.getElementById('mv-bright'), c2 = document.getElementById('mv-contrast');
       ctx.filter = 'brightness(' + (b2 ? b2.value / 100 : 1) + ') contrast(' + (c2 ? c2.value / 100 : 1) + ')';
       ctx.translate(cv.width / 2, cv.height / 2);
       ctx.rotate(angle * Math.PI / 180);
+      if (flipX) ctx.scale(-1, 1);
       ctx.drawImage(img, -w / 2, -h / 2);
       const out = cv.toDataURL('image/png');
       const link = document.createElement('a');
