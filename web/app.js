@@ -5579,14 +5579,21 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
      عشان أي سحب عابر مايودّيش المستخدم لمحادثة تانية ويضيّع مكانه. */
   const el3 = document.getElementById('messages');
   if (!el3) return;
-  let sx = 0, sy = 0, t0 = 0, ok = false;
+  let sx = 0, sy = 0, t0 = 0, ok = false, fromMsg = false, maxDy = 0;
   el3.addEventListener('touchstart', (ev) => {
     const t = ev.touches && ev.touches[0];
     if (!t) { ok = false; return; }
     const tg = ev.target;
-    const empty = tg === el3 || (tg && tg.id === 'messages-inner') || (tg && tg.classList && tg.classList.contains('day-sep'));
-    ok = !!empty && !(tg && tg.closest && tg.closest('.msg, .composer, .msg-actions'));
-    sx = t.clientX; sy = t.clientY; t0 = Date.now();
+    /* الهيدر والكومبوزر والبانلات بره اللعبة تمامًا — التنقل من جوه الرسايل بس */
+    ok = !(tg && tg.closest && tg.closest('.composer, .sheet, .msg-actions, #screen-chat > header, button, input, textarea, video'));
+    fromMsg = !!(tg && tg.closest && tg.closest('.msg'));
+    sx = t.clientX; sy = t.clientY; t0 = Date.now(); maxDy = 0;
+  }, { passive: true });
+  el3.addEventListener('touchmove', (ev) => {
+    const t = ev.touches && ev.touches[0];
+    if (!t || !ok) return;
+    const d = Math.abs(t.clientY - sy);
+    if (d > maxDy) maxDy = d;
   }, { passive: true });
   el3.addEventListener('touchend', (ev) => {
     if (!ok || !activeChat) return;
@@ -5594,7 +5601,10 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
     if (!t) return;
     if (Date.now() - t0 > 700) return;
     const dx = t.clientX - sx, dy = t.clientY - sy;
-    if (Math.abs(dx) < 120 || Math.abs(dy) > 60) return;
+    /* على الرسالة: أي سحب رأسي (أكتر من ٣٠ بكسل) يلغي التنقل ويسيب سحب «الرد» شغال */
+    if (fromMsg && Math.max(maxDy, Math.abs(dy)) > 30) return;
+    /* التنقل محتاج حركة أفقية واضحة: ١٢٠ بكسل على الأقل، وضعفين ونص الحركة الرأسية */
+    if (Math.abs(dx) < 120 || Math.abs(dx) < 2.5 * Math.abs(dy)) return;
     const list = (allChats || []).filter((c) => c && c.id);
     const i = list.findIndex((c) => c.id === activeChat.id);
     if (i < 0) return;
