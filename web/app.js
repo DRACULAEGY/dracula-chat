@@ -2094,12 +2094,12 @@ async function loadMoreChats() {
   if (!chatsPageDoc) return;
   try {
     const snap = await getDocs(chatsOrderedOk
-      ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), startAfter(chatsPageDoc), limit(50))
+      ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), startAfter(chatsPageDoc), limit(100))
       : query(collection(db, 'chats'), where('members', 'array-contains', me.uid), startAfter(chatsPageDoc), limit(150)));
     const have = new Set((allChats || []).map((c) => c.id));
     snap.docs.forEach((d) => { if (!have.has(d.id)) extraChats.push({ id: d.id, ...d.data() }); });
     if (snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
-    chatsHasMore = snap.docs.length >= (chatsOrderedOk ? 50 : 150);
+    chatsHasMore = snap.docs.length >= (chatsOrderedOk ? 100 : 150);
     allChats = (allChats || []).concat(extraChats.filter((c) => !have.has(c.id)));
     try { renderChats(); } catch (e) {}
     toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
@@ -2113,7 +2113,7 @@ function watchChats() {
   /* الترتيب على السيرفر بيجيب الأحدث فعلاً. لو الـcomposite index مش موجود، فايرستور بيرفض
      وبنرجع تلقائيًا للاستعلام القديم (بدون ترتيب) عشان القايمة ماتفضلش فاضية. */
   const q = chatsOrderedOk
-    ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), limit(50))
+    ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), limit(100))
     : query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
   chatsUnsub = listen(q, (snap) => {
     chatsLoaded = true;
@@ -2125,7 +2125,7 @@ function watchChats() {
     } catch (e) {}
     /* الترقيم ثابت على مستند مستقل: أي snapshot جديد مابيرجّعش المؤشر لورا */
     if (!chatsPageDoc && snap.docs.length) chatsPageDoc = snap.docs[snap.docs.length - 1];
-    chatsHasMore = snap.docs.length >= 50 || extraChats.length > 0;
+    chatsHasMore = snap.docs.length >= 100 || extraChats.length > 0;
     const firstPage = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const seen = new Set(firstPage.map((c) => c.id));
     allChats = firstPage.concat((extraChats || []).filter((c) => c && !seen.has(c.id)));
@@ -2147,6 +2147,10 @@ function watchChats() {
     allChats.sort((a, b) => {
       const pa = (a.pinned || {})[me.uid] ? 1 : 0, pb = (b.pinned || {})[me.uid] ? 1 : 0;
       if (pa !== pb) return pb - pa;
+      /* الفردية قبل الجروبات في الصفحة الأولى — الجروبات ليها بلوكها، فمش بتدفن المحادثات الفردية */
+      const ga = (a.type === 'group' || (a.members || []).length > 2) ? 1 : 0;
+      const gb = (b.type === 'group' || (b.members || []).length > 2) ? 1 : 0;
+      if (ga !== gb) return ga - gb;
       return (b.lastAt?.seconds || 0) - (a.lastAt?.seconds || 0);
     });
     renderChats();
@@ -2156,6 +2160,21 @@ function watchChats() {
   }, (err) => { console.error(err); toast('مش قادر يجيب المحادثات'); });
 }
 
+let listFilter = 'all';   /* الكل / فردية / جروبات — بيفلتر المحمّل بس */
+function paintListFilter() {
+  document.querySelectorAll('#list-filter [data-lf]').forEach((b) => b.classList.toggle('on', b.dataset.lf === listFilter));
+}
+try {
+  document.getElementById('list-filter')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lf]');
+    if (!b) return;
+    listFilter = b.dataset.lf;
+    paintListFilter();
+    try { renderChats(); } catch (err) {}
+    try { window.__paintGroupsBlock?.(); } catch (err) {}
+  });
+  paintListFilter();
+} catch (e) {}
 let chatTagFilter = 'all';
 function renderTagChips() {
   const host = $('#tag-chips');
@@ -2181,6 +2200,7 @@ function chatHasMedia(c) {
 function homeGroups() {
   if (!me || archivedView) return [];
   const queryText = ($('#search-input')?.value || '').trim().toLocaleLowerCase('ar');
+  if (listFilter === 'dm') return [];
   return (allChats || []).filter(c => !c.channel && (c.type === 'group' || (c.members || []).length > 2) && !c.archived?.[me.uid] && chatIsVisible(c))
     .filter(c => !queryText || ((c.name || c.title || '') + ' ' + (c.lastMessage || '')).toLocaleLowerCase('ar').includes(queryText));
 }
@@ -2198,6 +2218,7 @@ async function renderChats() {
   let shown = 0;
   for (const c of chatOrder()) {
    try {
+    if (listFilter === 'groups') continue;   /* الفلتر على «جروبات»: القايمة الفردية فاضية */
     const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
     const isGroup = c.type === 'group';
     if (childBlocks(c)) continue;   /* وضع الأطفال: الجروبات والقنوات مش بتظهر */

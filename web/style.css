@@ -2034,3 +2034,8 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
 .cam-filters[hidden]{display:none}
 .cam-f{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);color:#e2e8f0;padding:6px 10px;border-radius:999px;font-size:12px}
 .cam-f.on{background:#38bdf8;color:#06121f;border-color:#38bdf8}
+
+/* فلتر سريع فوق قايمة المحادثات: الكل / فردية / جروبات — بيفلتر المحمّل، مفيش استعلام جديد */
+.list-filter{display:flex;gap:8px;padding:6px 12px 2px;overflow-x:auto}
+.list-filter button{border:1px solid var(--line,#22304a);background:transparent;color:inherit;font:inherit;font-size:13px;padding:5px 12px;border-radius:14px;white-space:nowrap;cursor:pointer}
+.list-filter button.on{background:var(--accent,#4f8ef7);border-color:var(--accent,#4f8ef7);color:#fff}
