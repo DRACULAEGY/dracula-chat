@@ -96,6 +96,16 @@ service cloud.firestore {
                           && (request.resource.data.admins == resource.data.admins
                               || (resource.data.admins.hasAll(request.resource.data.admins)
                                   && request.resource.data.members.hasAll(request.resource.data.admins))))
+                      // (ب٣) أي عضو يقدر يخرج بنفسه (بس نفسه)
+                      || (resource.data.get('type', 'direct') == 'group'
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'admins'])
+                          && !(request.auth.uid in request.resource.data.members)
+                          && resource.data.members.hasAll(request.resource.data.members)
+                          && request.resource.data.members.size() == resource.data.members.size() - 1
+                          && request.resource.data.createdBy == resource.data.createdBy
+                          && (request.resource.data.admins == resource.data.admins
+                              || (resource.data.admins.hasAll(request.resource.data.admins)
+                                  && !(request.auth.uid in request.resource.data.admins))))
                       // (ب٢) المالك بس يرقّي أو ينزّل مشرف (من غير تغيير الأعضاء)
                       || (resource.data.get('type', 'direct') == 'group'
                           && request.auth.uid == resource.data.createdBy

@@ -2,7 +2,7 @@
 
 **المكان:** Firebase Console → Firestore → Rules. كل حاجة تحت بتتحط جوه `match /databases/{database}/documents { … }`، مفيش وصول عام ومفيش `allow read: if true` في أي سطر.
 
-**اتأكدت منه على إيموليتور فايرستور 1.19.8** (`/workspace/dc-rules/final.rules` + `test-final.py`): **٤٨ فحص، كلهم نجحوا**، مرتين. الفحص بيغطي: مسح الحساب · «تُفتح مرة واحدة» · وصف الصورة · قناة إعلان فقط · الناس القريبين · صلاحيات المشرفين · ترقية/تنزيل مشرف · إزالة عضو (أعضاء+مشرفين مع بعض) · عضو عادي.
+**اتأكدت منه على إيموليتور فايرستور 1.19.8** (`/workspace/dc-rules/final.rules` + `test-final.py`): **٥٣ فحص، كلهم نجحوا**، مرتين. الفحص بيغطي: مسح الحساب · «تُفتح مرة واحدة» · وصف الصورة · قناة إعلان فقط · الناس القريبين · صلاحيات المشرفين · ترقية/تنزيل مشرف · إزالة عضو (أعضاء+مشرفين مع بعض) · خروج عضو من نفسه · عضو عادي.
 
 **مهم:** نسخة `firestore.rules` اللي في الريبو مش مضمون إنها نسخة الكونسول الحالية بالحرف. عشان كده التعديلين اللي على قواعد **موجودة** مكتوبين «قديم ← جديد» — بدّل السطر بس ومتلمسش الباقي.
 
@@ -103,7 +103,6 @@
 ```
 **جديد** (وبعده لازم تكون دوال `permAdd`/`permRemove`/`permInfo` معرّفة فوق، جنب باقي الـfunctions):
 ```
-    function permAdd(c){return ('perms' in c && 'add' in c.perms && c.perms.add == 'owner') ? 'owner' : 'admins';}function permRemove(c){return ('perms' in c && 'remove' in c.perms && c.perms.remove == 'owner') ? 'owner' : 'admins';}function permInfo(c){return ('perms' in c && 'info' in c.perms && c.perms.info == 'owner') ? 'owner' : 'admins';}function inviteOpen(inv,cid){return inv.chatId==cid&&inv.revoked==false&&inv.expiresAt>request.time&&communityManager(get(chatPath(cid)).data,inv.createdBy);}function inviteCode(code){return code is string&&code.matches('^[0-9a-f]{32}$');}function oneJoined(before,after,uid){return!(uid in before.members)&&after.diff(before).affectedKeys().hasOnly(['members'])&&after.members==before.members.concat([uid]);}function approvedJoinWrite(cid){let before=resource.data;let after=request.resource.data;let n=after.members.size();let uid=after.members[n-1];let p=joinRequestPath(cid,uid);return communityManager(before,request.auth.uid)&&n==before.members.size()+1&&oneJoined(before,after,uid)&&get(p).data.status=='pending'&&getAfter(p).data.status=='accepted'&&getAfter(p).data.decidedBy==request.auth.uid;}match/communityInvites/{code}{allow get:if signedIn()&&(communityManager(get(chatPath(resource.data.chatId)).data,request.auth.uid)||inviteOpen(resource.data,resource.data.chatId));allow create:if signedIn()&&inviteCode(code)&&request.resource.data.keys().hasOnly(['chatId','name','channel','createdBy','expiresAt','revoked'])&&request.resource.data.createdBy==request.auth.uid&&request.resource.data.chatId is string&&request.resource.data.name is string&&request.resource.data.name.size()<=160&&request.resource.data.channel is bool&&request.resource.data.expiresAt is timestamp&&request.resource.data.expiresAt<=request.time+duration.value(8,'d')&&inviteOpen(request.resource.data,request.resource.data.chatId)&&request.resource.data.name==get(chatPath(request.resource.data.chatId)).data.get('name','')&&request.resource.data.channel==get(chatPath(request.resource.data.chatId)).data.get('channel',false);allow update:if signedIn()&&communityManager(get(chatPath(resource.data.chatId)).data,request.auth.uid)&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked'])&&request.resource.data.revoked==true;}match/chats/{cid}/joinRequests/{uid}{allow get:if signedIn()&&(request.auth.uid==uid||communityManager(get(chatPath(cid)).data,request.auth.uid));allow list:if signedIn()&&communityManager(get(chatPath(cid)).data,request.auth.uid);allow create:if signedIn()&&request.auth.uid==uid&&!(uid in get(chatPath(cid)).data.members)&&request.resource.data.keys().hasOnly(['invite','status','createdAt'])&&inviteCode(request.resource.data.invite)&&request.resource.data.status=='pending'&&request.resource.data.createdAt==request.time&&inviteOpen(get(joinInvitePath(request.resource.data.invite)).data,cid);allow update:if signedIn()&&communityManager(get(chatPath(cid)).data,request.auth.uid)&&resource.data.status=='pending'&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])&&request.resource.data.decidedBy==request.auth.uid&&request.resource.data.decidedAt==request.time&&(request.resource.data.status=='rejected'||(request.resource.data.status=='accepted'&&inviteOpen(get(joinInvitePath(resource.data.invite)).data,cid)&&oneJoined(get(chatPath(cid)).data,getAfter(chatPath(cid)).data,uid)));}match/chats/{cid}{allow update:if signedIn()&&approvedJoinWrite(cid);}
       allow update: if signedIn()
                     && request.auth.uid in resource.data.members
                     && (
@@ -123,6 +122,16 @@
                           && (request.resource.data.admins == resource.data.admins
                               || (resource.data.admins.hasAll(request.resource.data.admins)
                                   && request.resource.data.members.hasAll(request.resource.data.admins))))
+                      // (ب٣) أي عضو يقدر يخرج بنفسه (بس نفسه)
+                      || (resource.data.get('type', 'direct') == 'group'
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'admins'])
+                          && !(request.auth.uid in request.resource.data.members)
+                          && resource.data.members.hasAll(request.resource.data.members)
+                          && request.resource.data.members.size() == resource.data.members.size() - 1
+                          && request.resource.data.createdBy == resource.data.createdBy
+                          && (request.resource.data.admins == resource.data.admins
+                              || (resource.data.admins.hasAll(request.resource.data.admins)
+                                  && !(request.auth.uid in request.resource.data.admins))))
                       // (ب٢) المالك بس يرقّي أو ينزّل مشرف (من غير تغيير الأعضاء)
                       || (resource.data.get('type', 'direct') == 'group'
                           && request.auth.uid == resource.data.createdBy

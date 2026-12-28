@@ -71,10 +71,18 @@ T(patch('TEST_SEED','chats/g2', dict(**{'type':'group','members':[A,B,C],'admins
 T(upd(A,'chats/g2', {'admins':[A,C]}, ['admins']), 200, '٧ المالك يرقّي مشرف')
 T(upd(B,'chats/g2', {'admins':[A,B,C]}, ['admins']), 403, '٧ مشرف مايرقّيش مشرف')
 T(upd(A,'chats/g2', {'admins':[A]}, ['admins']), 200, '٧ المالك ينزّل مشرف')
-T(upd(C,'chats/g2', {'members':[A,B]}, ['members']), 403, '٧ عضو عادي مايشيلش عضو')
+T(upd(C,'chats/g2', {'members':[A,C]}, ['members']), 403, '٧ عضو عادي مايشيلش عضو تاني')
 T(upd(A,'chats/g2', {'members':[A,B],'admins':[A]}, ['members','admins']), 200, '٧ المالك يشيل عضو (أعضاء+مشرفين)')
 T(patch('TEST_SEED','chats/g3', dict(**{'type':'group','members':[A,B,C],'admins':[A,B],'createdBy':A,'name':'ج٣'})), 200, 'seed جروب ٣')
 T(upd(B,'chats/g3', {'members':[A,B],'admins':[A]}, ['members','admins']), 200, '٧ مشرف يشيل عضو (الافتراضي: المشرفين)')
 T(upd(B,'chats/g3', {'members':[A,B,C],'admins':[A,B]}, ['members','admins']), 403, '٧ مشرف مايضيفش مشرف في نفس الكتابة')
+
+
+# ٨) الخروج من الجروب: أي عضو يخرج نفسه، ومايشيلش غيره
+T(patch('TEST_SEED','chats/g4', dict(**{'type':'group','members':[A,B,C],'admins':[A],'createdBy':A,'name':'ج٤'})), 200, 'seed جروب ٤')
+T(upd(C,'chats/g4', {'members':[A,B],'admins':[A]}, ['members','admins']), 200, '٨ عضو عادي يخرج نفسه')
+T(patch('TEST_SEED','chats/g5', dict(**{'type':'group','members':[A,B,C],'admins':[A],'createdBy':A,'name':'ج٥'})), 200, 'seed جروب ٥')
+T(upd(C,'chats/g5', {'members':[A,C],'admins':[A]}, ['members','admins']), 403, '٨ عضو عادي مايشيلش عضو تاني')
+T(upd(C,'chats/g5', {'members':[A,C]}, ['members']), 403, '٨ عضو عادي مايشيلش عضو تاني (من غير مشرفين)')
 
 print('RESULT:', 'ALL PASS' if ok else 'FAILED', flush=True)
