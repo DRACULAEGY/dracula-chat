@@ -5687,7 +5687,12 @@ function dcApplyLocalAlts() {
       const a = dcAltGet(cid, mid);
       if (!a) return;
       const im = n.querySelector('img');
-      if (im) im.alt = a;
+      if (im) { im.alt = a; }
+      else {
+        /* الصورة ممكن تترندر كخلفية مش <img> — بنحط الوصف على العنصر نفسه */
+        const box2 = n.querySelector('.photo, .img-wrap, .msg-media, .media, [style*="background-image"]');
+        if (box2) { box2.setAttribute('role', 'img'); box2.setAttribute('aria-label', a); }
+      }
     });
   } catch (e) {}
 }
