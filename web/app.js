@@ -5330,8 +5330,30 @@ function openPerChatSettings() {
       save({ mute: !!(m && m.checked), accent: String((a && a.value) || '').trim() });
     });
 }
-function openSmartAlbums() {
-  const al = smartAlbums();
+async function openSmartAlbums() {
+  let al = smartAlbums();
+  if (!al.length) {
+    /* مفيش رسايل محمّلة (اتفتح من الإعدادات): نجيب رسايل آخر محادثة قبل ما نقول «مفيش» */
+    try {
+      const _last = DCget('dcLastChat', null);
+      const cid = (activeChat && activeChat.id) || (_last && _last.id) || '';
+      if (cid) {
+        const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), limit(300)));
+        const acc = {};
+        snap.forEach((d) => {
+          const m = d.data() || {};
+          const isMedia = m.type === 'album' ? true : !!(m.file || m.type === 'file' || m.type === 'image');
+          if (!isMedia || !m.ts) return;
+          let when = null;
+          try { when = m.ts.toDate ? m.ts.toDate() : new Date(Number(m.ts.seconds) * 1000); } catch (e) { return; }
+          if (!when || isNaN(when.getTime())) return;
+          const k = when.getFullYear() + '-' + String(when.getMonth() + 1).padStart(2, '0');
+          acc[k] = (acc[k] || 0) + 1;
+        });
+        al = Object.keys(acc).sort().reverse().map((k) => ({ key: k, n: acc[k] }));
+      }
+    } catch (e) {}
+  }
   openModal('ألبومات ذكية',
     '<p class="muted small">وسائط المحادثة متجمّعة بالشهر لوحدها.</p>' +
     '<div class="prof-card" id="album-list">' + (al.length ? al.map((x) => '<div class="prof-row"><b>' + x.n + ' وسيط</b><span>' + esc(x.key) + '</span></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش وسائط في الرسايل المحمّلة</span></div>') + '</div>');
