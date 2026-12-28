@@ -5571,6 +5571,44 @@ window.__dcFrancoText = dcFrancoText;
 let francoLast = null;
 window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-input'); if (!francoLast || !i) return false; i.value = francoLast.before; francoLast = null; return true; } catch (e) { return false; } };
 
+/* ٤ح) تصفح بالإيماءات: سحب يمين/شمال جوه المحادثة ينقلك للمحادثة اللي بعدها أو اللي قبلها */
+(function wireSwipeNav() {
+  const el3 = document.getElementById('screen-chat');
+  if (!el3) return;
+  let sx = 0, sy = 0, t0 = 0, ok = false;
+  el3.addEventListener('touchstart', (ev) => {
+    const t = ev.touches && ev.touches[0];
+    if (!t) { ok = false; return; }
+    ok = !(ev.target && ev.target.closest && ev.target.closest('.msg'));
+    sx = t.clientX; sy = t.clientY; t0 = Date.now();
+  }, { passive: true });
+  el3.addEventListener('touchend', (ev) => {
+    if (!ok || !activeChat) return;
+    const t = ev.changedTouches && ev.changedTouches[0];
+    if (!t) return;
+    if (Date.now() - t0 > 700) return;
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 90 || Math.abs(dy) > 50) return;
+    const list = (allChats || []).filter((c) => c && c.id);
+    const i = list.findIndex((c) => c.id === activeChat.id);
+    if (i < 0) return;
+    const j = dx < 0 ? i + 1 : i - 1;
+    const c = list[j];
+    if (!c) { toast(dx < 0 ? 'دي آخر محادثة' : 'دي أول محادثة'); return; }
+    try { openChatById(c.id); } catch (e) {}
+  }, { passive: true });
+})();
+window.__dcSwipe = (dir) => {
+  try {
+    const el4 = document.getElementById('screen-chat');
+    const mk = (x) => new Touch({ identifier: 1, target: el4, clientX: x, clientY: 300 });
+    const a = mk(dir < 0 ? 320 : 60), b = mk(dir < 0 ? 60 : 320);
+    el4.dispatchEvent(new TouchEvent('touchstart', { touches: [a], changedTouches: [a], bubbles: true }));
+    el4.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [b], bubbles: true }));
+    return true;
+  } catch (e) { return String(e && e.message); }
+};
+
 /* ٤ز) قوائم بث — رسالة واحدة لمجموعة محادثات مختارة */
 function openBroadcast() {
   const list = (allChats || []).filter((c) => c && c.id).slice(0, 20);
@@ -11729,6 +11767,16 @@ function chatMenuAct(act) {
   if (act === 'link-gallery') { dchatLinkGallery(); return; }
   if (act === 'tone') { dchatTone(); return; }
   if (act === 'img-alt') { dchatImageAlt(); return; }
+  if (act === 'mention-all') {
+    const mem = (activeChat.members || []).filter((u) => u && u !== me.uid);
+    if (!mem.length) { toast('مفيش أعضاء تانيين في المحادثة'); return; }
+    const mts = {};
+    mem.forEach((u) => { mts[u] = Date.now(); });
+    setDoc(doc(db, 'chats', cid), { mentions: mts }, { merge: true })
+      .then(() => toast('اتعمل منشن لـ ' + mem.length + ' عضو'))
+      .catch(() => toast('المنشن ماحصلش'));
+    return;
+  }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `
