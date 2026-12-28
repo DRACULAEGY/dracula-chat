@@ -3315,6 +3315,13 @@ async function translateBubble(bubble, m, btn) {
 
 function buildMessageNodes(d, m) {
   const out = [];
+    /* إشعار دخول عضو جديد: سطر في نص المحادثة، مش فقاعة */
+    if (m.type === 'system' && !m.deleted) {
+      const line = el('div', 'sys-line', String(m.text || '').slice(0, 140));
+      line.dataset.mid = d.id;
+      out.push(line);
+      return out;
+    }
     if (m.type === 'audio') {
       const bub = el('div', 'msg ' + (m.from === me.uid ? 'me' : 'them'));
       const au = el('audio');
@@ -12637,6 +12644,17 @@ async function openChatInfo() {
         if (!ids.length) return toast('اختار حد');
         try {
           await updateDoc(doc(db, 'chats', chatId), { members: arrayUnion(...ids) });
+          /* إشعار دخول أعضاء جدد: سطر لكل عضو جديد جوه المحادثة نفسها */
+          for (const uid of ids) {
+            let nm = '';
+            try { const pr = await loadProfile(uid); nm = (pr && (pr.name || prettyPhone(pr.phone))) || ''; } catch (e) {}
+            try {
+              await addDoc(collection(db, 'chats', chatId, 'messages'), {
+                from: me.uid, type: 'system', text: 'انضم ' + (nm || 'عضو جديد') + ' للجروب', ts: serverTimestamp(),
+              });
+            } catch (e) {}
+          }
+          try { await touchChat(chatId, null, { lastMessage: 'انضم عضو جديد للجروب' }); } catch (e) {}
           toast('اتضافوا');
           void openChatInfo();
         } catch (e) { toast('الإضافة ماحصلتش — الإضافة للمشرفين بس'); }
