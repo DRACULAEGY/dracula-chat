@@ -524,6 +524,8 @@ async function msgTagSet(cid, mid, txt) {
       myProfile.msgTags = myProfile.msgTags || {};
       myProfile.msgTags[cid] = myProfile.msgTags[cid] || {};
       if (v) myProfile.msgTags[cid][mid] = v; else delete myProfile.msgTags[cid][mid];
+      /* نفس التقليم على نسخة البروفايل عشان الشيب القديم مايفضلش ظاهر */
+      try { dropped.forEach(([c3, m3]) => { if (myProfile.msgTags[c3]) delete myProfile.msgTags[c3][m3]; }); } catch (e) {}
     }
   } catch (e) {}
   try {
