@@ -6165,7 +6165,7 @@ function dchatSmartSearch() {
       if (!txt) return;
       let score = 0;
       /* مطابقة كلمة بكلمة بعد توحيد الشكل: «الجنيه» = «جنيه»، «الدفعة» ≠ «دفع» */
-      const norm = (w) => String(w).toLowerCase().replace(/^(وال|بال|كال|فال|لل|ال)/, '').replace(/(ة|ه|ين|ون|ات|ي|ك|نا|ها|هم)$/, '');
+      const norm = (w) => String(w).toLowerCase().replace(/^(وال|بال|كال|فال|لل|ال)/, '');
       const words = txt.split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(norm);
       terms.forEach((t) => {
         const tn = norm(t);
