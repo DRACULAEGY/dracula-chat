@@ -5605,13 +5605,18 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
     if (fromMsg && Math.max(maxDy, Math.abs(dy)) > 30) return;
     /* التنقل محتاج حركة أفقية واضحة: ١٢٠ بكسل على الأقل، وضعفين ونص الحركة الرأسية */
     if (Math.abs(dx) < 120 || Math.abs(dx) < 2.5 * Math.abs(dy)) return;
-    const list = (allChats || []).filter((c) => c && c.id);
-    const i = list.findIndex((c) => c.id === activeChat.id);
-    if (i < 0) return;
-    const j = dx < 0 ? i + 1 : i - 1;
-    const c = list[j];
-    if (!c) { toast(dx < 0 ? 'دي آخر محادثة' : 'دي أول محادثة'); return; }
-    try { openChatById(c.id); } catch (e) {}
+    /* الرد أهم من التنقل: لو نفس اللمسة فتحت شريط الرد، التنقل يلغي نفسه */
+    const go = () => {
+      try { if (window.__dcReplyAt && Date.now() - window.__dcReplyAt < 250) return; } catch (e) {}
+      const list = (allChats || []).filter((c) => c && c.id);
+      const i = list.findIndex((c) => c.id === activeChat.id);
+      if (i < 0) return;
+      const j = dx < 0 ? i + 1 : i - 1;
+      const c = list[j];
+      if (!c) { toast(dx < 0 ? 'دي آخر محادثة' : 'دي أول محادثة'); return; }
+      try { openChatById(c.id); } catch (e) {}
+    };
+    setTimeout(go, 0);
   }, { passive: true });
 })();
 window.__dcActive = () => { try { return (activeChat && activeChat.id) || ''; } catch (e) { return ''; } };
@@ -6624,6 +6629,7 @@ if (msgBox) {
     const doc = lastMessagesSnap && lastMessagesSnap.docs ? lastMessagesSnap.docs.find((d) => d.id === id) : null;
     if (!doc) return;
     setReply({ ...doc.data(), id }, '');
+    try { window.__dcReplyAt = Date.now(); } catch (e) {}
     toast('بتنزل رد على الرسالة دي');
   };
   msgBox.addEventListener('touchend', endSwipe);
