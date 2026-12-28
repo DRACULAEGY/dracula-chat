@@ -3816,6 +3816,8 @@ function applyMessagesSnap(chatId, snap) {
   try { renderLocalPins(); } catch (e) {}
   renderMessageList(lastMessagesSnap);
   try { dcApplyLocalAlts(); } catch (e) {}
+  /* الصور بتتحقن بعد الرندر، فالوصف البديل كان بيتحسب قبل ما <img> موجود — تمريرة تانية بعده */
+  setTimeout(() => { try { dcApplyLocalAlts(); } catch (e) {} }, 400);
   try { dchatApplyFont(); } catch (e) {}
   try { scanSensitiveAsk(chatId); } catch (e) {}
   try { usageScanChat(chatId, docs); } catch (e) {}
