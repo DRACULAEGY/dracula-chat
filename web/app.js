@@ -3970,6 +3970,7 @@ function applyMessagesSnap(chatId, snap) {
     lastSeenMsgId = newest.id;
   }
   lastMessagesSnap = { docs, forEach: (fn) => docs.forEach(fn) };
+  try { _dcLastDocsCache = null; } catch (e) {}   /* الرسايل اتغيرت → الكاش بايظ */
   /* نسخة مابتتمسحش مع قفل المحادثة: الإعدادات بتقراها بعد ما الشات يتقفل */
   try { window.__dcLastMsgs = docs; } catch (e) {}
   try { renderLocalPins(); } catch (e) {}
@@ -5610,6 +5611,9 @@ window.__dcExportSize = () => {
 
 /* ---------- دفعة ٦ (أ): ٥ بنود ---------- */
 /* رسايل آخر محادثة اتفتحت. لو مفيش محادثة مفتوحة (زي ما بتوصل من الإعدادات) بنجيبها من فايرستور */
+let _dcLastDocsCache = null;   /* { cid, at, docs } — كاش دقيقة عشان فتح ٣ شاشات مايبعتش ٣×٣٠٠ قراءة */
+let _dcLastDocsFetches = 0;
+try { window.__dcLastDocsFetches = () => _dcLastDocsFetches; } catch (e) {}
 async function dcLastChatDocs() {
   if (activeChat && lastMessagesSnap && lastMessagesSnap.docs && lastMessagesSnap.docs.length) {
     return { chat: activeChat, docs: lastMessagesSnap.docs };
@@ -5618,8 +5622,14 @@ async function dcLastChatDocs() {
   const cid = (activeChat && activeChat.id) || (_last && _last.id) || '';
   if (!cid) return { chat: null, docs: [] };
   const chat = activeChat || (allChats || []).find((c) => c.id === cid) || { id: cid, name: (_last && _last.name) || '' };
+  const now = Date.now();
+  if (_dcLastDocsCache && _dcLastDocsCache.cid === cid && (now - _dcLastDocsCache.at) < 60000) {
+    return { chat, docs: _dcLastDocsCache.docs };
+  }
   try {
+    _dcLastDocsFetches++;
     const snap = await getDocs(query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), limit(300)));
+    _dcLastDocsCache = { cid, at: now, docs: snap.docs };
     return { chat, docs: snap.docs };
   } catch (e) { return { chat, docs: [] }; }
 }
