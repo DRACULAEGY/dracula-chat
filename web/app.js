@@ -5735,12 +5735,17 @@ async function dcAdminEvent(chatId, text) {
 window.__dcAdminEvent = (cid, t) => dcAdminEvent(cid, t);
 async function dcAdminLogView(chatId) {
   let lines = [];
+  if (!chatId) return;
+  /* السجل بيتقري من المحادثة اللي اتطلب سجلها بالمعرّف — مش من المحادثة المفتوحة.
+     القراءة من lastMessagesSnap كانت بتعرض سجل محادثة تانية لو الاتنين مختلفين. */
   try {
-    const r = await dcLastChatDocs();
-    const docs = (r && r.docs) || [];
-    lines = docs.map((d) => d.data()).filter((v) => v && v.type === 'system' && v.text)
+    const snap = await getDocs(query(collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(300)));
+    lines = snap.docs.map((d) => d.data()).filter((v) => v && v.type === 'system' && v.text)
       .map((v) => ({ text: String(v.text).slice(0, 160), ts: (v.ts && v.ts.toMillis) ? v.ts.toMillis() : Number(v.ts) || 0 }));
-  } catch (e) {}
+  } catch (e) {
+    openModal('سجل الإدارة', '<p class="muted small">مقدرتش أجيب سجل المحادثة دي. جرّب تاني.</p>', 'تمام', closeModal);
+    return;
+  }
   const rows = lines.slice(-40).reverse().map((e) => '<div class="prof-row"><b>' + esc(e.text) + '</b><span>' +
     esc(e.ts ? new Date(e.ts).toLocaleString('ar-EG-u-nu-latn') : '') + '</span></div>').join('');
   openModal('سجل الإدارة',
