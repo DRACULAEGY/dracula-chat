@@ -12667,9 +12667,86 @@ if ($('#home-more-btn')) $('#home-more-btn').addEventListener('click', (ev) => {
 });
 if ($('#chat-menu-btn')) $('#chat-menu-btn').addEventListener('click', (ev) => { ev.stopPropagation(); toggleSheet('chat-menu'); });
 /* ---------- أدوات المحادثة: تقسيم الفاتورة، الرسايل المثبتة، غير مقروء، إخفاء ---------- */
+/* ---------- تقويم المحادثة: شهر بالرسايل والفعاليات، ومنه تروح لليوم ---------- */
+function dcDayKey(d) { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); }
+async function openChatCalendar() {
+  if (!activeChat) return toast('افتح محادثة الأول');
+  const chatId = activeChat.id;
+  let docs = [];
+  try { const r = await dcLastChatDocs(); docs = (r && r.docs) || []; } catch (e) {}
+  /* كل رسالة بتتجمّع على يومها: العدد + أول رسالة في اليوم عشان الزرار يوديك عليها */
+  const days = {};
+  docs.forEach((d) => {
+    const v = d.data(); if (!v) return;
+    const t = (v.ts && v.ts.toMillis) ? v.ts.toMillis() : (Number(v.ts) || 0);
+    if (!t) return;
+    const k = dcDayKey(t);
+    if (!days[k]) days[k] = { n: 0, firstId: d.id, firstText: String(v.text || (v.type === 'system' ? v.text : '') || '') };
+    days[k].n += 1;
+  });
+  const evs = {};
+  try { remindList().filter((x) => x && x.kind === 'event' && x.at).forEach((x) => { const k = dcDayKey(x.at); (evs[k] = evs[k] || []).push(String(x.text || x.note || 'فعالية')); }); } catch (e) {}
+  let cur = new Date(); cur.setDate(1);
+  const pad = (n) => String(n).padStart(2, '0');
+  const draw = () => {
+    const y = cur.getFullYear(), m = cur.getMonth();
+    const first = new Date(y, m, 1).getDay();            /* ٠ = الأحد */
+    const len = new Date(y, m + 1, 0).getDate();
+    const today = dcDayKey(Date.now());
+    let cells = '';
+    for (let i = 0; i < first; i++) cells += '<span></span>';
+    for (let d = 1; d <= len; d++) {
+      const k = y + '-' + pad(m + 1) + '-' + pad(d);
+      const info = days[k], ev = evs[k];
+      const badge = info ? '<span style="display:block;font-size:10px;opacity:.85">' + info.n + '</span>' : (ev ? '<span style="display:block;font-size:10px;opacity:.85">•</span>' : '');
+      cells += '<button type="button" class="cal-day" data-day="' + k + '" style="min-height:38px;border:0;border-radius:8px;cursor:pointer;background:' +
+        (k === today ? 'rgba(79,142,247,.35)' : (info ? 'rgba(255,255,255,.08)' : 'transparent')) + ';color:inherit;font:inherit">' + d + badge + '</button>';
+    }
+    const head = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">' +
+      '<button type="button" class="btn ghost" id="cal-prev" aria-label="الشهر اللي فات">‹</button>' +
+      '<b>' + cur.toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' }) + '</b>' +
+      '<button type="button" class="btn ghost" id="cal-next" aria-label="الشهر اللي جاي">›</button></div>';
+    const grid = '<div id="cal-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">' +
+      ['أحد', 'اثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت'].map((d) => '<span class="muted small">' + d + '</span>').join('') + cells + '</div>';
+    const body = document.getElementById('modal-body');
+    if (!body) return;
+    body.innerHTML = head + grid + '<div id="cal-day-info" class="muted small" style="margin-top:10px">دوس على يوم تشوف رسايله وفعالياته.</div>';
+    const prev = document.getElementById('cal-prev'), next = document.getElementById('cal-next');
+    if (prev) prev.addEventListener('click', () => { cur = new Date(y, m - 1, 1); draw(); });
+    if (next) next.addEventListener('click', () => { cur = new Date(y, m + 1, 1); draw(); });
+    body.querySelectorAll('.cal-day').forEach((b) => b.addEventListener('click', () => {
+      const k = b.getAttribute('data-day');
+      const info = days[k], ev = evs[k];
+      const host = document.getElementById('cal-day-info');
+      if (!host) return;
+      let html = '<b>' + k + '</b><br>';
+      html += info ? (info.n + ' رسالة في المحادثة دي') : 'مفيش رسايل محمّلة في اليوم ده';
+      if (ev && ev.length) html += '<br>فعاليات: ' + esc(ev.join(' · '));
+      if (info && info.firstText) html += '<br><span style="opacity:.8">أول رسالة: ' + esc(info.firstText.slice(0, 60)) + '</span>';
+      host.innerHTML = html;
+      if (info && info.firstId) {
+        const go = document.createElement('button');
+        go.type = 'button'; go.className = 'btn ghost'; go.textContent = 'روح لأول رسالة في اليوم ده';
+        go.style.marginTop = '8px';
+        go.addEventListener('click', () => {
+          closeModal();
+          const node = document.querySelector('#messages [data-mid="' + info.firstId + '"]');
+          if (node) { node.scrollIntoView({ block: 'center' }); node.classList.add('selected'); setTimeout(() => node.classList.remove('selected'), 1500); }
+          else toast('اليوم ده مش محمّل في الشات — اسحب لفوق شوية');
+        });
+        host.appendChild(go);
+      }
+    }));
+  };
+  openModal('تقويم المحادثة', '<div class="muted small">بجيب الأيام…</div>', 'تمام', closeModal);
+  draw();
+}
+window.__dcChatCalendar = openChatCalendar;
+
 function chatMenuAct(act) {
   if (!activeChat) return;
   const cid = activeChat.id;
+  if (act === 'calendar') { void openChatCalendar(); return; }
   if (act === 'local-pins') { dchatPins(); return; }
   if (act === 'link-gallery') { dchatLinkGallery(); return; }
   if (act === 'tone') { dchatTone(); return; }
