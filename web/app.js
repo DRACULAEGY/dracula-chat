@@ -936,6 +936,8 @@ async function tgChatStats() {
     let mine = 0, theirs = 0, media = 0, first = null, last = null;
     snap.forEach((d) => {
       const m = d.data();
+      /* سطور النظام (دخول عضو) مش رسالة من حد ولا وسيط */
+      if (m.type === 'system') return;
       if (m.from === me.uid) mine++; else theirs++;
       if (m.type && m.type !== 'text') media++;
       const ms = m.ts && m.ts.toMillis ? m.ts.toMillis() : 0;
@@ -13533,7 +13535,7 @@ messageActions = function (ref, m) {
   const rep = tgRow('reply', 'رد'); rep.onclick = () => { tgClosePanels(); setReply({ ...m, id: ref.id }, ''); }; rows.push(rep);
   const cp = tgRow('copy', 'نسخ'); cp.onclick = async () => { tgClosePanels(); const t = m.text || ''; if (!t) return toast('مفيش نص يتنسخ'); const ok = await copyText(t); toast(ok ? 'اتنسخ' : 'النسخ ماحصلش'); }; rows.push(cp);
   const sel = tgRow('select', 'تحديد ونسخ'); sel.onclick = () => { tgClosePanels(); tgEnterSelect(ref.id); }; rows.push(sel);
-  const hasMedia = !!(m.file || m.audioId || m.image || m.video || (m.type && m.type !== 'text'));
+  const hasMedia = m.type !== 'system' && !!(m.file || m.audioId || m.image || m.video || (m.type && m.type !== 'text'));
   const fw = tgRow('forward', hasMedia ? 'تحويل النص فقط' : 'تحويل'); fw.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-forward'); if (b) b.click(); }, 60); }; rows.push(fw);
   const pin = tgRow('pin', 'تثبيت'); pin.onclick = async () => {
     tgClosePanels();
