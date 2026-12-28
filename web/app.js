@@ -3872,7 +3872,8 @@ async function forwardTexts(texts, counts) {
     const solo = !c.channel && (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
     const isGroup = !!(c.type === 'group' || c.channel || (c.members || []).length > 2);
     let label = '';
-    if (solo) label = 'رسالة لنفسك';
+    /* ممكن يكون فيه أكتر من محادثة «أنا لوحدي» (محادثات تجربة/قديمة) — لازم يتفرّقوا */
+    if (solo) label = 'رسالة لنفسك' + (String(c.lastMessage || '').trim() ? (' · ' + String(c.lastMessage).slice(0, 22)) : '');
     else if (isGroup) {
       /* الجروب بيتسمى باسمه هو، مش باسم عضو فيه */
       let nm = String(c.name || c.title || '').trim();
