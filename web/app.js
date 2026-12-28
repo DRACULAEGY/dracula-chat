@@ -479,9 +479,25 @@ function fmtDay(ts) {
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
+function workHoursGet() {
+  const p = (typeof myProfile !== 'undefined' && myProfile && myProfile.workHours) || null;
+  if (p && p.from && p.to) return { from: p.from, to: p.to };
+  try {
+    const l = JSON.parse(localStorage.getItem('dcWorkHours') || 'null');
+    if (l && l.from && l.to) return { from: l.from, to: l.to };
+  } catch (e) {}
+  return null;
+}
+async function workHoursSet(from, to) {
+  const v = (from && to) ? { from: String(from).trim(), to: String(to).trim() } : null;
+  try { if (v) localStorage.setItem('dcWorkHours', JSON.stringify(v)); else localStorage.removeItem('dcWorkHours'); } catch (e) {}
+  try { if (typeof myProfile !== 'undefined' && myProfile) myProfile.workHours = v || undefined; } catch (e) {}
+  try {
+    if (typeof me !== 'undefined' && me && me.uid) await updateDoc(doc(db, 'users', me.uid), { workHours: v ? v : deleteField() });
+  } catch (e) { toast('ساعات العمل اتحفظت على الجهاز بس — الحفظ على الحساب ماحصلش'); }
+}
 function workHoursField() {
-  let w = (myProfile && myProfile.workHours) || null;
-  if (!w) { try { w = JSON.parse(localStorage.getItem('dcWorkHours') || 'null') || {}; } catch (e) { w = {}; } }
+  const w = workHoursGet() || {};
   return '<label class="field"><span>ساعات العمل (الرد الآلي بيشتغل برّاها)</span>' +
     '<div style="display:flex;gap:8px">' +
     '<input id="work-from" type="time" value="' + esc(w.from || '') + '">' +
@@ -2957,15 +2973,7 @@ async function openProfileModal(section) {
     if (aa !== null) patch.autoArchive = { days: Number(aa) || 0 };
     const wf = ($('#work-from') || {}).value, wt = ($('#work-to') || {}).value;
     if (wf !== undefined && wt !== undefined) {
-      const from = String(wf).trim(), to = String(wt).trim();
-      try {
-        if (from && to) localStorage.setItem('dcWorkHours', JSON.stringify({ from, to }));
-        else localStorage.removeItem('dcWorkHours');
-      } catch (e) {}
-      /* على الحساب كمان — عشان الرد الآلي يشتغل بنفس الساعات على كل أجهزة المستخدم */
-      try {
-        await updateDoc(doc(db, 'users', me.uid), { workHours: (from && to) ? { from, to } : deleteField() });
-      } catch (e) { toast('ساعات العمل اتحفظت على الجهاز بس — الحفظ على الحساب ماحصلش'); }
+      await workHoursSet(String(wf).trim(), String(wt).trim());
     }
     const ds = chk('prof-data-saver');
     if (ds !== null) {
@@ -5279,17 +5287,18 @@ function askPin(chatId, peerUid, label, meta) {
 window.__dcAskPinOpen = (id, peer, label) => { try { askPin(id, peer, label, null); return true; } catch (e) { return false; } };
 
 function openWorkHours() {
-  const c = DCget('dcWorkHours', null) || { from: '09:00', to: '17:00' };
+  const c = workHoursGet() || { from: '09:00', to: '17:00' };
   openModal('رد آلي خارج أوقات العمل',
     '<p class="muted small">جوه الوقت ده التطبيق مايردّش آليًا. برّاه بيرد بالرسالة اللي في «رد آلي».</p>' +
     '<label class="field"><span>من</span><input id="wh-from" type="time" value="' + esc(c.from) + '"></label>' +
     '<label class="field"><span>لحد</span><input id="wh-to" type="time" value="' + esc(c.to) + '"></label>',
-    'احفظ', () => {
+    'احفظ', async () => {
       const f = String((document.getElementById('wh-from') || {}).value || '');
       const t = String((document.getElementById('wh-to') || {}).value || '');
       if (!f || !t) { toast('ظبط الوقتين'); return; }
-      DCset('dcWorkHours', { from: f, to: t });
+      await workHoursSet(f, t);
       toast('اتحفظت أوقات العمل');
+      try { tgRenderSettings(); } catch (e) {}
     });
 }
 function openChatPin() {
@@ -12353,7 +12362,7 @@ const autoLast = {};
 /* خارج أوقات العمل: لو الساعة جوه الشغل، مفيش رد آلي — برّه الشغل بس بيرد */
 function inWorkHours(cfg) {
   try {
-    const c = cfg || (typeof myProfile !== 'undefined' && myProfile && myProfile.workHours) || DCget('dcWorkHours', null);
+    const c = cfg || workHoursGet();
     if (!c || !c.from || !c.to) return false;
     const now = new Date();
     const cur = now.getHours() * 60 + now.getMinutes();
@@ -15433,7 +15442,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'حاسبة النسبة', s: 'نسبة من رقم', go: () => dchatPercentCalc() },
       { t: 'كلمة مرور للمحادثة', s: (() => { const t = activeChat || (allChats || [])[0]; return t && DCget('dcPin:' + t.id, '') ? 'مقفولة' : 'مفتوحة'; })(), go: () => openChatPin() },
       { t: 'وسوم الرسايل', s: (() => { const t = activeChat || (allChats || [])[0]; const n = t ? Object.keys(DCget('dcTags:' + t.id, {})).length : 0; return n ? (n + ' وسم') : 'مفيش وسوم'; })(), go: () => openMsgTags() },
-      { t: 'رد آلي خارج أوقات العمل', s: (() => { const c = DCget('dcWorkHours', null); if (!c || !c.from) return 'مش مظبوط'; return (c.from + ' – ' + c.to); })(), go: () => openWorkHours() },
+      { t: 'رد آلي خارج أوقات العمل', s: (() => { const c = workHoursGet(); if (!c || !c.from) return 'مش مظبوط'; return (c.from + ' – ' + c.to); })(), go: () => openWorkHours() },
       { t: 'خطوط عربية وأحجام', s: (() => { const f = DCget('dcFont', 'system'); return f === 'system' ? 'خط النظام' : f; })(), go: () => openArabicFonts() },
       { t: 'دردشة ذاتية', s: 'محادثة مع نفسك', go: () => openSelfChat() },
       { t: 'وضع القيادة الآمنة', s: '٣ أزرار كبيرة', go: () => openSafeDrive() },
