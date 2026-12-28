@@ -6371,6 +6371,62 @@ function openChannelsDir() {
 }
 window.__dcOpenChannelsDir = openChannelsDir;
 
+/* عرض سينمائي: صور المحادثة بملء الشاشة بتكبير بطيء، وبتتنقل لوحدها — ومعاها تعليق صوتي اختياري */
+function cinemaImages() {
+  const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  const out = [];
+  docs.forEach((d) => {
+    const m = (d.data ? d.data() : d) || {};
+    const f = m.file || {};
+    const isPic = !m.deleted && (m.type === 'image' || (f.mime && /^image\//i.test(String(f.mime))));
+    if (isPic && f.data) out.push({ id: d.id, src: String(f.data), name: String(f.name || 'صورة') });
+  });
+  return out;
+}
+function openCinema() {
+  const pics = cinemaImages();
+  if (!pics.length) { toast('مفيش صور في المحادثة دي'); return; }
+  let i = 0, timer = null;
+  const ov = document.createElement('div');
+  ov.id = 'cinema';
+  ov.className = 'cinema';
+  ov.innerHTML = '<div class="cn-top"><span class="cn-count" dir="ltr"></span><button type="button" class="cn-x" aria-label="إغلاق">✕</button></div>' +
+    '<img class="cn-img" alt="عرض سينمائي">' +
+    '<div class="cn-bar"><button type="button" class="cn-b" data-a="prev">السابق</button>' +
+    '<button type="button" class="cn-b" data-a="comment">علّق صوتيًا</button>' +
+    '<button type="button" class="cn-b" data-a="next">التالي</button></div>';
+  document.body.appendChild(ov);
+  const img = ov.querySelector('.cn-img');
+  const cnt = ov.querySelector('.cn-count');
+  const show = (k) => {
+    i = (k + pics.length) % pics.length;
+    img.src = pics[i].src;
+    img.classList.remove('cn-zoom');
+    void img.offsetWidth;
+    img.classList.add('cn-zoom');
+    cnt.textContent = (i + 1) + ' / ' + pics.length;
+  };
+  const auto = () => { clearInterval(timer); timer = setInterval(() => show(i + 1), 4500); };
+  const close = () => { clearInterval(timer); ov.remove(); };
+  ov.querySelector('.cn-x').addEventListener('click', close);
+  ov.addEventListener('click', (ev) => { if (ev.target === ov) close(); });
+  ov.querySelectorAll('.cn-b').forEach((b) => b.addEventListener('click', async () => {
+    const a = b.getAttribute('data-a');
+    if (a === 'next') { show(i + 1); auto(); return; }
+    if (a === 'prev') { show(i - 1); auto(); return; }
+    if (a === 'comment') {
+      if (b.getAttribute('data-rec') === '1') { const r = await qvStop(); b.setAttribute('data-rec', '0'); b.textContent = 'علّق صوتيًا'; toast(String(r).indexOf('SAVED') === 0 ? 'التعليق جاهز' : 'التسجيل ماحصلش'); return; }
+      const r = await qvStart();
+      if (r !== 'OK') return toast('الميكروفون مش متاح');
+      b.setAttribute('data-rec', '1'); b.textContent = 'وقّف التعليق';
+      toast('بيسجّل… دوس تاني لما تخلص');
+    }
+  }));
+  show(0); auto();
+  window.__dcCinema = { count: pics.length, index: () => i, next: () => show(i + 1), close };
+}
+window.__dcOpenCinema = openCinema;
+
 function dchatNickname() {
   const t = activeChat || (allChats || [])[0];
   if (!t) { toast('مفيش محادثات'); return; }
@@ -12128,6 +12184,7 @@ function chatMenuAct(act) {
   }
   if (act === 'smart-search') { dchatSmartSearch(); return; }
   if (act === 'walkie') { toggleWalkie(); return; }
+  if (act === 'cinema') { openCinema(); return; }
   if (act === 'export-txt') { dchatExportText(); return; }
   if (act === 'bill-split') {
     openModal('تقسيم الفاتورة', `

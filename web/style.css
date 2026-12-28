@@ -2020,3 +2020,12 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
 .mic-btn.walkie::after,.mic-circle.walkie::after{content:'●';position:absolute;top:-4px;inset-inline-end:-4px;font-size:10px;color:#ffd1d3}
 .mic-btn.walkie.recording,.mic-circle.walkie.recording{animation:dcWalkiePulse 1s infinite}
 @keyframes dcWalkiePulse{0%{box-shadow:0 0 0 3px rgba(229,72,77,.28)}50%{box-shadow:0 0 0 8px rgba(229,72,77,.12)}100%{box-shadow:0 0 0 3px rgba(229,72,77,.28)}}
+/* عرض سينمائي */
+.cinema{position:fixed;inset:0;z-index:10050;background:#05070b;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.cinema .cn-top{position:absolute;top:10px;inset-inline:12px;display:flex;justify-content:space-between;align-items:center;color:#cbd5e1;font-size:13px}
+.cinema .cn-x{background:rgba(255,255,255,.12);border:0;color:#fff;width:34px;height:34px;border-radius:50%;font-size:16px}
+.cinema .cn-img{max-width:100%;max-height:76vh;object-fit:contain;border-radius:14px}
+.cinema .cn-img.cn-zoom{animation:cnZoom 4.5s linear forwards}
+@keyframes cnZoom{from{transform:scale(1)}to{transform:scale(1.12)}}
+.cinema .cn-bar{display:flex;gap:8px}
+.cinema .cn-b{background:rgba(255,255,255,.1);border:0;color:#e2e8f0;padding:8px 12px;border-radius:12px;font-size:13px}
