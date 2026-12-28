@@ -9309,8 +9309,8 @@ function walkieMode() { try { return localStorage.getItem('dcWalkie') === '1'; }
 function toggleWalkie() {
   const on = !walkieMode();
   try { localStorage.setItem('dcWalkie', on ? '1' : '0'); } catch (e) {}
-  const b = document.getElementById('mic-btn');
-  if (b) b.classList.toggle('walkie', on);
+  /* الزر اللي المستخدم شايفه فعلًا في الكومبوزر هو #mic-hold-btn — المؤشر لازم يبان عليه */
+  ['mic-btn', 'mic-hold-btn'].forEach((id) => { const b = document.getElementById(id); if (b) b.classList.toggle('walkie', on); });
   toast(on ? 'ووكي توكي شغال — اضغط واتكلم وسيب تبعتها' : 'ووكي توكي اتقفل');
 }
 window.__dcWalkie = () => walkieMode();
@@ -9364,6 +9364,8 @@ $('#mic-btn').addEventListener('click', async (ev) => {
   b.addEventListener('pointercancel', () => stop());
   b.addEventListener('pointerleave', () => stop());
   if (walkieMode()) b.classList.add('walkie');
+  const vis = document.getElementById('mic-hold-btn');
+  if (vis && walkieMode()) vis.classList.add('walkie');
 })();
 
 
