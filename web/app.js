@@ -3868,7 +3868,8 @@ async function forwardTexts(texts, counts) {
   if (!texts.length) return toast('مفيش نص يتحوّل');
   const lines = [];
   for (const c of others.slice(0, 25)) {
-    const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
+    /* القناة اللي عضوها الوحيد أنا مش «رسالة لنفسك» — لازم تتعرض كقناة */
+    const solo = !c.channel && (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
     const isGroup = !!(c.type === 'group' || c.channel || (c.members || []).length > 2);
     let label = '';
     if (solo) label = 'رسالة لنفسك';
@@ -4296,10 +4297,11 @@ function messageActions(ref, m) {
     if (!others.length) return toast('مفيش محادثة تانية تحوّل عليها');
     const lines = [];
     for (const c of others.slice(0, 25)) {
-      const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
+      const solo = !c.channel && (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
       const peer = solo ? me.uid : (c.members || []).find((u) => u !== me.uid);
       const pr = peer ? await loadProfile(peer).catch(() => null) : null;
-      const label = solo ? 'رسالة لنفسك' : (c.title || (pr && pr.name) || prettyPhone(pr && pr.phone));
+      const label = c.channel ? ('📢 قناة · ' + (c.name || c.title || 'قناة'))
+        : solo ? 'رسالة لنفسك' : (c.title || (pr && pr.name) || prettyPhone(pr && pr.phone));
       lines.push(`<button class="btn ghost fw-item" data-id="${c.id}" type="button" style="margin-top:6px">${esc(label)}</button>`);
     }
     openModal('تحويل إلى', lines.join(''), 'تمام', async () => { closeModal(); });
