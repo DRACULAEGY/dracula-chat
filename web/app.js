@@ -15061,7 +15061,7 @@ setInterval(tgDropEmptyBubbles, 1500);
   function openChanTag(c) {
     const cur = chanTagOf(c.id);
     openModal('وسم القناة',
-      '<p class="muted small">الوسم بيظهر جنب اسم القناة في تاب القنوات، والبحث بيلاقيه بيه. بيتحفظ على الجهاز ده.</p>' +
+      '<p class="muted small">الوسم بيظهر جنب اسم القناة في تاب القنوات، والبحث بيلاقيه بيه. بيتحفظ على حسابك وبيظهر على كل أجهزتك.</p>' +
       '<label class="field"><span>الوسم</span><input id="chan-tag-in" maxlength="24" value="' + esc(cur) + '"></label>',
       'حفظ', async () => {
         const inp = document.getElementById('chan-tag-in');
