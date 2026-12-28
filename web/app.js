@@ -6238,7 +6238,11 @@ function dchatApplyBlur() {
 window.__dcApplyBlur = dchatApplyBlur;
 
 function dchatFriendship() {
-  const t = activeChat || (allChats || [])[0];
+  /* لو مفيش محادثة مفتوحة: نستخدم آخر محادثة اتفتحت (نفس اللي رسايلها محمّلة) */
+  const _last = DCget('dcLastChat', null);
+  const t = activeChat
+    || (_last && _last.id ? (allChats || []).find((c) => c.id === _last.id) : null)
+    || { id: '', name: (_last && _last.name) || '' };
   const docs = ((lastMessagesSnap && lastMessagesSnap.docs) || []);
   let first = 0, media = 0;
   docs.forEach((d) => {
@@ -6248,10 +6252,12 @@ function dchatFriendship() {
     if (m.file || m.type === 'file' || m.type === 'image') media++;
   });
   const days = first ? Math.max(1, Math.round((Date.now() - first) / 86400000)) : 0;
+  const _loaded = !!(docs && docs.length);
   openModal('عدّاد صداقة وألبوم ذكريات',
-    '<div class="prof-card"><div class="prof-row"><b id="fr-days">' + (days || '—') + '</b><span>يوم من أول رسالة</span></div>' +
-    '<div class="prof-row"><b id="fr-media">' + media + '</b><span>وسيط في ألبوم الذكريات</span></div>' +
-    '<div class="prof-row"><b>' + esc((t && t.name) || 'محادثة') + '</b><span>المحادثة</span></div></div>');
+    '<div class="prof-card"><div class="prof-row"><b id="fr-days">' + (_loaded ? (days || '—') : '—') + '</b><span>يوم من أول رسالة</span></div>' +
+    '<div class="prof-row"><b id="fr-media">' + (_loaded ? media : '—') + '</b><span>وسيط في ألبوم الذكريات</span></div>' +
+    '<div class="prof-row"><b>' + esc((t && (t.name || t.label)) || 'محادثة') + '</b><span>المحادثة</span></div></div>' +
+    (_loaded ? '' : '<p class="muted small">افتح المحادثة من القايمة الأول، والعدّاد بيتحسب من رسايلها المحمّلة.</p>'));
 }
 window.__dcFriendDays = () => {
   try { const d = document.getElementById('fr-days'); return d ? d.textContent : ''; } catch (e) { return ''; }
