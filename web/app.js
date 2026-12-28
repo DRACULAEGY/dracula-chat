@@ -2218,7 +2218,6 @@ async function renderChats() {
   let shown = 0;
   for (const c of chatOrder()) {
    try {
-    if (listFilter === 'groups') continue;   /* الفلتر على «جروبات»: القايمة الفردية فاضية */
     const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
     const isGroup = c.type === 'group';
     if (childBlocks(c)) continue;   /* وضع الأطفال: الجروبات والقنوات مش بتظهر */
@@ -2243,6 +2242,8 @@ async function renderChats() {
       const _tg = (c.tag || {})[me.uid] || autoTagFor(c);
       if (_tg) rowStats.tags[_tg] = (rowStats.tags[_tg] || 0) + 1;
     }
+    /* الفلتر بيتطبّق بعد حساب rowStats — عشان عدّاد غير المقروء في عنوان التاب يفضل صح على أي فلتر */
+    if (listFilter === 'groups') continue;
     if (shellUnreadOnly && !((c.unread || {})[me.uid] || 0)) continue;
     if (shellMediaOnly && !chatHasMedia(c)) continue;
     if (chatTagFilter !== 'all' && (((c.tag || {})[me.uid] || autoTagFor(c)) !== chatTagFilter)) continue;
