@@ -6263,11 +6263,11 @@ async function qvTrim(list) {
   while (l.length > 1 && total > QV_MAX_BYTES) { const g = l.shift(); total -= Number(g.size) || 0; await qvDel(g.id); }
   return l;
 }
-let qvRec = null, qvChunks = [], qvT0 = 0;
+let qvRec = null, qvChunks = [], qvT0 = 0, qvPausedMs = 0, qvPauseAt = 0;
 async function qvStart() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    qvRec = new MediaRecorder(stream); qvChunks = []; qvT0 = Date.now();
+    qvRec = new MediaRecorder(stream); qvChunks = []; qvT0 = Date.now(); qvPausedMs = 0; qvPauseAt = 0;
     qvRec.ondataavailable = (e) => { if (e.data && e.data.size) qvChunks.push(e.data); };
     qvRec.start();
     return 'OK';
@@ -6284,13 +6284,29 @@ function qvStop() {
       try {
         await qvPut(id, blob);
         const l = qvList();
-        l.push({ id, secs: Math.max(1, Math.round((Date.now() - qvT0) / 1000)), size: blob.size });
+        const spent = Date.now() - qvT0 - qvPausedMs;
+        l.push({ id, secs: Math.max(1, Math.round(spent / 1000)), size: blob.size });
         qvSaveMeta(await qvTrim(l));
         resolve('SAVED:' + qvList().length);
       } catch (e) { resolve('ERR:store'); }
     };
     try { qvRec.stop(); } catch (e) { resolve('ERR'); }
   });
+}
+function qvPause() {
+  try {
+    if (!qvRec || qvRec.state !== 'recording') return 'NOTREC';
+    qvRec.pause(); qvPauseAt = Date.now();
+    return 'PAUSED';
+  } catch (e) { return 'ERR'; }
+}
+function qvResume() {
+  try {
+    if (!qvRec || qvRec.state !== 'paused') return 'NOTPAUSED';
+    qvRec.resume();
+    if (qvPauseAt) { qvPausedMs += Date.now() - qvPauseAt; qvPauseAt = 0; }
+    return 'RECORDING';
+  } catch (e) { return 'ERR'; }
 }
 async function qvSend(id) {
   try {
@@ -6314,6 +6330,7 @@ function openQuickVoice() {
   openModal('ردود صوتية سريعة',
     '<p class="muted small" style="margin-top:0">سجّل رد قصير مرة، وبعدها ضغطة واحدة تبعته في أي محادثة مفتوحة.</p>' +
     '<button type="button" class="btn ghost" id="qv-rec">سجّل رد سريع</button>' +
+    '<button type="button" class="btn ghost" id="qv-pause" hidden style="margin-top:8px">إيقاف مؤقت</button>' +
     '<div id="qv-state" class="muted small" style="margin-top:8px"></div>' + rows, 'تمام', () => closeModal());
   const st = document.getElementById('qv-state');
   const rec = document.getElementById('qv-rec');
@@ -6323,6 +6340,21 @@ function openQuickVoice() {
     if (st) st.textContent = (r === 'OK') ? 'بيسجّل… دوس تاني لما تخلص' : ('الميكروفون مش متاح (' + r + ')');
     if (r === 'OK') rec.textContent = 'وقّف واحفظ';
     else return;
+    const pb = document.getElementById('qv-pause');
+    if (pb) {
+      pb.hidden = false;
+      pb.onclick = () => {
+        if (qvRec && qvRec.state === 'recording') {
+          qvPause();
+          pb.textContent = 'استئناف';
+          if (st) st.textContent = 'متوقف مؤقتًا — الوقت ده مش محسوب';
+        } else if (qvRec && qvRec.state === 'paused') {
+          qvResume();
+          pb.textContent = 'إيقاف مؤقت';
+          if (st) st.textContent = 'بيسجّل تاني…';
+        }
+      };
+    }
     const stop = async () => {
       const res = await qvStop();
       if (st) st.textContent = (String(res).indexOf('SAVED') === 0) ? 'اتحفظ الرد' : 'التسجيل ماحصلش';
@@ -6340,7 +6372,7 @@ function openQuickVoice() {
     closeModal(); openQuickVoice();
   }));
 }
-window.__dcQuickVoice = { open: openQuickVoice, start: qvStart, stop: qvStop, send: qvSend, list: qvList, del: qvDelete, trim: qvTrim };
+window.__dcQuickVoice = { open: openQuickVoice, start: qvStart, stop: qvStop, send: qvSend, list: qvList, del: qvDelete, trim: qvTrim, pause: qvPause, resume: qvResume };
 
 /* دليل القنوات: كل القنوات اللي انت مشترك فيها في مكان واحد، مع بحث سريع */
 function openChannelsDir() {
