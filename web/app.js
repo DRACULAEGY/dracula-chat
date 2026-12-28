@@ -6474,8 +6474,9 @@ async function openNearby() {
   const run = async () => {
     const want = !!(document.getElementById('nb-on') || {}).checked;
     if (!want) {
-      /* القفل بيمسح الإحداثيات نفسها مش العلم بس — مفيش موقع قديم بيفضل على المستند */
-      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false, nearby: deleteField() }, { merge: true }); } catch (e) {}
+      /* القفل بيمسح سجل الموقع نفسه من مجموعة nearby — مفيش إحداثيات بتفضل */
+      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+      try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
       if (myProfile) { myProfile.nearbyOn = false; delete myProfile.nearby; }
       if (out) out.textContent = 'مقفول — محدش بيشوفك، وموقعك اتشال من حسابك.';
       return;
@@ -6483,13 +6484,20 @@ async function openNearby() {
     if (out) out.textContent = 'بجيب موقعك…';
     const pos = await nearbyGetPos();
     if (!pos) { if (out) out.textContent = 'مش قادر أجيب موقعك — اتأكد من إذن الموقع.'; return; }
-    try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: true, nearby: { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100, at: Date.now() } }, { merge: true }); } catch (e) {}
+    /* مجموعة مستقلة `nearby` — مش مستند البروفايل، عشان القواعد تقفلها على نفسها */
+    try {
+      await setDoc(doc(db, 'nearby', me.uid), {
+        lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
+        at: Date.now(), name: String((myProfile && myProfile.name) || '').slice(0, 40),
+      });
+      await setDoc(doc(db, 'users', me.uid), { nearbyOn: true }, { merge: true });
+    } catch (e) { if (out) out.textContent = 'مش قادر أسجّل موقعك — القواعد مابتسمحش بالكتابة.'; return; }
     if (myProfile) { myProfile.nearbyOn = true; myProfile.nearby = pos; }
     if (out) out.textContent = 'بدوّر على ناس قريبة…';
     let docs = [];
     try {
-      const snap = await getDocs(query(collection(db, 'users'), where('nearbyOn', '==', true), limit(50)));
-      docs = snap.docs.map((d) => ({ uid: d.id, ...(d.data() || {}) })).filter((u) => u.uid !== me.uid && u.nearby);
+      const snap = await getDocs(query(collection(db, 'nearby'), limit(50)));
+      docs = snap.docs.map((d) => ({ uid: d.id, nearby: d.data() || {} })).filter((u) => u.uid !== me.uid);
     } catch (e) {
       /* القراءة معتمدة على قواعد users — لو مرفوضة بنقولها صريح بدل ما ندّعي إن مفيش حد */
       const code = String((e && (e.code || e.message)) || '');
@@ -6506,7 +6514,7 @@ async function openNearby() {
     const near = fresh.map((u) => ({ ...u, km: nearKm(pos, u.nearby) })).filter((u) => u.km <= 5).sort((a, b) => a.km - b.km);
     if (!out) return;
     out.textContent = near.length
-      ? ('لقيت ' + near.length + ' قريب:\\n' + near.map((u) => '• ' + (u.name || 'مستخدم') + ' — ' + u.km.toFixed(1) + ' كم').join('\\n'))
+      ? ('لقيت ' + near.length + ' قريب:\\n' + near.map((u) => '• ' + ((u.nearby && u.nearby.name) || 'مستخدم') + ' — ' + u.km.toFixed(1) + ' كم').join('\\n'))
       : 'مفيش حد قريب فعّل الظهور دلوقتي.';
   };
   const cb = document.getElementById('nb-on');
