@@ -6164,7 +6164,11 @@ function dchatSmartSearch() {
       const txt = String(m.text || '').toLowerCase();
       if (!txt) return;
       let score = 0;
-      terms.forEach((t) => { if (txt.indexOf(t) >= 0) score += (t === q.toLowerCase() ? 3 : 1); });
+      /* مطابقة من أول الكلمة مش من نصّها: «الدفعة» مش «دفع»، و«حسابي» بتتحسب «حساب» */
+      terms.forEach((t) => {
+        const re = new RegExp('(^|[\\s،,.؟!?:;\"\'()\\-])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        if (re.test(txt)) score += (t === q.toLowerCase() ? 3 : 1);
+      });
       if (score) hits.push({ score, text: String(m.text || '').slice(0, 90) });
     });
     hits.sort((a, b) => b.score - a.score);
