@@ -585,6 +585,8 @@ function resumeLastChat() {
   if (__resumedOnce || !ux.resume) return;
   let id = null; try { id = localStorage.getItem('dchat.lastChat'); } catch (e) {}
   if (!id) return;
+  /* المحادثات بتوصل بعد التحميل — لو مش موجودة بعد، نسيبها للدورة الجاية بدل ما نحرق المحاولة */
+  try { if (!(allChats || []).some((c) => c && c.id === id)) return; } catch (e) { return; }
   __resumedOnce = true;
   try { if (typeof openChatById === 'function') openChatById(id); else openChat(id); } catch (e) {}
 }
