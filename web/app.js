@@ -4020,7 +4020,8 @@ async function loadOlderMessages() {
   if (!oldest) { window.__dcLoadOlderState.step = 'no-oldest'; put('تحميل الرسايل الأقدم', false); return; }
   try {
     window.__dcLoadOlderState.step = 'query';
-    const qOld = query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), endBefore(oldest), limit(100));
+    /* في ترتيب تنازلي، الصفحة الأقدم بتيجي بـstartAfter — endBefore بيرجّع الأحدث (اتأكد بالقياس) */
+    const qOld = query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), startAfter(oldest), limit(100));
     const snap = await getDocs(qOld);
     window.__dcLoadOlderState.step = 'got';
     window.__dcLoadOlderState.got = snap.docs.length;
@@ -4030,7 +4031,8 @@ async function loadOlderMessages() {
       toast('دي كل الرسايل');
       return;
     }
-    olderDocs = snap.docs.slice().reverse().concat(olderDocs);
+    const _have = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id).concat(olderDocs.map((d) => d.id)));
+    olderDocs = snap.docs.slice().reverse().filter((d) => !_have.has(d.id)).concat(olderDocs);
     if (activeChat && activeChat.id === cid) applyMessagesSnap(cid, { docs: liveDocs });
     window.__dcLoadOlderState.step = 'rendered';
     window.__dcLoadOlderState.total = ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
@@ -8875,7 +8877,8 @@ async function dcSearchWholeChat(term) {
     const liveIds = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id));
     const older = all.filter((d) => !liveIds.has(d.id));
     if (older.length) {
-      olderDocs = older.slice().reverse().concat(olderDocs);
+      const _seen = new Set(olderDocs.map((d) => d.id));
+      olderDocs = older.slice().reverse().filter((d) => !_seen.has(d.id)).concat(olderDocs);
       applyMessagesSnap(cid, { docs: liveDocs });
     }
     collectSearchHits();
@@ -14327,7 +14330,8 @@ async function jumpToDate(ms) {
     try {
       const liveIds = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id));
       const older = docs.filter((d) => !liveIds.has(d.id)).slice().reverse();
-      olderDocs = older.concat(olderDocs);
+      const _seen2 = new Set(olderDocs.map((d) => d.id));
+      olderDocs = older.filter((d) => !_seen2.has(d.id)).concat(olderDocs);
       if (activeChat) applyMessagesSnap(activeChat.id, { docs: liveDocs });
     } catch (e) {}
     setTimeout(go, 400);
