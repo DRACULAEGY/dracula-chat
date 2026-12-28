@@ -4014,23 +4014,32 @@ async function loadOlderMessages() {
   const cid = activeChat.id;
   const cur = (lastMessagesSnap && lastMessagesSnap.docs) || [];
   const oldest = cur[0];
-  if (!oldest) return;
+  /* حالة مقاسة من بره: أي خطوة بنوصلها بتنكتب هنا — عشان «معلّق» تبقى معروفة مش مخمّنة */
+  window.__dcLoadOlderState = { at: Date.now(), cid, have: cur.length, step: 'start' };
+  const put = (txt, dis) => { const b = document.getElementById('load-older'); if (b) { b.textContent = txt; b.disabled = !!dis; } };
+  if (!oldest) { window.__dcLoadOlderState.step = 'no-oldest'; put('تحميل الرسايل الأقدم', false); return; }
   try {
-    /* صفحة واحدة أقدم بس (١٠٠ قراءة) بدل ما نعيد قراءة النافذة كلها */
+    window.__dcLoadOlderState.step = 'query';
     const qOld = query(collection(db, 'chats', cid, 'messages'), orderBy('ts', 'desc'), endBefore(oldest), limit(100));
     const snap = await getDocs(qOld);
+    window.__dcLoadOlderState.step = 'got';
+    window.__dcLoadOlderState.got = snap.docs.length;
     if (!snap.docs.length) {
-      toast('مفيش رسايل أقدم');
-      const b = document.getElementById('load-older');
-      if (b) { b.disabled = false; b.textContent = 'مفيش رسايل أقدم'; }
+      window.__dcLoadOlderState.step = 'done';
+      put('دي كل الرسايل', true);
+      toast('دي كل الرسايل');
       return;
     }
     olderDocs = snap.docs.slice().reverse().concat(olderDocs);
     if (activeChat && activeChat.id === cid) applyMessagesSnap(cid, { docs: liveDocs });
+    window.__dcLoadOlderState.step = 'rendered';
+    window.__dcLoadOlderState.total = ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
+    if (snap.docs.length < 100) put('دي كل الرسايل', true);
   } catch (e) {
+    window.__dcLoadOlderState.step = 'error';
+    window.__dcLoadOlderState.err = String((e && (e.code || e.message)) || e).slice(0, 140);
+    put('تحميل الرسايل الأقدم', false);
     toast('مش قادر أجيب الأقدم');
-    const b = document.getElementById('load-older');
-    if (b) { b.disabled = false; b.textContent = 'تحميل الرسايل الأقدم'; }
   }
 }
 
@@ -5636,6 +5645,33 @@ async function dcLastChatDocs() {
     return { chat, docs: snap.docs };
   } catch (e) { return { chat, docs: [] }; }
 }
+/* ---------- تاريخ المحادثة كامل: مسار واحد للبحث والتصدير والتقويم والقفز ---------- */
+const dcHistCache = { cid: '', at: 0, docs: [] };
+async function dcAllMessages(chatId, max = 5000, onPage) {
+  const out = [];
+  let cursor = null;
+  while (out.length < max) {
+    const parts = [collection(db, 'chats', chatId, 'messages'), orderBy('ts', 'desc'), limit(500)];
+    if (cursor) parts.push(startAfter(cursor));
+    const snap = await getDocs(query(...parts));
+    if (!snap.docs.length) break;
+    snap.docs.forEach((d) => out.push(d));
+    cursor = snap.docs[snap.docs.length - 1];
+    if (onPage) { try { onPage(out.length); } catch (e) {} }
+    if (snap.docs.length < 500) break;
+  }
+  return out.slice(0, max);
+}
+async function dcHistory(chatId, opts) {
+  const o = opts || {};
+  const now = Date.now();
+  if (!o.force && dcHistCache.cid === chatId && now - dcHistCache.at < 120000 && dcHistCache.docs.length) return dcHistCache.docs;
+  const docs = await dcAllMessages(chatId, o.max || 5000, o.onPage);
+  dcHistCache.cid = chatId; dcHistCache.at = Date.now(); dcHistCache.docs = docs;
+  return docs;
+}
+window.__dcHistoryCount = () => (dcHistCache.docs || []).length;
+window.__dcHistCacheCid = () => dcHistCache.cid;
 function dcDocs() { return (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || []; }
 function dcMsgText(d) { const m = (d && d.data) ? d.data() : (d || {}); return String(m.text || ''); }
 
@@ -6225,6 +6261,15 @@ async function dchatTopWords() {
 
 async function dchatExportText() {
   let docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
+  const _cid = (activeChat && activeChat.id) || (DCget('dcLastChat', null) || {}).id || '';
+  if (_cid) {
+    /* التصدير لازم يطلّع المحادثة كلها مش النافذة المحمّلة */
+    try {
+      toast('بجيب كل رسايل المحادثة…');
+      const all = await dcHistory(_cid, { max: 5000 });
+      if (all.length > docs.length) docs = all.slice().reverse();
+    } catch (e) {}
+  }
   if (!docs.length) { try { docs = (await dcLastChatDocs()).docs; } catch (e) {} }
   if (!docs.length) {
     openModal('تصدير المحادثة نص', '<p class="muted small">مفيش محادثة اتفتحت لسه على الجهاز ده — افتح أي محادثة مرة واحدة والتصدير هيشتغل بعدها.</p>');
@@ -8811,8 +8856,37 @@ function focusHit(i) {
 $('#chat-search-input').addEventListener('input', (e) => {
   chatSearch = e.target.value.trim().toLowerCase();
   rerenderMessages();
-  if (chatSearch) collectSearchHits(); else { searchHits = []; searchIx = -1; paintSearchCount(); }
+  if (chatSearch) { collectSearchHits(); void dcSearchWholeChat(chatSearch); }
+  else { searchHits = []; searchIx = -1; paintSearchCount(); }
 });
+/* لو الكلمة مش في الرسايل المحمّلة، بندوّر في تاريخ المحادثة كله ونقول للمستخدم إننا عملنا كده */
+let dcSearchBusy = '';
+async function dcSearchWholeChat(term) {
+  const t = String(term || '');
+  if (!t || !activeChat || dcSearchBusy === t) return;
+  if (searchHits.length) return;
+  dcSearchBusy = t;
+  const cid = activeChat.id;
+  const c = document.getElementById('chat-search-count');
+  if (c) c.textContent = 'بيدوّر في كل الرسايل…';
+  try {
+    const all = await dcHistory(cid, { max: 5000 });
+    if (chatSearch !== t || !activeChat || activeChat.id !== cid) return;
+    const liveIds = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id));
+    const older = all.filter((d) => !liveIds.has(d.id));
+    if (older.length) {
+      olderDocs = older.slice().reverse().concat(olderDocs);
+      applyMessagesSnap(cid, { docs: liveDocs });
+    }
+    collectSearchHits();
+    if (!searchHits.length) { const c2 = document.getElementById('chat-search-count'); if (c2) c2.textContent = '0 من 0 (كل الرسايل)'; }
+  } catch (e) {
+    const c3 = document.getElementById('chat-search-count'); if (c3) c3.textContent = 'مش قادر أدوّر في الأقدم';
+  } finally {
+    if (dcSearchBusy === t) dcSearchBusy = '';
+  }
+}
+window.__dcSearchWhole = (t) => dcSearchWholeChat(t);
 /* فلاتر البحث: مدى تاريخي جوه المحادثة */
 function openSearchFilters() {
   const isoOf = (ms) => {
@@ -12673,7 +12747,9 @@ async function openChatCalendar() {
   if (!activeChat) return toast('افتح محادثة الأول');
   const chatId = activeChat.id;
   let docs = [];
-  try { const r = await dcLastChatDocs(); docs = (r && r.docs) || []; } catch (e) {}
+  /* التقويم بيعدّ المحادثة كلها — مش نافذة الرسايل المحمّلة */
+  try { docs = await dcHistory(chatId, { max: 5000 }); } catch (e) {}
+  if (!docs.length) { try { const r = await dcLastChatDocs(); docs = (r && r.docs) || []; } catch (e) {} }
   /* كل رسالة بتتجمّع على يومها: العدد + أول رسالة في اليوم عشان الزرار يوديك عليها */
   const days = {};
   docs.forEach((d) => {
@@ -14231,18 +14307,30 @@ function msgMsOf(x) {
   if (t.seconds) return t.seconds * 1000;
   return typeof t === 'number' ? t : 0;
 }
-function jumpToDate(ms) {
+async function jumpToDate(ms) {
   const snap = lastMessagesSnap;
   if (!snap) return toast('افتح محادثة الأول');
-  const docs = snap.docs.filter((d) => { const x = d.data(); return x && !x.deleted; });
+  let docs = snap.docs.filter((d) => { const x = d.data(); return x && !x.deleted; });
+  /* القفز لازم يشوف التاريخ كله، وإلا «مفيش رسايل في اليوم ده» تطلع غلط */
+  if (activeChat) {
+    try {
+      const all = await dcHistory(activeChat.id, { max: 5000 });
+      if (all.length > docs.length) docs = all.filter((d) => { const x = d.data(); return x && !x.deleted; });
+    } catch (e) {}
+  }
   if (!docs.length) return toast('مفيش رسايل في المحادثة دي');
   const hit = docs.find((d) => msgMsOf(d.data()) >= ms);
   if (!hit) return toast('مفيش رسايل في اليوم ده');
   const go = () => { try { jumpToMessage(hit.id); } catch (e) {} };
   if (!msgCache.has(hit.id)) {
-    try { msgPage = (msgPage || 300) + 400; rerenderMessages(); } catch (e) {}
-    setTimeout(go, 1100);
-    toast('بحمّل الرسايل الأقدم…');
+    /* نضمّ التاريخ للعرض نفسه (olderDocs) بدل زيادة msgPage — الزيادة لوحدها مش بتجيب رسايل */
+    try {
+      const liveIds = new Set(((lastMessagesSnap && lastMessagesSnap.docs) || []).map((d) => d.id));
+      const older = docs.filter((d) => !liveIds.has(d.id)).slice().reverse();
+      olderDocs = older.concat(olderDocs);
+      if (activeChat) applyMessagesSnap(activeChat.id, { docs: liveDocs });
+    } catch (e) {}
+    setTimeout(go, 400);
     return;
   }
   go();
