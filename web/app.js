@@ -2887,6 +2887,7 @@ async function openProfileModal(section) {
           <option value="90">بعد 3 شهور</option>
         </select></label>
       <p class="muted small">المحادثة اللي مفيش فيها كلام جديد بتتحول للأرشيف لوحدها. أول ما يجيلها رسالة بترجع للقايمة.</p>
+      ${workHoursField()}
       <label class="toggle-row"><input type="checkbox" id="prof-autoreply" ${((p.autoReply || {}).on) ? 'checked' : ''}> <span>رد آلي لما أكون مش موجود</span></label>
       <label class="field"><span>نص الرد الآلي</span>
         <input id="prof-autoreply-text" value="${((p.autoReply || {}).text || 'مشغول دلوقتي، هرد عليك أول ما أفضى').replace(/"/g, '&quot;')}">
@@ -2942,6 +2943,13 @@ async function openProfileModal(section) {
     }
     const aa = val('auto-archive');
     if (aa !== null) patch.autoArchive = { days: Number(aa) || 0 };
+    const wf = ($('#work-from') || {}).value, wt = ($('#work-to') || {}).value;
+    if (wf !== undefined && wt !== undefined) {
+      try {
+        if (String(wf).trim() && String(wt).trim()) localStorage.setItem('dcWorkHours', JSON.stringify({ from: String(wf).trim(), to: String(wt).trim() }));
+        else localStorage.removeItem('dcWorkHours');
+      } catch (e) {}
+    }
     const ds = chk('prof-data-saver');
     if (ds !== null) {
       dataSaver = ds;
@@ -15233,6 +15241,17 @@ setInterval(tgDropEmptyBubbles, 1500);
 
   function modal(title, body, okLabel, onOk) {
     openModal(title, body, okLabel || 'تمام', onOk || (() => closeModal()));
+  }
+  /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
+  function workHoursField() {
+    let w = {};
+    try { w = JSON.parse(localStorage.getItem('dcWorkHours') || 'null') || {}; } catch (e) {}
+    return '<label class="field"><span>ساعات العمل (الرد الآلي بيشتغل برّاها)</span>' +
+      '<div style="display:flex;gap:8px">' +
+      '<input id="work-from" type="time" value="' + esc(w.from || '') + '">' +
+      '<input id="work-to" type="time" value="' + esc(w.to || '') + '">' +
+      '</div></label>' +
+      '<p class="muted small">سيبتها فاضية = مفيش ساعات عمل، فالرد الآلي بيشتغل في أي وقت.</p>';
   }
   function tgRenderSettings() {
     const list = document.getElementById('settings-list');
