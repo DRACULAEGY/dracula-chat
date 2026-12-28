@@ -10732,6 +10732,14 @@ async function loadIceServers() {
   return false;
 }
 
+window.__dcLoadIce = () => loadIceServers();
+window.__dcIce = () => {
+  try {
+    const turn = (RTC_CONFIG.iceServers || []).filter((x) => String(x.urls || '').indexOf('turn') === 0).length;
+    return JSON.stringify({ src: window.__iceSource || 'none', turn: turn, total: (RTC_CONFIG.iceServers || []).length });
+  } catch (e) { return 'ERR'; }
+};
+
 let pc = null;
 let localStream = null;
 let remoteStream = null;
