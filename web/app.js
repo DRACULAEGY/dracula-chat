@@ -10869,7 +10869,14 @@ function inlineFileBubble(m) {
           const v = el('video', 'inline-video');
           v.controls = true; v.playsInline = true; v.preload = dataSaver ? 'none' : 'metadata'; v.src = d;
           v.style.maxWidth = '100%'; v.style.borderRadius = '12px';
-          if (m.vf) { try { v.style.filter = String(m.vf); } catch (e) {} }
+          /* فلتر الفيديو جاي من مستند الرسالة (أي طرف) — بيتطبق بس لو من الليستة المعروفة وبأرقام */
+          const _svf = (() => {
+            const raw = String(m.vf || '');
+            if (!raw || !/^[a-z]+\([0-9.]+\)( [a-z]+\([0-9.]+\))*$/i.test(raw)) return '';
+            const ok = ['grayscale', 'sepia', 'saturate', 'brightness', 'contrast'];
+            return raw.split(' ').every((q) => ok.indexOf(String(q.split('(')[0]).toLowerCase()) >= 0) ? raw : '';
+          })();
+          if (_svf) { try { v.style.filter = _svf; } catch (e) {} }
           card.replaceChild(v, thumb);
           col.remove();
           attachVideoSpeed(v);
@@ -13127,6 +13134,9 @@ function camOverlay() {
   const fbox = document.getElementById('cam-filters');
   if (fbox) {
     const pv = document.getElementById('cam-preview');
+    /* كل فتحة كاميرا بتبدأ من غير فلتر — الكلاس والستايل بيتصفّروا مع بعض */
+    if (pv) pv.style.filter = '';
+    fbox.querySelectorAll('.cam-f').forEach((x) => x.classList.toggle('on', (x.getAttribute('data-f') || '') === camFilter));
     fbox.querySelectorAll('.cam-f').forEach((b) => b.addEventListener('click', () => {
       camFilter = b.getAttribute('data-f') || '';
       if (pv) pv.style.filter = camFilter;
@@ -13136,6 +13146,7 @@ function camOverlay() {
   return ov;
 }
 function closeInAppCamera() {
+  camFilter = '';
   const ov = $('#cam-overlay');
   if (camState) {
     try { camState.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
