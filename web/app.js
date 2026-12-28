@@ -5602,6 +5602,20 @@ window.__dcFrancoUndo = () => { try { const i = document.getElementById('msg-inp
     try { openChatById(c.id); } catch (e) {}
   }, { passive: true });
 })();
+window.__dcActive = () => { try { return (activeChat && activeChat.id) || ''; } catch (e) { return ''; } };
+window.__dcSwipeOn = (dir, target) => {
+  /* سحب بيبدأ من عنصر معيّن (رسالة) — للتأكد إن الإيماءة مابتتنقلش من فوق الرسايل */
+  try {
+    const box = document.getElementById('messages');
+    const tg = target ? document.querySelector(target) : box;
+    if (!tg) return 'NOTARGET';
+    const mk = (x) => new Touch({ identifier: 2, target: tg, clientX: x, clientY: 300 });
+    const a = mk(dir < 0 ? 360 : 40), b = mk(dir < 0 ? 40 : 360);
+    tg.dispatchEvent(new TouchEvent('touchstart', { touches: [a], changedTouches: [a], bubbles: true }));
+    tg.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [b], bubbles: true }));
+    return 'OK';
+  } catch (e) { return String(e && e.message); }
+};
 window.__dcSwipe = (dir) => {
   try {
     const el4 = document.getElementById('messages');
