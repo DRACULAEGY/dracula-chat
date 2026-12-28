@@ -480,19 +480,43 @@ const initial = (name) => (name || '?').trim().charAt(0).toUpperCase();
 
 /* ساعات العمل: برّاها بس بيشتغل الرد الآلي — بتتحفظ على الجهاز (إعداد شخصي) */
 /* وسوم الرسايل: وسم شخصي على رسالة — على مستند المستخدم (users/{uid}.msgTags.<chatId>.<msgId>) وlocalStorage fallback */
+let _dcMsgTagsLocal = null;   /* كاش: بنقرا localStorage مرة واحدة بدل parse لكل رسالة في كل رندر */
+function msgTagsLocal() {
+  if (_dcMsgTagsLocal) return _dcMsgTagsLocal;
+  try { _dcMsgTagsLocal = JSON.parse(localStorage.getItem('dcMsgTags') || '{}') || {}; } catch (e) { _dcMsgTagsLocal = {}; }
+  return _dcMsgTagsLocal;
+}
 function msgTagGet(cid, mid) {
   if (!cid || !mid) return '';
   const p = (typeof myProfile !== 'undefined' && myProfile && myProfile.msgTags && myProfile.msgTags[cid] && myProfile.msgTags[cid][mid]) || '';
   if (p) return String(p);
-  try { const l = JSON.parse(localStorage.getItem('dcMsgTags') || '{}'); return String(((l[cid] || {})[mid]) || ''); } catch (e) { return ''; }
+  const l = msgTagsLocal();
+  return String(((l[cid] || {})[mid]) || '');
+}
+/* سقف الوسوم: ٢٠٠ لكل مستخدم (بيتقلم الأقدم) عشان مستند المستخدم مايتضخمش */
+function msgTagFlat(l) {
+  const out = [];
+  Object.keys(l || {}).forEach((cid) => Object.keys(l[cid] || {}).forEach((mid) => out.push([cid, mid])));
+  return out;
+}
+function msgTagCap() {
+  const v = Number((typeof window !== 'undefined' && window.__dcMsgTagMax) || 200);
+  return isFinite(v) && v > 0 ? v : 200;
 }
 async function msgTagSet(cid, mid, txt) {
   if (!cid || !mid) return;
   const v = String(txt || '').trim().slice(0, 20);
+  const dropped = [];
   try {
-    const l = JSON.parse(localStorage.getItem('dcMsgTags') || '{}');
+    const l = msgTagsLocal();
     l[cid] = l[cid] || {};
     if (v) l[cid][mid] = v; else delete l[cid][mid];
+    /* تقليم الأقدم لو عدّينا السقف */
+    const cap = msgTagCap();
+    const flat = msgTagFlat(l);
+    if (flat.length > cap) {
+      flat.slice(0, flat.length - cap).forEach(([c2, m2]) => { delete l[c2][m2]; dropped.push([c2, m2]); });
+    }
     localStorage.setItem('dcMsgTags', JSON.stringify(l));
   } catch (e) {}
   try {
@@ -504,7 +528,9 @@ async function msgTagSet(cid, mid, txt) {
   } catch (e) {}
   try {
     if (typeof me !== 'undefined' && me && me.uid) {
-      const patch = {}; patch['msgTags.' + cid + '.' + mid] = v ? v : deleteField();
+      const patch = {};
+      patch['msgTags.' + cid + '.' + mid] = v ? v : deleteField();
+      dropped.forEach(([c2, m2]) => { patch['msgTags.' + c2 + '.' + m2] = deleteField(); });
       await updateDoc(doc(db, 'users', me.uid), patch);
     }
   } catch (e) { toast('الوسم اتحفظ على الجهاز بس — الحفظ على الحساب ماحصلش'); }
