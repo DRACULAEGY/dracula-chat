@@ -6148,7 +6148,7 @@ function semExpand(q) {
 function dchatSmartSearch() {
   const docs = (lastMessagesSnap && lastMessagesSnap.docs) || window.__dcLastMsgs || [];
   openModal('بحث دلالي',
-    '<p class="muted small" style="margin-top:0">بيدوّر بالمعنى مش بالحرف: «فلوس» بيلاقي «جنيه» و«مبلغ» و«دفع» كمان.</p>' +
+    '<p class="muted small" style="margin-top:0">بيدوّر بمرادفات محفوظة، مش بالذكاء الاصطناعي. المرادفات المتاحة: ' + esc(Object.keys(SEM_SYN).join(' · ')) + '</p>' +
     '<label class="field"><span>بتدوّر على إيه؟</span><input id="sem-q" placeholder="فلوس / موعد / سفر"></label>' +
     '<div id="sem-out" class="muted small"></div>',
     'تمام', () => closeModal());
@@ -6211,9 +6211,58 @@ function openThemeStore() {
 }
 window.__dcThemeStore = openThemeStore;
 
-/* ردود صوتية سريعة: تسجيل قصير بيتحفظ على الجهاز، وضغطة واحدة بتبعته في المحادثة المفتوحة */
+/* ردود صوتية سريعة: الصوت نفسه في IndexedDB، وlocalStorage للمفاتيح الصغيرة بس.
+   السبب: سقف الـlocalStorage ~٥ ميجا، ولو الصوت اتخزن فيه ممكن يقفل الـorigin كله
+   وتفشل الكتابات التانية (المسودات، الإعدادات) بصمت. */
+const QV_DB = 'dchat-qv', QV_STORE = 'blobs', QV_MAX = 6, QV_MAX_BYTES = 1.5 * 1024 * 1024;
+function qvDb() {
+  return new Promise((resolve, reject) => {
+    try {
+      const r = indexedDB.open(QV_DB, 1);
+      r.onupgradeneeded = () => { try { r.result.createObjectStore(QV_STORE, { keyPath: 'id' }); } catch (e) {} };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    } catch (e) { reject(e); }
+  });
+}
+async function qvPut(id, blob) {
+  const db = await qvDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(QV_STORE, 'readwrite');
+    tx.objectStore(QV_STORE).put({ id, blob });
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function qvGetBlob(id) {
+  const db = await qvDb();
+  return new Promise((resolve) => {
+    const tx = db.transaction(QV_STORE, 'readonly');
+    const rq = tx.objectStore(QV_STORE).get(id);
+    rq.onsuccess = () => resolve(rq.result ? rq.result.blob : null);
+    rq.onerror = () => resolve(null);
+  });
+}
+async function qvDel(id) {
+  try {
+    const db = await qvDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction(QV_STORE, 'readwrite');
+      tx.objectStore(QV_STORE).delete(id);
+      tx.oncomplete = resolve; tx.onerror = resolve;
+    });
+  } catch (e) {}
+}
 function qvList() { try { return JSON.parse(localStorage.getItem('dcQuickVoice') || '[]') || []; } catch (e) { return []; } }
-function qvSave(l) { try { localStorage.setItem('dcQuickVoice', JSON.stringify((l || []).slice(-6))); } catch (e) {} }
+function qvSaveMeta(l) { try { localStorage.setItem('dcQuickVoice', JSON.stringify((l || []).slice(-QV_MAX))); } catch (e) {} }
+/* السقف: آخر ٦ ردود وبحد أقصى ١.٥ ميجا — الأقدم بيتشال الأول */
+async function qvTrim(list) {
+  let l = (list || []).slice();
+  while (l.length > QV_MAX) { const g = l.shift(); await qvDel(g.id); }
+  let total = l.reduce((a, x) => a + (Number(x.size) || 0), 0);
+  while (l.length > 1 && total > QV_MAX_BYTES) { const g = l.shift(); total -= Number(g.size) || 0; await qvDel(g.id); }
+  return l;
+}
 let qvRec = null, qvChunks = [], qvT0 = 0;
 async function qvStart() {
   try {
@@ -6227,29 +6276,33 @@ async function qvStart() {
 function qvStop() {
   return new Promise((resolve) => {
     if (!qvRec) return resolve('NOREC');
-    qvRec.onstop = () => {
+    qvRec.onstop = async () => {
       try { qvRec.stream.getTracks().forEach((t) => t.stop()); } catch (e) {}
       const blob = new Blob(qvChunks, { type: (qvChunks[0] && qvChunks[0].type) || 'audio/webm' });
-      const fr = new FileReader();
-      fr.onload = () => {
+      qvRec = null;
+      const id = 'qv' + Date.now();
+      try {
+        await qvPut(id, blob);
         const l = qvList();
-        l.push({ id: 'qv' + Date.now(), data: String(fr.result), secs: Math.max(1, Math.round((Date.now() - qvT0) / 1000)) });
-        qvSave(l); qvRec = null;
-        resolve('SAVED:' + l.length);
-      };
-      fr.readAsDataURL(blob);
+        l.push({ id, secs: Math.max(1, Math.round((Date.now() - qvT0) / 1000)), size: blob.size });
+        qvSaveMeta(await qvTrim(l));
+        resolve('SAVED:' + qvList().length);
+      } catch (e) { resolve('ERR:store'); }
     };
     try { qvRec.stop(); } catch (e) { resolve('ERR'); }
   });
 }
 async function qvSend(id) {
-  const it = qvList().find((x) => x.id === id);
-  if (!it) return 'NOTFOUND';
   try {
-    const blob = await (await fetch(it.data)).blob();
+    const blob = await qvGetBlob(id);
+    if (!blob) return 'NOTFOUND';
     await sendVoice(blob);
     return 'SENT';
   } catch (e) { return 'ERR:' + ((e && e.message) || e); }
+}
+async function qvDelete(id) {
+  await qvDel(id);
+  qvSaveMeta(qvList().filter((x) => x.id !== id));
 }
 function openQuickVoice() {
   const list = qvList();
@@ -6282,12 +6335,12 @@ function openQuickVoice() {
     toast(r === 'SENT' ? 'اتبعت' : 'مابعتش');
     if (r === 'SENT') closeModal();
   }));
-  document.querySelectorAll('.qv-del').forEach((b) => b.addEventListener('click', () => {
-    qvSave(qvList().filter((x) => x.id !== b.getAttribute('data-qv')));
+  document.querySelectorAll('.qv-del').forEach((b) => b.addEventListener('click', async () => {
+    await qvDelete(b.getAttribute('data-qv'));
     closeModal(); openQuickVoice();
   }));
 }
-window.__dcQuickVoice = { open: openQuickVoice, start: qvStart, stop: qvStop, send: qvSend, list: qvList };
+window.__dcQuickVoice = { open: openQuickVoice, start: qvStart, stop: qvStop, send: qvSend, list: qvList, del: qvDelete, trim: qvTrim };
 
 /* دليل القنوات: كل القنوات اللي انت مشترك فيها في مكان واحد، مع بحث سريع */
 function openChannelsDir() {

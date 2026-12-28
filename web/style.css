@@ -2015,3 +2015,8 @@ body.dc-watch #chat-list .row .sub,body.dc-watch #chat-list .row .when{font-size
 .sys-line{text-align:center;font-size:12px;color:#9fb0c4;margin:6px 12px;unicode-bidi:plaintext}
 /* قص مربّع في عارض الصور */
 .mv-img.mv-sq{aspect-ratio:1/1;object-fit:cover;max-height:70vh}
+/* وضع ووكي توكي: الزر لازم يبان إنه في وضع مختلف، وإلا المستخدم يفتكر المايك باظ */
+.mic-btn.walkie{background:#e5484d;color:#fff;border-color:#ff7a7f;box-shadow:0 0 0 3px rgba(229,72,77,.28);position:relative}
+.mic-btn.walkie::after{content:'●';position:absolute;top:-4px;inset-inline-end:-4px;font-size:10px;color:#ffd1d3}
+.mic-btn.walkie.recording{animation:dcWalkiePulse 1s infinite}
+@keyframes dcWalkiePulse{0%{box-shadow:0 0 0 3px rgba(229,72,77,.28)}50%{box-shadow:0 0 0 8px rgba(229,72,77,.12)}100%{box-shadow:0 0 0 3px rgba(229,72,77,.28)}}
