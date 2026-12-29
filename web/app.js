@@ -14244,11 +14244,11 @@ document.addEventListener('click', (ev) => {
 /* وصف بديل للصور (Alt) */
 function openImageAlt(ref, m) {
   openModal('وصف الصورة',
-    '<label class="field"><span>وصف بديل للصورة</span><input id="img-alt" placeholder="مثال: صورة للساحل وقت الغروب" value="' + esc(m.alt || '') + '"></label>' +
+    '<label class="field"><span>وصف بديل للصورة</span><input id="img-alt" maxlength="120" placeholder="مثال: صورة للساحل وقت الغروب" value="' + esc(m.alt || '') + '"></label>' +
     '<p class="muted small">الوصف بيظهر للقارئ الشاشي وفي عارض الصور — سيب الخانة فاضية لو عايز تشيله.</p>',
     'حفظ', async () => {
       const el = document.getElementById('img-alt');
-      const v = ((el && el.value) || '').trim();
+      const v = ((el && el.value) || '').trim().slice(0, 120);
       closeModal();
       try {
         await updateDoc((ref && ref.ref) || ref, { alt: v });
@@ -14812,8 +14812,9 @@ messageActions = function (ref, m) {
     };
     rows.push(pinRow);
   }
-  /* القواعد بقت بتسمح للمرسل بتعديل alt على رسالته، فالصف بقى شغال على السيرفر */
-  if ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || '')))) {
+  /* وصف الصورة: القواعد بتسمح للمرسل بس بتعديل alt على رسالته، فالصف لرسايلي أنا بس —
+     على صورة حد تاني الـupdateDoc هيرجع permission-denied وتوشت خطأ بلا فايدة. */
+  if (mine && ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || ''))))) {
     const altRow = tgRow('info', m.alt ? 'تعديل وصف الصورة' : 'وصف الصورة (Alt)');
     altRow.onclick = () => { tgClosePanels(); openImageAlt(ref, m); };
     rows.push(altRow);
