@@ -1,0 +1,189 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function membersOf(cid) { return get(/databases/$(database)/documents/chats/$(cid)).data.members; }
+    function otherMember(cid, who) {
+      let m = get(/databases/$(database)/documents/chats/$(cid)).data.members;
+      return m[0] == who ? m[1] : m[0];
+    }
+    // Private settings live in users/{uid}/private/me, which only the owner can read.
+    function priv(uid) { return /databases/$(database)/documents/users/$(uid)/private/me; }
+    function hasChat(a, b) {
+      return exists(/databases/$(database)/documents/chats/$(a + '_' + b))
+          || exists(/databases/$(database)/documents/chats/$(b + '_' + a));
+    }
+    // Privacy: a recipient decides who may write to them. Missing setting means everyone.
+    function allowOf(uid) {
+      let p = priv(uid);
+      return exists(p) ? get(p).data.get('allowFrom', 'all') : 'all';
+    }
+    // 'chats' means «اللي كلّمتهم أنا»: the recipient wrote to them first, and that list
+    // lives on the recipient's own private document, so nobody can add themselves to it.
+    function talkedTo(uid, who) {
+      let p = priv(uid);
+      return exists(p) && (who in get(p).data.get('allowedUids', []));
+    }
+    function canMessage(them) {
+      let v = allowOf(them);
+      return v == 'all' || (v == 'chats' && talkedTo(them, request.auth.uid));
+    }
+    // A chat with yourself (رسالة لنفسك) has one member: you.
+    function selfChat(cid) {
+      let m = get(/databases/$(database)/documents/chats/$(cid)).data.members;
+      return m.size() == 1 && m[0] == request.auth.uid;
+    }
+    // A group carries type=group and an admins list on its document.
+    function isGroup(cid) { return get(/databases/$(database)/documents/chats/$(cid)).data.get('type', 'direct') == 'group'; }
+    function chatPath(cid) { return /databases/$(database)/documents/chats/$(cid); }
+    // Who runs a group or a channel: the creator, or anyone in its admins list.
+    function isManagerData(d, uid) { return uid in d.members && (uid == d.get('createdBy', '') || uid in d.get('admins', [])); }
+    function chatDoc(cid) { return get(chatPath(cid)).data; }
+    function isChatManager(cid) { return isManagerData(chatDoc(cid), request.auth.uid); }
+    // A channel is a group whose posts come from its managers only.
+    function isChannelChat(cid) { return chatDoc(cid).get('channel', false) == true; }
+    // Privacy: a hidden account is not findable by phone number.
+    function visibilityOf(uid) {
+      let p = priv(uid);
+      return exists(p) ? get(p).data.get('searchVisibility', 'all') : 'all';
+    }
+    function visibleTo(owner) {
+      let v = visibilityOf(owner);
+      return v == 'all' || (v == 'chats' && talkedTo(owner, request.auth.uid));
+    }
+
+    function joinInvitePath(code){return/databases/$(database)/documents/communityInvites/$(code);}function joinRequestPath(cid,uid){return/databases/$(database)/documents/chats/$(cid)/joinRequests/$(uid);}function communityManager(c,uid){return(c.get('type','')=='group'||c.get('channel',false)==true)&&uid in c.members&&(uid==c.get('createdBy','')||uid in c.get('admins',[]));}function inviteOpen(inv,cid){return inv.chatId==cid&&inv.revoked==false&&inv.expiresAt>request.time&&communityManager(get(chatPath(cid)).data,inv.createdBy);}function inviteCode(code){return code is string&&code.matches('^[0-9a-f]{32}$');}function oneJoined(before,after,uid){return!(uid in before.members)&&after.diff(before).affectedKeys().hasOnly(['members'])&&after.members==before.members.concat([uid]);}function approvedJoinWrite(cid){let before=resource.data;let after=request.resource.data;let n=after.members.size();let uid=after.members[n-1];let p=joinRequestPath(cid,uid);return communityManager(before,request.auth.uid)&&n==before.members.size()+1&&oneJoined(before,after,uid)&&get(p).data.status=='pending'&&getAfter(p).data.status=='accepted'&&getAfter(p).data.decidedBy==request.auth.uid;}match/communityInvites/{code}{allow get:if signedIn()&&(communityManager(get(chatPath(resource.data.chatId)).data,request.auth.uid)||inviteOpen(resource.data,resource.data.chatId));allow create:if signedIn()&&inviteCode(code)&&request.resource.data.keys().hasOnly(['chatId','name','channel','createdBy','expiresAt','revoked'])&&request.resource.data.createdBy==request.auth.uid&&request.resource.data.chatId is string&&request.resource.data.name is string&&request.resource.data.name.size()<=160&&request.resource.data.channel is bool&&request.resource.data.expiresAt is timestamp&&request.resource.data.expiresAt<=request.time+duration.value(8,'d')&&inviteOpen(request.resource.data,request.resource.data.chatId)&&request.resource.data.name==get(chatPath(request.resource.data.chatId)).data.get('name','')&&request.resource.data.channel==get(chatPath(request.resource.data.chatId)).data.get('channel',false);allow update:if signedIn()&&communityManager(get(chatPath(resource.data.chatId)).data,request.auth.uid)&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revoked'])&&request.resource.data.revoked==true;}match/chats/{cid}/joinRequests/{uid}{allow get:if signedIn()&&(request.auth.uid==uid||communityManager(get(chatPath(cid)).data,request.auth.uid));allow list:if signedIn()&&communityManager(get(chatPath(cid)).data,request.auth.uid);allow create:if signedIn()&&request.auth.uid==uid&&!(uid in get(chatPath(cid)).data.members)&&request.resource.data.keys().hasOnly(['invite','status','createdAt'])&&inviteCode(request.resource.data.invite)&&request.resource.data.status=='pending'&&request.resource.data.createdAt==request.time&&inviteOpen(get(joinInvitePath(request.resource.data.invite)).data,cid);allow update:if signedIn()&&communityManager(get(chatPath(cid)).data,request.auth.uid)&&resource.data.status=='pending'&&request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','decidedBy','decidedAt'])&&request.resource.data.decidedBy==request.auth.uid&&request.resource.data.decidedAt==request.time&&(request.resource.data.status=='rejected'||(request.resource.data.status=='accepted'&&inviteOpen(get(joinInvitePath(resource.data.invite)).data,cid)&&oneJoined(get(chatPath(cid)).data,getAfter(chatPath(cid)).data,uid)));}match/chats/{cid}{allow update:if signedIn()&&approvedJoinWrite(cid);}
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+    match /users/{uid}/private/{doc} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+    match /phones/{phone} {
+      allow get: if signedIn() && visibleTo(resource.data.uid);
+      allow list: if false;
+      allow create, update: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow delete: if false;
+    }
+    match /chats/{chatId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && request.auth.uid in request.resource.data.members;
+      // Who may change what on a chat document:
+      //  1. any member: everything except the member list, the admins list and the creator
+      //     (and a group/channel name only if that member runs it)
+      //  2. a manager (creator or admin): add or remove members, admins list untouched,
+      //     so an admin still cannot make himself one
+      //  3. the creator alone: promote or demote an admin, member list untouched, and he
+      //     always stays an admin himself
+      //  4. any member: leave by removing exactly himself, nothing else
+      allow update: if signedIn()
+                    && request.auth.uid in resource.data.members
+                    && request.resource.data.get('createdBy', '') == resource.data.get('createdBy', '')
+                    // channel/type are fixed at creation and never change afterwards
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['channel', 'type'])
+                    && (
+                      (request.resource.data.members == resource.data.members
+                       && request.resource.data.get('admins', []) == resource.data.get('admins', [])
+                       && ((resource.data.get('type', 'direct') != 'group'
+                            && resource.data.get('channel', false) != true)
+                           || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['name', 'channel', 'type'])
+                           || isManagerData(resource.data, request.auth.uid)))
+                      || (
+                        isManagerData(resource.data, request.auth.uid)
+                        && request.resource.data.get('admins', []) == resource.data.get('admins', [])
+                        && request.resource.data.members.size() >= 1
+                        && request.auth.uid in request.resource.data.members
+                      )
+                      || (
+                        request.auth.uid == resource.data.get('createdBy', '')
+                        && request.resource.data.members == resource.data.members
+                      )
+                      || (
+                        request.resource.data.members == resource.data.members.removeAll([request.auth.uid])
+                        && (request.resource.data.get('admins', []) == resource.data.get('admins', [])
+                            || request.resource.data.get('admins', []) == resource.data.get('admins', []).removeAll([request.auth.uid]))
+                        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['name', 'channel', 'type'])
+                      )
+                    );
+      allow delete: if false;
+      match /messages/{msgId} {
+        allow read: if signedIn() && request.auth.uid in membersOf(chatId);
+        // In a channel only its managers post; in a group every member may.
+        allow create: if signedIn() && request.resource.data.from == request.auth.uid
+                      && request.auth.uid in membersOf(chatId)
+                      && (selfChat(chatId)
+                          || (isGroup(chatId) && (!isChannelChat(chatId) || isChatManager(chatId)))
+                          || (!isGroup(chatId) && !isChannelChat(chatId)
+                              && canMessage(otherMember(chatId, request.auth.uid))));
+        // Your own message can be edited or deleted for both sides, and nothing else can change:
+        // text, editedAt and deleted only.
+        allow update: if signedIn() && request.auth.uid in membersOf(chatId)
+                      && (
+                        (resource.data.from == request.auth.uid
+                         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt', 'deleted']))
+                        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+                      );
+        allow delete: if false;
+      }
+    }
+    // Voice notes and files: the payload is its own document, so opening a chat downloads text
+    // only. Only the two people in the chat can read it, and only the sender can create it.
+    match /voiceNotes/{noteId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+                    && request.auth.uid in request.resource.data.members;
+      // The sender may remove their own payload when the message it belongs to is deleted.
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.from == request.auth.uid
+                    && request.auth.uid in resource.data.members;
+    }
+    match /fileNotes/{noteId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+                    && request.auth.uid in request.resource.data.members;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.from == request.auth.uid
+                    && request.auth.uid in resource.data.members;
+    }
+    // «كلّم سمسم»: he asks to be rung back; only he can create one, and only for himself.
+    match /callRequests/{reqId} {
+      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid;
+      // The person being asked (سمسم) marks it done or unanswered; nobody else may touch it.
+      allow update: if signedIn() && resource.data.to == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'attempts', 'handledAt']);
+      allow delete: if false;
+    }
+    // ستوري ٢٤ ساعة: anyone signed in may see unexpired stories, only the author may create one.
+    match /stories/{storyId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+                    && request.resource.data.expiresAt is int
+                    && request.resource.data.expiresAt <= request.time.toMillis() + 25 * 60 * 60 * 1000;
+      allow update, delete: if false;
+    }
+    match /calls/{callId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && request.resource.data.from == request.auth.uid
+                    && request.auth.uid in request.resource.data.members
+                    && canMessage(request.resource.data.to);
+      allow update: if signedIn() && request.auth.uid in resource.data.members;
+      // A call that has ended is removed by one of its two members. The candidates go first,
+      // while the call document still exists for the membership check below.
+      allow delete: if signedIn() && request.auth.uid in resource.data.members;
+      match /ice/{iceId} {
+        allow read, create: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.members;
+        allow update: if false;
+        allow delete: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.members;
+      }
+    }
+  }
+}
+
+
+
+
