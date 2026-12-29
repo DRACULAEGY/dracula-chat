@@ -14812,7 +14812,8 @@ messageActions = function (ref, m) {
     };
     rows.push(pinRow);
   }
-  if (false && ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || ''))))) {
+  /* القواعد بقت بتسمح للمرسل بتعديل alt على رسالته، فالصف بقى شغال على السيرفر */
+  if ((m.type === 'image') || (m.type === 'file' && m.file && /^image\//.test(String(m.file.mime || '')))) {
     const altRow = tgRow('info', m.alt ? 'تعديل وصف الصورة' : 'وصف الصورة (Alt)');
     altRow.onclick = () => { tgClosePanels(); openImageAlt(ref, m); };
     rows.push(altRow);
