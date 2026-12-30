@@ -12834,7 +12834,9 @@ async function maybeAutoReply(chats) {
     /* «رسالة جديدة» = وقت آخر رسالة اتغير، مش «المرسل اتغير»: لو نفس الطرف بعت تاني
        (الحالة العادية لما محدش بيرد) المقارنة بالمرسل كانت بتخلي الرد الآلي مايشتغلش خالص. */
     const isNew = from && from !== me.uid && at && at !== before.at && (now - at) < 120000;
-    const skip = !isNew || c.lastAuto || (activeChat && activeChat.id === c.id) || (autoLast[c.id] && now - autoLast[c.id] < 3600000);
+    /* `lastAuto` كان قفل دايم: بيتكتب مرة ومايتشالش أبدًا، فالرد الآلي بيشتغل مرة واحدة في عمر المحادثة.
+       الشرط الوحيد اللي بيمنع التكرار هو `autoLast` (مرة كل ساعة) + إن الرسالة جديدة (آخر دقيقتين). */
+    const skip = !isNew || (activeChat && activeChat.id === c.id) || (autoLast[c.id] && now - autoLast[c.id] < 3600000);
     if (skip) continue;
     const peerUid = from;
     if (!peerUid || peerUid === me.uid) continue;
