@@ -3074,6 +3074,7 @@ async function openProfileModal(section) {
       myProfile = Object.assign({}, myProfile, patch);
       if (patch.searchVisibility) {
         try { await setDoc(doc(db, 'users', me.uid), { visibility: patch.searchVisibility }, { merge: true }); } catch (e) {}
+        try { await dcSyncDirectory(); } catch (e) {}
       }
       if (patch.phone && String(patch.phone).length >= 10) await reservePhone(patch.phone, me.uid);
       if (patch.name) { try { await updateProfile(auth.currentUser, { displayName: patch.name }); } catch (e) {} }
@@ -15478,11 +15479,13 @@ setInterval(tgDropEmptyBubbles, 1500);
   function talkedTo(uid) {
     return (allChats || []).some((c) => (c.members || []).indexOf(uid) >= 0);
   }
+  /* الدليل بقى في directory/{uid}: مستند بيكتبه صاحبه لما يفعّل الظهور، وقواعدُه بترجّع
+     للمسجّلين المستندات اللي فيها visible == true بس — فمفيش سحب لكل الأرقام من برّه التطبيق. */
   async function loadDirectory(force) {
     if (!force && DIR.rows.length && Date.now() - DIR.at < 600000) return DIR.rows;
     let rows = [];
     try {
-      const snap = await getDocs(query(collection(db, 'users'), limit(300)));
+      const snap = await getDocs(query(collection(db, 'directory'), where('visible', '==', true), limit(300)));
       snap.forEach((d) => {
         const u = d.data() || {};
         const uid = d.id;
@@ -15499,6 +15502,22 @@ setInterval(tgDropEmptyBubbles, 1500);
     DIR = { at: Date.now(), rows };
     return rows;
   }
+  /* كتابة/مسح مستند الدليل حسب إعداد الظهور — الظهور الكامل بس هو اللي بيتنشر */
+  async function dcSyncDirectory() {
+    if (!me) return 'nome';
+    const vis = ((myProfile && myProfile.searchVisibility) || 'all');
+    const name = String((myProfile && myProfile.name) || '').trim().slice(0, 80);
+    const phone = normPhone((myProfile && myProfile.phone) || '');
+    const ref = doc(db, 'directory', me.uid);
+    if (vis !== 'all' || (!name && !phone)) {
+      try { await deleteDoc(ref); return 'deleted'; } catch (e) { return 'delerr:' + ((e && e.code) || ''); }
+    }
+    try {
+      await setDoc(ref, { uid: me.uid, visible: true, name, phone, photoURL: (myProfile && myProfile.photoURL) || '', at: Date.now() }, { merge: true });
+      return 'written';
+    } catch (e) { return 'err:' + ((e && e.code) || ''); }
+  }
+  window.__dcSyncDirectory = () => dcSyncDirectory();
   function deviceContacts() {
     let raw = null;
     try { raw = window.NativeContacts ? window.NativeContacts.list() : null; } catch (e) { raw = null; }
