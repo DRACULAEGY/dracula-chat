@@ -2191,7 +2191,13 @@ onAuthStateChanged(auth, async (user) => {
           if (!nearbyLast) {
             /* مفيش طلب موقع من غير فعل المستخدم: لو الإذن مش ممنوح بالفعل، نسيبها لشاشة «الناس القريبين» */
             let granted = false;
-            try { granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch (e) { granted = false; }
+            try {
+              if (navigator.permissions && navigator.permissions.query) {
+                granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted';
+              } else {
+                granted = geoGrantedFlag();   /* سفاري: مفيش permissions.query */
+              }
+            } catch (e) { granted = geoGrantedFlag(); }
             if (granted) {
               const pos = await nearbyGetPos();
               if (pos) nearbyLast = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 };
@@ -6897,12 +6903,21 @@ function nearKm(a, b) {
   const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
 }
+/* علم محلي: «الموقع اتفعّل على الجهاز ده قبل كده». سفاري ماعندهاش permissions.query
+   لـgeolocation، فمن غيره كانت النبضة بتفكر الإذن مش ممنوح ومابتشتغلش خالص. */
+function geoGrantedFlag() { try { return localStorage.getItem('dchat.geoGranted') === '1'; } catch (e) { return false; } }
 function nearbyGetPos() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
-      () => resolve(null), { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
+      (p) => {
+        try { localStorage.setItem('dchat.geoGranted', '1'); } catch (e) {}
+        resolve({ lat: p.coords.latitude, lon: p.coords.longitude });
+      },
+      (err) => {
+        try { if (err && err.code === 1) localStorage.removeItem('dchat.geoGranted'); } catch (e) {}
+        resolve(null);
+      }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
   });
 }
 /* نبضة الظهور: طول ما الخاصية مفعّلة والتطبيق مفتوح، بنجدّد صلاحية السجل كل ١٠ دقايق بالآخر موقع
