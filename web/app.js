@@ -15624,9 +15624,9 @@ setInterval(tgDropEmptyBubbles, 1500);
     const match = (c) => !q || (c.name || '').toLowerCase().indexOf(q) >= 0 || (qd.length >= 3 && c.phone.indexOf(qd) >= 0);
     const onApp = dir.filter(match);
     const onPhone = dev.filter(match);
-    list.innerHTML = '';
+    list.innerHTML = _visNote;
     if (!onApp.length && !onPhone.length) {
-      list.innerHTML = '<p class="muted small" style="padding:18px;text-align:center">' + (q ? 'مفيش حد بالاسم ده' : 'مفيش حد لسه — أول ما حد يسجل في التطبيق هتلاقيه هنا') + '</p>';
+      list.insertAdjacentHTML('beforeend', '<p class="muted small" style="padding:18px;text-align:center">' + (q ? 'مفيش حد بالاسم ده' : 'مفيش حد لسه — أول ما حد يسجل في التطبيق هتلاقيه هنا') + '</p>');
       return;
     }
     if (onApp.length) {
