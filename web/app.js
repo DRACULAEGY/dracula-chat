@@ -2170,12 +2170,15 @@ onAuthStateChanged(auth, async (user) => {
     if (!window.__dcNearbySwept) {
       window.__dcNearbySwept = true;
       setTimeout(async () => {
-        /* بنمسح مستند الموقع بتاعي في كل فتح للتطبيق من غير أي شرط: القاعدة بترفض get لسجل منتهي
-           فمفيش طريقة نتأكد، والظهور أصله بيبدأ من الشاشة في كل مرة. كده مفيش إحداثيات بتقعد متخزّنة. */
+        /* تنضيف سجل الموقع: بنمسحه بس لو صلاحيته خلصت (التطبيق كان مقفول فترة).
+           القاعدة بترفض get لسجل منتهي، فبنعتمد على `nearbyUntil` المكتوب على مستند المستخدم نفسه.
+           مش بنلمس nearbyOn هنا خالص — الإطفاء قرار المستخدم مش قرار فتح التطبيق.
+           ولو مفيش سجل منتهي: مفيش أي قراية أو كتابة زيادة. */
+        const until = Number((myProfile && myProfile.nearbyUntil) || 0);
+        if (!until || until > Date.now()) return;
         window.__dcSweepLog = ['start:' + (me && me.uid)];
         try { await deleteDoc(doc(db, 'nearby', me.uid)); window.__dcSweepLog.push('del:ok'); } catch (e) { window.__dcSweepLog.push('del:' + ((e && e.code) || 'err')); }
-        try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); window.__dcSweepLog.push('flag:ok'); } catch (e) { window.__dcSweepLog.push('flag:' + ((e && e.code) || 'err')); }
-        if (myProfile) myProfile.nearbyOn = false;
+        try { await setDoc(doc(db, 'users', me.uid), { nearbyUntil: deleteField() }, { merge: true }); window.__dcSweepLog.push('until:cleared'); } catch (e) { window.__dcSweepLog.push('until:' + ((e && e.code) || 'err')); }
       }, 4000);
     }
     if (!window.__dcDirSyncedOnce) {
@@ -6881,10 +6884,32 @@ function nearbyGetPos() {
       () => resolve(null), { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
   });
 }
+/* نبضة الظهور: طول ما الخاصية مفعّلة والتطبيق مفتوح، بنجدّد صلاحية السجل كل ١٠ دقايق بالآخر موقع
+   معروف — عشان «لحد ما تقفلها» تبقى صح. لو التطبيق اتقفل، السجل بيخلص بعد ٣٠ دقيقة والسويب بيمسحه
+   عند الفتح، ومفيش إحداثيات بتقعد على السيرفر. */
+function nearbyHeartbeatStart() {
+  try { clearInterval(window.__dcNearbyBeat); } catch (e) {}
+  window.__dcNearbyBeat = setInterval(async () => {
+    try {
+      if (!(myProfile && myProfile.nearbyOn)) return;
+      if (document.visibilityState !== 'visible') return;
+      const pos = (myProfile && myProfile.nearby) || null;
+      if (!pos) return;
+      const until = Date.now() + 30 * 60 * 1000;
+      await setDoc(doc(db, 'nearby', me.uid), {
+        lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
+        at: Date.now(), visible: true, expiresAt: new Date(until),
+        name: String((myProfile && myProfile.name) || '').slice(0, 40),
+      });
+      await setDoc(doc(db, 'users', me.uid), { nearbyUntil: until }, { merge: true });
+      if (myProfile) myProfile.nearbyUntil = until;
+    } catch (e) {}
+  }, 10 * 60 * 1000);
+}
 async function openNearby() {
   const on = !!(myProfile && myProfile.nearbyOn);
   openModal('الناس القريبين',
-    '<p class="muted small" style="margin-top:0">اختياري. موقعك التقريبي (≈١ كم) بيتحفظ على حسابك، وبيظهر لأي حد مفعّل الخاصية — لحد ما تقفلها. بيتقرا مرة واحدة وقت فتح الشاشة، ومفيش تتبّع في الخلفية.</p>' +
+    '<p class="muted small" style="margin-top:0">اختياري. موقعك التقريبي (≈١ كم) بيتحفظ على حسابك، وبيظهر لأي حد مفعّل الخاصية — لحد ما تقفلها. الصلاحية ٣٠ دقيقة وبتتجدد كل ما تفتح الشاشة دي أو كل ١٠ دقايق والتطبيق مفتوح؛ لو التطبيق اتقفل، سجل موقعك بيتمسح بعد ٣٠ دقيقة. مفيش تتبّع في الخلفية.</p>' +
     '<label class="prof-row" style="cursor:pointer"><b>فعّل ظهوري للقريبين (٥ كم)</b><input id="nb-on" type="checkbox"' + (on ? ' checked' : '') + '></label>' +
     '<div id="nb-out" class="muted small" style="margin-top:8px"></div>',
     'تمام', () => closeModal());
@@ -6893,9 +6918,10 @@ async function openNearby() {
     const want = !!(document.getElementById('nb-on') || {}).checked;
     if (!want) {
       /* القفل بيمسح سجل الموقع نفسه من مجموعة nearby — مفيش إحداثيات بتفضل */
-      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+      try { clearInterval(window.__dcNearbyBeat); } catch (e) {}
+      try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false, nearbyUntil: deleteField() }, { merge: true }); } catch (e) {}
       try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
-      if (myProfile) { myProfile.nearbyOn = false; delete myProfile.nearby; }
+      if (myProfile) { myProfile.nearbyOn = false; myProfile.nearbyUntil = 0; delete myProfile.nearby; }
       if (out) out.textContent = 'مقفول — محدش بيشوفك، وموقعك اتشال من حسابك.';
       return;
     }
@@ -6904,22 +6930,18 @@ async function openNearby() {
     if (!pos) { if (out) out.textContent = 'مش قادر أجيب موقعك — اتأكد من إذن الموقع.'; return; }
     /* مجموعة مستقلة `nearby` — مش مستند البروفايل، عشان القواعد تقفلها على نفسها */
     try {
+      const until = Date.now() + 30 * 60 * 1000;
       await setDoc(doc(db, 'nearby', me.uid), {
         lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
         at: Date.now(), visible: true,
-        /* الصلاحية ٣٠ دقيقة — القاعدة بتسمح بالـget بس قبل الوقت ده، والعميل بيحذف المستند بعده */
-        expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        /* الصلاحية ٣٠ دقيقة — القاعدة بتسمح بالـget بس قبل الوقت ده، والعميل بيجدّدها بالنبضة */
+        expiresAt: new Date(until),
         name: String((myProfile && myProfile.name) || '').slice(0, 40),
       });
-      await setDoc(doc(db, 'users', me.uid), { nearbyOn: true }, { merge: true });
-      /* الإحداثيات مابتقعدش على السيرفر للأبد: بنمسح المستند لحظة انتهاء صلاحيته */
-      try {
-        clearTimeout(window.__dcNearbyExpire);
-        window.__dcNearbyExpire = setTimeout(() => {
-          try { deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
-          try { setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
-        }, 30 * 60 * 1000 + 5000);
-      } catch (e) {}
+      /* nearbyUntil على مستند المستخدم = علامة التنضيف: السويب بيمسح السجل بس لو الوقت ده عدّى */
+      await setDoc(doc(db, 'users', me.uid), { nearbyOn: true, nearbyUntil: until }, { merge: true });
+      if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearby = pos; }
+      nearbyHeartbeatStart();
     } catch (e) { if (out) out.textContent = 'مش قادر أسجّل موقعك — القواعد مابتسمحش بالكتابة.'; return; }
     if (myProfile) { myProfile.nearbyOn = true; myProfile.nearby = pos; }
     if (out) out.textContent = 'بدوّر على ناس قريبة…';
@@ -16011,7 +16033,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
-      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? 'مفعّل — ٥ كم' : 'مقفول — اختياري', go: () => openNearby() },
+      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? 'مفعّل — ٥ كم · بيتجدد من الشاشة' : 'مقفول — اختياري', go: () => openNearby() },
       { t: 'دليل القنوات', s: ((allChats || []).filter((c) => c && (c.channel || c.type === 'channel')).length + ' قناة مشترك فيها'), go: () => openChannelsDir() },
       { t: 'ردود صوتية سريعة', s: (qvList().length ? (qvList().length + ' رد محفوظ') : 'سجّل رد قصير وابعته بضغطة'), go: () => openQuickVoice() },
       { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
