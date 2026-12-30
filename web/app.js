@@ -12831,7 +12831,9 @@ async function maybeAutoReply(chats) {
     const at = c.lastAt && c.lastAt.toMillis ? c.lastAt.toMillis() : 0;
     const from = c.lastFrom || '';
     const before = prev[c.id] || {};
-    const isNew = from && from !== me.uid && from !== before.from && at && (now - at) < 120000;
+    /* «رسالة جديدة» = وقت آخر رسالة اتغير، مش «المرسل اتغير»: لو نفس الطرف بعت تاني
+       (الحالة العادية لما محدش بيرد) المقارنة بالمرسل كانت بتخلي الرد الآلي مايشتغلش خالص. */
+    const isNew = from && from !== me.uid && at && at !== before.at && (now - at) < 120000;
     const skip = !isNew || c.lastAuto || (activeChat && activeChat.id === c.id) || (autoLast[c.id] && now - autoLast[c.id] < 3600000);
     if (skip) continue;
     const peerUid = from;
