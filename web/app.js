@@ -6894,7 +6894,10 @@ async function openNearby() {
     try {
       await setDoc(doc(db, 'nearby', me.uid), {
         lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
-        at: Date.now(), name: String((myProfile && myProfile.name) || '').slice(0, 40),
+        at: Date.now(), visible: true,
+        /* الصلاحية بترفض أي سجل أقدم من ٣٠ دقيقة — بنكتب الحد على المستند نفسه */
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+        name: String((myProfile && myProfile.name) || '').slice(0, 40),
       });
       await setDoc(doc(db, 'users', me.uid), { nearbyOn: true }, { merge: true });
     } catch (e) { if (out) out.textContent = 'مش قادر أسجّل موقعك — القواعد مابتسمحش بالكتابة.'; return; }
@@ -6904,7 +6907,8 @@ async function openNearby() {
     try {
       /* القواعد بترفض أي قراءة لقايمة فيها سجل أقدم من ٣٠ دقيقة، فلازم الاستعلام نفسه يقيّد بالوقت.
          بنستخدم ٢٥ دقيقة (أضيق من القاعدة) عشان فرق ساعة الجهاز ما يخليش الصف يقع. */
-      const snap = await getDocs(query(collection(db, 'nearby'), where('at', '>', Date.now() - 25 * 60 * 1000), limit(50)));
+      /* القواعد بتسمح بالقايمة بشرط visible == true، والاستعلام لازم يقيّد بنفس الشرط */
+      const snap = await getDocs(query(collection(db, 'nearby'), where('visible', '==', true), limit(50)));
       docs = snap.docs.map((d) => ({ uid: d.id, nearby: d.data() || {} })).filter((u) => u.uid !== me.uid);
     } catch (e) {
       /* القراءة معتمدة على قواعد users — لو مرفوضة بنقولها صريح بدل ما ندّعي إن مفيش حد */
