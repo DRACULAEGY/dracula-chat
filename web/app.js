@@ -1711,7 +1711,7 @@ async function refreshSettingsControls() {
     const d = snap.data() || {};
     myPrivate = Object.assign({}, myPrivate || {}, d);
     myProfile = Object.assign({}, myProfile || {}, d);
-    if ($('#priv-visibility')) $('#priv-visibility').value = d.searchVisibility || 'all';
+    if ($('#priv-visibility')) $('#priv-visibility').value = d.searchVisibility || 'none';
     if ($('#priv-allow')) $('#priv-allow').value = d.allowFrom || 'all';
     if (d.wordFilter && typeof d.wordFilter === 'object') {
       wordFilter = { on: !!d.wordFilter.on, mode: d.wordFilter.mode === 'hide' ? 'hide' : 'mask',
@@ -2164,6 +2164,8 @@ onAuthStateChanged(auth, async (user) => {
       }
     }
     myProfile = Object.assign({}, snap.exists() ? snap.data() : {}, myPrivate || {});
+    /* ترحيل الدليل: أي حساب عنده الظهور مفعّل بيتكتب مستنده من غير ما يحتاج يفتح الإعدادات */
+    setTimeout(() => { try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {} }, 2500);
     refreshSettingsControls();
     starredIds = new Set(((myProfile.starred) || []).map((s) => s.id));
     hiddenMsgs = new Set((myProfile.hiddenMsgs || []).filter(Boolean));
@@ -3074,8 +3076,9 @@ async function openProfileModal(section) {
       myProfile = Object.assign({}, myProfile, patch);
       if (patch.searchVisibility) {
         try { await setDoc(doc(db, 'users', me.uid), { visibility: patch.searchVisibility }, { merge: true }); } catch (e) {}
-        try { await dcSyncDirectory(); } catch (e) {}
       }
+      /* الاسم والصورة والظهور كلهم في مستند الدليل — أي حفظ بروفايل بيزامنه */
+      try { await dcSyncDirectory(); } catch (e) {}
       if (patch.phone && String(patch.phone).length >= 10) await reservePhone(patch.phone, me.uid);
       if (patch.name) { try { await updateProfile(auth.currentUser, { displayName: patch.name }); } catch (e) {} }
       renderChats();
@@ -3179,7 +3182,7 @@ function openModal(title, html, okText, onOk) {
     }
     if (btn && !btn.__wired) { btn.__wired = true; btn.addEventListener('click', async () => { await window.__setPushToken('', true); toast('جرّبنا تاني'); }); }
   }
-  if ($('#priv-visibility')) $('#priv-visibility').value = (myProfile && myProfile.searchVisibility) || 'all';
+  if ($('#priv-visibility')) $('#priv-visibility').value = (myProfile && myProfile.searchVisibility) || 'none';
   if ($('#auto-archive')) $('#auto-archive').value = String(((myProfile && myProfile.autoArchive) || {}).days || 0);
   if ($('#priv-allow')) $('#priv-allow').value = (myProfile && myProfile.allowFrom) || 'all';
   if ($('#lock-delay')) {
@@ -15505,11 +15508,13 @@ setInterval(tgDropEmptyBubbles, 1500);
   /* كتابة/مسح مستند الدليل حسب إعداد الظهور — الظهور الكامل بس هو اللي بيتنشر */
   async function dcSyncDirectory() {
     if (!me) return 'nome';
-    const vis = ((myProfile && myProfile.searchVisibility) || 'all');
+    /* الظهور اختياري صريح: الافتراضي «مش ظاهر» لحد ما صاحبه يختار «الكل» */
+    const vis = ((myProfile && myProfile.searchVisibility) || 'none');
     const name = String((myProfile && myProfile.name) || '').trim().slice(0, 80);
     const phone = normPhone((myProfile && myProfile.phone) || '');
     const ref = doc(db, 'directory', me.uid);
-    if (vis !== 'all' || (!name && !phone)) {
+    const _hiddenAcct = (myProfile && myProfile.hidden === true) || isHiddenUid(me.uid);
+    if (vis !== 'all' || _hiddenAcct || (!name && !phone)) {
       try { await deleteDoc(ref); return 'deleted'; } catch (e) { return 'delerr:' + ((e && e.code) || ''); }
     }
     try {
