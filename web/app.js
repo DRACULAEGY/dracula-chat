@@ -2166,6 +2166,24 @@ onAuthStateChanged(auth, async (user) => {
     myProfile = Object.assign({}, snap.exists() ? snap.data() : {}, myPrivate || {});
     /* ترحيل الدليل: مرة واحدة في الجلسة. الـlistener ده بيشتغل مع كل نبضة presence (كل دقيقة)،
        فنداء المزامنة في كل مرة معناه كتابة/مسح زيادة كل دقيقة لكل مستخدم شغّال. */
+    /* سويب الناس القريبين: لو الظهور مفعّل ومستند الموقع منتهي أو مش موجود، امسحه واقفل الخاصية */
+    if (!window.__dcNearbySwept) {
+      window.__dcNearbySwept = true;
+      setTimeout(async () => {
+        try {
+          if (!(myProfile && myProfile.nearbyOn)) return;
+          const ref = doc(db, 'nearby', me.uid);
+          const snap = await getDoc(ref);
+          const exp = snap.exists() ? (snap.data() || {}).expiresAt : null;
+          const ms = exp && exp.toMillis ? exp.toMillis() : 0;
+          if (!snap.exists() || !ms || ms <= Date.now()) {
+            try { await deleteDoc(ref); } catch (e) {}
+            try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+            if (myProfile) myProfile.nearbyOn = false;
+          }
+        } catch (e) {}
+      }, 4000);
+    }
     if (!window.__dcDirSyncedOnce) {
       window.__dcDirSyncedOnce = true;
       setTimeout(() => { try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {} }, 2500);
@@ -6895,23 +6913,30 @@ async function openNearby() {
       await setDoc(doc(db, 'nearby', me.uid), {
         lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
         at: Date.now(), visible: true,
-        /* الصلاحية بترفض أي سجل أقدم من ٣٠ دقيقة — بنكتب الحد على المستند نفسه */
+        /* الصلاحية ٣٠ دقيقة — القاعدة بتسمح بالـget بس قبل الوقت ده، والعميل بيحذف المستند بعده */
         expiresAt: new Date(Date.now() + 30 * 60 * 1000),
         name: String((myProfile && myProfile.name) || '').slice(0, 40),
       });
       await setDoc(doc(db, 'users', me.uid), { nearbyOn: true }, { merge: true });
+      /* الإحداثيات مابتقعدش على السيرفر للأبد: بنمسح المستند لحظة انتهاء صلاحيته */
+      try {
+        clearTimeout(window.__dcNearbyExpire);
+        window.__dcNearbyExpire = setTimeout(() => {
+          try { deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
+          try { setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+        }, 30 * 60 * 1000 + 5000);
+      } catch (e) {}
     } catch (e) { if (out) out.textContent = 'مش قادر أسجّل موقعك — القواعد مابتسمحش بالكتابة.'; return; }
     if (myProfile) { myProfile.nearbyOn = true; myProfile.nearby = pos; }
     if (out) out.textContent = 'بدوّر على ناس قريبة…';
     let docs = [];
     try {
-      /* القواعد بترفض أي قراءة لقايمة فيها سجل أقدم من ٣٠ دقيقة، فلازم الاستعلام نفسه يقيّد بالوقت.
-         بنستخدم ٢٥ دقيقة (أضيق من القاعدة) عشان فرق ساعة الجهاز ما يخليش الصف يقع. */
-      /* القواعد بتسمح بالقايمة بشرط visible == true، والاستعلام لازم يقيّد بنفس الشرط */
+      /* القواعد المنشورة: allow list بشرط visible == true — فايرستور بيقيّم قواعد الـlist على مستند
+         وهمي، فأي مقارنة بـrequest.time بترجع false. الوقت بيتفلتر تحت في العميل. */
       const snap = await getDocs(query(collection(db, 'nearby'), where('visible', '==', true), limit(50)));
       docs = snap.docs.map((d) => ({ uid: d.id, nearby: d.data() || {} })).filter((u) => u.uid !== me.uid);
     } catch (e) {
-      /* القراءة معتمدة على قواعد users — لو مرفوضة بنقولها صريح بدل ما ندّعي إن مفيش حد */
+      /* لو القواعد رفضت القراءة بنقولها صريح بدل ما ندّعي إن مفيش حد */
       const code = String((e && (e.code || e.message)) || '');
       if (out) out.textContent = /permission|insufficient/i.test(code)
         ? 'قواعد فايرستور مابتسمحش للمتصفح يقرا قايمة المفعّلين — الخاصية محتاجة سطر في القواعد.'
