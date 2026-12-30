@@ -2189,8 +2189,13 @@ onAuthStateChanged(auth, async (user) => {
         try {
           if (!(myProfile && myProfile.nearbyOn)) return;
           if (!nearbyLast) {
-            const pos = await nearbyGetPos();
-            if (pos) nearbyLast = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 };
+            /* مفيش طلب موقع من غير فعل المستخدم: لو الإذن مش ممنوح بالفعل، نسيبها لشاشة «الناس القريبين» */
+            let granted = false;
+            try { granted = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch (e) { granted = false; }
+            if (granted) {
+              const pos = await nearbyGetPos();
+              if (pos) nearbyLast = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 };
+            }
           }
           nearbyHeartbeatStart();
           if (nearbyLast) await nearbyBeatOnce();
