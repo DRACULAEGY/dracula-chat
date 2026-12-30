@@ -2211,19 +2211,26 @@ onAuthStateChanged(auth, async (user) => {
         } catch (e) { console.warn('nearby boot beat failed', (e && (e.code || e.message)) || e); }
       }, 5000);
     }
-    /* رجوع الملف المؤقت: الوقت محفوظ على الحساب، فأي جهاز بيفتح بعد الانتهاء بيرجّع الاسم الأصلي */
-    if (!window.__dcTempChecked) {
-      window.__dcTempChecked = true;
-      setTimeout(async () => {
-        try {
-          const tp = myProfile && myProfile.tempProfile;
-          if (!tp || !tp.until || Number(tp.until) > Date.now()) return;
-          await saveProfile(me.uid, { name: String(tp.origName || ''), photoURL: String(tp.origPhoto || ''), tempProfile: deleteField() });
-          try { localStorage.removeItem('dchat.tempProfile'); } catch (e) {}
-          if (myProfile) { myProfile.name = String(tp.origName || ''); myProfile.photoURL = String(tp.origPhoto || ''); delete myProfile.tempProfile; }
-          try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
-        } catch (e) { console.warn('temp profile revert failed', (e && (e.code || e.message)) || e); }
-      }, 6000);
+    /* رجوع الملف المؤقت: الوقت محفوظ على الحساب، فأي جهاز بيفتح بعد الانتهاء بيرجّع الاسم الأصلي.
+       الفحص بيحصل مع كل تحديث للبروفايل (مش مؤقت مرة واحدة) عشان مايفوتش لو أول لقطة وصلت فاضية. */
+    {
+      const tp = myProfile && myProfile.tempProfile;
+      /* لو المستخدم غيّر اسمه بنفسه خلال المدة: بنلغي الملف المؤقت ونسيب اسمه الجديد — الرجوع مابيمسحش شغله */
+      if (tp && tp.name && myProfile && myProfile.name && myProfile.name !== tp.name && window.__dcTempDone !== 'manual:' + tp.until) {
+        window.__dcTempDone = 'manual:' + tp.until;
+        saveProfile(me.uid, { tempProfile: deleteField() })
+          .then(() => { try { localStorage.removeItem('dchat.tempProfile'); } catch (e) {} if (myProfile) delete myProfile.tempProfile; })
+          .catch((e) => console.warn('temp profile cancel failed', (e && (e.code || e.message)) || e));
+      } else if (tp && tp.until && Number(tp.until) <= Date.now() && window.__dcTempDone !== tp.until) {
+        window.__dcTempDone = tp.until;
+        saveProfile(me.uid, { name: String(tp.origName || ''), photoURL: String(tp.origPhoto || ''), tempProfile: deleteField() })
+          .then(() => {
+            try { localStorage.removeItem('dchat.tempProfile'); } catch (e) {}
+            if (myProfile) { myProfile.name = String(tp.origName || ''); myProfile.photoURL = String(tp.origPhoto || ''); delete myProfile.tempProfile; }
+            try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
+          })
+          .catch((e) => console.warn('temp profile revert failed', (e && (e.code || e.message)) || e));
+      }
     }
     if (!window.__dcDirSyncedOnce) {
       window.__dcDirSyncedOnce = true;
@@ -16037,7 +16044,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'إخفاء رقم الموبايل', s: ux.nophone ? 'مخفي من البروفايل' : 'ظاهر', go: () => toggleUx('nophone', 'إخفاء رقم الموبايل') },
       { t: 'وضع توفير البيانات', s: ux.datasaver ? 'مفعّل — الصور بالتحميل المتأخر' : 'مقفول', go: () => toggleUx('datasaver', 'توفير البيانات') },
       { t: 'استعادة آخر محادثة', s: ux.resume ? 'مفعّلة — بيفتح آخر محادثة لما تفتح التطبيق' : 'مقفولة', go: () => toggleUx('resume', 'استعادة آخر محادثة') },
-      { t: 'إخفاء «آخر ظهور»', s: ux.nolastseen ? 'مخفي' : 'ظاهر', go: () => toggleUx('nolastseen', 'إخفاء آخر ظهور') },
+      { t: 'إخفاء «آخر ظهور»', s: ux.nolastseen ? 'محدش يشوف آخر ظهورك' : 'آخر ظهورك ظاهر للكل', go: () => toggleUx('nolastseen', 'إخفاء آخر ظهور') },
       { t: 'تحميل الصور تلقائي', s: ux.autoload ? 'مفعّل' : 'مقفول — الصورة بتتحمل لما تدوس عليها', go: () => { toggleUx('autoload', 'تحميل الصور'); try { applyAutoload(); } catch (e) {} } },
       { t: 'إخفاء علامات القراءة', s: ux.noticks ? 'مخفية' : 'ظاهرة', go: () => { toggleUx('noticks', 'علامات القراءة'); try { renderTicks(); } catch (e) {} } },
       { t: 'حجم خط الرسائل', s: ux.fs === 's' ? 'صغير' : (ux.fs === 'l' ? 'كبير' : 'افتراضي'), go: () => { ux.fs = ux.fs === '' ? 's' : (ux.fs === 's' ? 'l' : ''); uxSave(); applyUx(); toast('حجم الخط: ' + (ux.fs === 's' ? 'صغير' : (ux.fs === 'l' ? 'كبير' : 'افتراضي'))); } },
