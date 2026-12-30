@@ -6895,6 +6895,7 @@ function nearbyHeartbeatStart() {
       if (document.visibilityState !== 'visible') return;
       const pos = (myProfile && myProfile.nearby) || null;
       if (!pos) return;
+      if (stale()) return;
       const until = Date.now() + 30 * 60 * 1000;
       await setDoc(doc(db, 'nearby', me.uid), {
         lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
@@ -6919,6 +6920,10 @@ async function openNearby() {
   window.__dcNbAuto = !!on;
   if (on) setTimeout(() => { if (window.__dcNbAuto) { try { run(true); } catch (e) {} } }, 300);
   const run = async (auto) => {
+    /* كل تشغيل بياخد رقم؛ أي تشغيل أقدم بيتلغى عند أول نقطة انتظار بعد كده —
+       عشان التجديد التلقائي مايكتبش بعد ما المستخدم قفل الخاصية. */
+    const gen = (window.__dcNbGen = (window.__dcNbGen || 0) + 1);
+    const stale = () => window.__dcNbGen !== gen;
     if (!auto) window.__dcNbAuto = false;
     const want = !!(document.getElementById('nb-on') || {}).checked;
     if (!want) {
@@ -6932,6 +6937,7 @@ async function openNearby() {
     }
     if (out) out.textContent = 'بجيب موقعك…';
     const pos = await nearbyGetPos();
+    if (stale()) return;
     if (auto) {
       const box = document.getElementById('nb-on');
       if (!box || !box.checked || !(myProfile && myProfile.nearbyOn) || !window.__dcNbAuto) return;
@@ -6939,6 +6945,7 @@ async function openNearby() {
     if (!pos) { if (out) out.textContent = 'مش قادر أجيب موقعك — اتأكد من إذن الموقع.'; return; }
     /* مجموعة مستقلة `nearby` — مش مستند البروفايل، عشان القواعد تقفلها على نفسها */
     try {
+      if (stale()) return;
       const until = Date.now() + 30 * 60 * 1000;
       await setDoc(doc(db, 'nearby', me.uid), {
         lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
@@ -6948,6 +6955,7 @@ async function openNearby() {
         name: String((myProfile && myProfile.name) || '').slice(0, 40),
       });
       /* nearbyUntil على مستند المستخدم = علامة التنضيف: السويب بيمسح السجل بس لو الوقت ده عدّى */
+      if (stale()) { try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {} return; }
       await setDoc(doc(db, 'users', me.uid), { nearbyOn: true, nearbyUntil: until }, { merge: true });
       if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearby = pos; }
       nearbyHeartbeatStart();
