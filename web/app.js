@@ -2759,7 +2759,8 @@ function openStoryViewer(list, idx) {
     photo +
     '<div class="sv-foot"><span id="sv-count">' + (idx + 1) + ' من ' + list.length + '</span>' +
     '<button class="sv-anon' + (storyAnon ? ' on' : '') + '" id="sv-anon" type="button">' + (storyAnon ? '👁 بتتصفح مجهول' : '👁 تصفح مجهول') + '</button>' +
-    '<span class="muted small">بتختفي بعد ٢٤ ساعة</span></div>' +
+    '<span class="muted small">بتختفي بعد ٢٤ ساعة</span>' +
+    ((s.from === me.uid) ? '<button class="btn ghost" id="sv-del" type="button">امسح</button>' : '') + '</div>' +
     '<button class="sv-zone left" id="sv-prev" type="button" aria-label="السابق"></button>' +
     '<button class="sv-zone right" id="sv-next" type="button" aria-label="التالي"></button>';
   v.hidden = false;
@@ -2772,6 +2773,15 @@ function openStoryViewer(list, idx) {
     const b = document.getElementById('sv-anon');
     if (b) { b.classList.toggle('on', storyAnon); b.textContent = storyAnon ? '👁 بتتصفح مجهول' : '👁 تصفح مجهول'; }
     toast(storyAnon ? 'بتتصفح مجهول — مشاهدتك مش هتتسجل على حسابك' : 'رجعت عادي — المشاهدة بتتسجل على حسابك');
+  });
+  gx('sv-del', async () => {
+    if (!s.id) { toast('مش قادر أمسح الستوري دلوقتي'); return; }
+    try {
+      await deleteDoc(doc(db, 'stories', s.id));
+      toast('الستوري اتمسح');
+      closeStoryView();
+      try { renderStories(); } catch (e) {}
+    } catch (e) { toast('مش قادر أمسح الستوري دلوقتي'); }
   });
   gx('sv-prev', () => go(idx - 1));
   gx('sv-next', () => go(idx + 1));
