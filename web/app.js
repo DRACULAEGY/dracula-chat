@@ -6902,7 +6902,9 @@ async function openNearby() {
     if (out) out.textContent = 'بدوّر على ناس قريبة…';
     let docs = [];
     try {
-      const snap = await getDocs(query(collection(db, 'nearby'), limit(50)));
+      /* القواعد بترفض أي قراءة لقايمة فيها سجل أقدم من ٣٠ دقيقة، فلازم الاستعلام نفسه يقيّد بالوقت.
+         بنستخدم ٢٥ دقيقة (أضيق من القاعدة) عشان فرق ساعة الجهاز ما يخليش الصف يقع. */
+      const snap = await getDocs(query(collection(db, 'nearby'), where('at', '>', Date.now() - 25 * 60 * 1000), limit(50)));
       docs = snap.docs.map((d) => ({ uid: d.id, nearby: d.data() || {} })).filter((u) => u.uid !== me.uid);
     } catch (e) {
       /* القراءة معتمدة على قواعد users — لو مرفوضة بنقولها صريح بدل ما ندّعي إن مفيش حد */
