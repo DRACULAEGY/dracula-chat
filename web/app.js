@@ -6909,11 +6909,13 @@ function nearbyHeartbeatStart() {
 async function openNearby() {
   const on = !!(myProfile && myProfile.nearbyOn);
   openModal('الناس القريبين',
-    '<p class="muted small" style="margin-top:0">اختياري. موقعك التقريبي (≈١ كم) بيتحفظ على حسابك، وبيظهر لأي حد مفعّل الخاصية — لحد ما تقفلها. الصلاحية ٣٠ دقيقة وبتتجدد كل ما تفتح الشاشة دي أو كل ١٠ دقايق والتطبيق مفتوح؛ لو التطبيق اتقفل، سجل موقعك بيتمسح بعد ٣٠ دقيقة. مفيش تتبّع في الخلفية.</p>' +
+    '<p class="muted small" style="margin-top:0">اختياري. موقعك التقريبي (≈١ كم) بيتحفظ على حسابك، وبيظهر لأي حد مفعّل الخاصية — لحد ما تقفلها. الصلاحية ٣٠ دقيقة وبتتجدد كل ما تفتح الشاشة دي أو كل ١٠ دقايق والتطبيق مفتوح؛ لو التطبيق اتقفل، سجل موقعك بيتمسح بعد ٣٠ دقيقة وبترجع تظهر أول ما تفتح الشاشة. مفيش تتبّع في الخلفية.</p>' +
     '<label class="prof-row" style="cursor:pointer"><b>فعّل ظهوري للقريبين (٥ كم)</b><input id="nb-on" type="checkbox"' + (on ? ' checked' : '') + '></label>' +
     '<div id="nb-out" class="muted small" style="margin-top:8px"></div>',
     'تمام', () => closeModal());
   const out = document.getElementById('nb-out');
+  /* الشاشة دي هي التجديد: لو الخاصية مفعّلة، فتحها بيحدّث الموقع والصلاحية على طول (بدون ما المستخدم يدوس تاني) */
+  if (on) setTimeout(() => { try { run(); } catch (e) {} }, 300);
   const run = async () => {
     const want = !!(document.getElementById('nb-on') || {}).checked;
     if (!want) {
@@ -16033,7 +16035,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
-      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? 'مفعّل — ٥ كم · بيتجدد من الشاشة' : 'مقفول — اختياري', go: () => openNearby() },
+      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? ((myProfile.nearbyUntil ? 'مفعّل — ٥ كم · بيتجدد من الشاشة' : 'مفعّل — افتح الشاشة عشان يظهر تاني')) : 'مقفول — اختياري', go: () => openNearby() },
       { t: 'دليل القنوات', s: ((allChats || []).filter((c) => c && (c.channel || c.type === 'channel')).length + ' قناة مشترك فيها'), go: () => openChannelsDir() },
       { t: 'ردود صوتية سريعة', s: (qvList().length ? (qvList().length + ' رد محفوظ') : 'سجّل رد قصير وابعته بضغطة'), go: () => openQuickVoice() },
       { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
