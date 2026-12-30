@@ -2166,7 +2166,7 @@ onAuthStateChanged(auth, async (user) => {
     myProfile = Object.assign({}, snap.exists() ? snap.data() : {}, myPrivate || {});
     /* ترحيل الدليل: مرة واحدة في الجلسة. الـlistener ده بيشتغل مع كل نبضة presence (كل دقيقة)،
        فنداء المزامنة في كل مرة معناه كتابة/مسح زيادة كل دقيقة لكل مستخدم شغّال. */
-    /* سويب الناس القريبين: لو الظهور مفعّل ومستند الموقع منتهي أو مش موجود، امسحه واقفل الخاصية */
+    /* سويب الناس القريبين: بنمسح سجل الموقع بس لو صلاحيته خلصت. مش بنقفل الخاصية ومش بنلمس قرار المستخدم. */
     if (!window.__dcNearbySwept) {
       window.__dcNearbySwept = true;
       setTimeout(async () => {
@@ -6912,11 +6912,14 @@ async function openNearby() {
     '<p class="muted small" style="margin-top:0">اختياري. موقعك التقريبي (≈١ كم) بيتحفظ على حسابك، وبيظهر لأي حد مفعّل الخاصية — لحد ما تقفلها. الصلاحية ٣٠ دقيقة وبتتجدد كل ما تفتح الشاشة دي أو كل ١٠ دقايق والتطبيق مفتوح؛ لو التطبيق اتقفل، سجل موقعك بيتمسح بعد ٣٠ دقيقة وبترجع تظهر أول ما تفتح الشاشة. مفيش تتبّع في الخلفية.</p>' +
     '<label class="prof-row" style="cursor:pointer"><b>فعّل ظهوري للقريبين (٥ كم)</b><input id="nb-on" type="checkbox"' + (on ? ' checked' : '') + '></label>' +
     '<div id="nb-out" class="muted small" style="margin-top:8px"></div>',
-    'تمام', () => closeModal());
+    'تمام', () => { window.__dcNbAuto = false; closeModal(); });
   const out = document.getElementById('nb-out');
-  /* الشاشة دي هي التجديد: لو الخاصية مفعّلة، فتحها بيحدّث الموقع والصلاحية على طول (بدون ما المستخدم يدوس تاني) */
-  if (on) setTimeout(() => { try { run(); } catch (e) {} }, 300);
-  const run = async () => {
+  /* الشاشة دي هي التجديد: لو الخاصية مفعّلة، فتحها بيحدّث الموقع والصلاحية على طول (بدون ما المستخدم يدوس تاني).
+     ولو المستخدم قفلها أو دوس «تمام» قبل ما التجديد يخلص، بنلغي التجديد — عشان مفيش كتابة بترجع بعد الإطفاء. */
+  window.__dcNbAuto = !!on;
+  if (on) setTimeout(() => { if (window.__dcNbAuto) { try { run(true); } catch (e) {} } }, 300);
+  const run = async (auto) => {
+    if (!auto) window.__dcNbAuto = false;
     const want = !!(document.getElementById('nb-on') || {}).checked;
     if (!want) {
       /* القفل بيمسح سجل الموقع نفسه من مجموعة nearby — مفيش إحداثيات بتفضل */
@@ -6929,6 +6932,10 @@ async function openNearby() {
     }
     if (out) out.textContent = 'بجيب موقعك…';
     const pos = await nearbyGetPos();
+    if (auto) {
+      const box = document.getElementById('nb-on');
+      if (!box || !box.checked || !(myProfile && myProfile.nearbyOn) || !window.__dcNbAuto) return;
+    }
     if (!pos) { if (out) out.textContent = 'مش قادر أجيب موقعك — اتأكد من إذن الموقع.'; return; }
     /* مجموعة مستقلة `nearby` — مش مستند البروفايل، عشان القواعد تقفلها على نفسها */
     try {
