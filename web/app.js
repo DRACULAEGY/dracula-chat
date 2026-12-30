@@ -2164,8 +2164,12 @@ onAuthStateChanged(auth, async (user) => {
       }
     }
     myProfile = Object.assign({}, snap.exists() ? snap.data() : {}, myPrivate || {});
-    /* ترحيل الدليل: أي حساب عنده الظهور مفعّل بيتكتب مستنده من غير ما يحتاج يفتح الإعدادات */
-    setTimeout(() => { try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {} }, 2500);
+    /* ترحيل الدليل: مرة واحدة في الجلسة. الـlistener ده بيشتغل مع كل نبضة presence (كل دقيقة)،
+       فنداء المزامنة في كل مرة معناه كتابة/مسح زيادة كل دقيقة لكل مستخدم شغّال. */
+    if (!window.__dcDirSyncedOnce) {
+      window.__dcDirSyncedOnce = true;
+      setTimeout(() => { try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {} }, 2500);
+    }
     refreshSettingsControls();
     starredIds = new Set(((myProfile.starred) || []).map((s) => s.id));
     hiddenMsgs = new Set((myProfile.hiddenMsgs || []).filter(Boolean));
@@ -3077,8 +3081,10 @@ async function openProfileModal(section) {
       if (patch.searchVisibility) {
         try { await setDoc(doc(db, 'users', me.uid), { visibility: patch.searchVisibility }, { merge: true }); } catch (e) {}
       }
-      /* الاسم والصورة والظهور كلهم في مستند الدليل — أي حفظ بروفايل بيزامنه */
-      try { await dcSyncDirectory(); } catch (e) {}
+      /* الاسم والصورة والظهور بس هما اللي في مستند الدليل — غير كده مفيش كتابة */
+      if (patch.name !== undefined || patch.phone !== undefined || patch.photoURL !== undefined || patch.searchVisibility !== undefined) {
+        try { await dcSyncDirectory(); } catch (e) {}
+      }
       if (patch.phone && String(patch.phone).length >= 10) await reservePhone(patch.phone, me.uid);
       if (patch.name) { try { await updateProfile(auth.currentUser, { displayName: patch.name }); } catch (e) {} }
       renderChats();
@@ -15523,6 +15529,23 @@ setInterval(tgDropEmptyBubbles, 1500);
     } catch (e) { return 'err:' + ((e && e.code) || ''); }
   }
   window.__dcSyncDirectory = () => dcSyncDirectory();
+  /* تشخيص الدليل — خلف ?qa=1 بس: بيقول كل مستند ليه اتشال بأنهي فلتر */
+  if (/[?&]qa=1/.test(location.search)) {
+    window.__dcDirDebug = async () => {
+      const snap = await getDocs(query(collection(db, 'directory'), where('visible', '==', true), limit(300)));
+      return snap.docs.map((d) => {
+        const u = d.data() || {};
+        const phone = normPhone(u.phone || '');
+        const reasons = [];
+        if (d.id === (me && me.uid)) reasons.push('self');
+        if (u.hidden === true) reasons.push('hidden-field');
+        if (isHiddenUid(d.id)) reasons.push('hidden-list');
+        if (!String(u.name || '').trim() && !phone) reasons.push('empty');
+        if (u.visibility === 'chats' && !talkedTo(d.id)) reasons.push('chats-only');
+        return { uid: d.id, name: u.name || '', phoneRaw: u.phone || '', phoneNorm: phone, reasons };
+      });
+    };
+  }
   function deviceContacts() {
     let raw = null;
     try { raw = window.NativeContacts ? window.NativeContacts.list() : null; } catch (e) { raw = null; }
@@ -15589,7 +15612,11 @@ setInterval(tgDropEmptyBubbles, 1500);
     const run = ++contactsRenderId, uid = me.uid;
     const q = ((document.getElementById('contacts-search') || {}).value || '').trim().toLowerCase();
     const qd = digits(q);
-    list.innerHTML = '<p class="muted small" style="padding:18px;text-align:center">بجيب جهات الاتصال…</p>';
+    const _vis = (myProfile && myProfile.searchVisibility) || 'none';
+    const _visNote = _vis === 'all' ? '' :
+      '<p id="dir-vis-note" class="muted small" style="padding:12px 18px;text-align:center">انت مش ظاهر في البحث وجهات الاتصال. ' +
+      'عشان حد يلاقيك، فعّل «الظهور في البحث» من الإعدادات ← الخصوصية والأمان.</p>';
+    list.innerHTML = _visNote + '<p class="muted small" style="padding:18px;text-align:center">بجيب جهات الاتصال…</p>';
     const dir = await loadDirectory(false);
     if (run !== contactsRenderId || me?.uid !== uid) return;
     const known = new Map(dir.map((u) => [u.phone, u]));
