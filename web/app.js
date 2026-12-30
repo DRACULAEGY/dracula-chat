@@ -2172,8 +2172,9 @@ onAuthStateChanged(auth, async (user) => {
       setTimeout(async () => {
         /* بنمسح مستند الموقع بتاعي في كل فتح للتطبيق من غير أي شرط: القاعدة بترفض get لسجل منتهي
            فمفيش طريقة نتأكد، والظهور أصله بيبدأ من الشاشة في كل مرة. كده مفيش إحداثيات بتقعد متخزّنة. */
-        try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
-        try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+        window.__dcSweepLog = ['start:' + (me && me.uid)];
+        try { await deleteDoc(doc(db, 'nearby', me.uid)); window.__dcSweepLog.push('del:ok'); } catch (e) { window.__dcSweepLog.push('del:' + ((e && e.code) || 'err')); }
+        try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); window.__dcSweepLog.push('flag:ok'); } catch (e) { window.__dcSweepLog.push('flag:' + ((e && e.code) || 'err')); }
         if (myProfile) myProfile.nearbyOn = false;
       }, 4000);
     }
