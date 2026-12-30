@@ -6887,25 +6887,39 @@ function nearbyGetPos() {
 /* نبضة الظهور: طول ما الخاصية مفعّلة والتطبيق مفتوح، بنجدّد صلاحية السجل كل ١٠ دقايق بالآخر موقع
    معروف — عشان «لحد ما تقفلها» تبقى صح. لو التطبيق اتقفل، السجل بيخلص بعد ٣٠ دقيقة والسويب بيمسحه
    عند الفتح، ومفيش إحداثيات بتقعد على السيرفر. */
-function nearbyHeartbeatStart() {
-  try { clearInterval(window.__dcNearbyBeat); } catch (e) {}
-  window.__dcNearbyBeat = setInterval(async () => {
+function nearbyBeatOnce() {
+  return (async () => {
     try {
-      if (!(myProfile && myProfile.nearbyOn)) return;
-      if (document.visibilityState !== 'visible') return;
+      if (!(myProfile && myProfile.nearbyOn)) return 'off';
+      if (document.visibilityState !== 'visible') return 'hidden';
       const pos = (myProfile && myProfile.nearby) || null;
-      if (!pos) return;
-      if (stale()) return;
+      if (!pos) return 'nopos';
+      const lat = Math.round(pos.lat * 100) / 100, lon = Math.round(pos.lon * 100) / 100;
+      const pub = myProfile.nearbyPub || null;
+      const left = Number(myProfile.nearbyUntil || 0) - Date.now();
+      /* مفيش كتابة لو الموقع ماتحركش والصلاحية لسه فيها أكتر من ١٥ دقيقة —
+         أقصى فجوة بين كتابتين ٢٠ دقيقة، والصلاحية ٣٠، فالظهور مش بيقع. */
+      if (pub && pub.lat === lat && pub.lon === lon && left > 15 * 60 * 1000) return 'skip';
       const until = Date.now() + 30 * 60 * 1000;
       await setDoc(doc(db, 'nearby', me.uid), {
-        lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100,
-        at: Date.now(), visible: true, expiresAt: new Date(until),
+        lat: lat, lon: lon, at: Date.now(), visible: true, expiresAt: new Date(until),
         name: String((myProfile && myProfile.name) || '').slice(0, 40),
       });
       await setDoc(doc(db, 'users', me.uid), { nearbyUntil: until }, { merge: true });
-      if (myProfile) myProfile.nearbyUntil = until;
-    } catch (e) {}
-  }, 10 * 60 * 1000);
+      if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearbyPub = { lat: lat, lon: lon }; }
+      return 'written';
+    } catch (e) {
+      /* غلطة هنا كانت بتتبلع بصمت قبل كده — دلوقتي ليها أثر في الكونسول */
+      console.warn('nearby beat failed', (e && (e.code || e.message)) || e);
+      return 'err';
+    }
+  })();
+}
+/* نبضة الظهور: كل ١٠ دقايق والتطبيق مفتوح بنجدّد صلاحية السجل بالآخر موقع معروف — عشان
+   «لحد ما تقفلها» تبقى صح. لو التطبيق اتقفل، السجل بيخلص بعد ٣٠ دقيقة والسويب بيمسحه عند الفتح. */
+function nearbyHeartbeatStart() {
+  try { clearInterval(window.__dcNearbyBeat); } catch (e) {}
+  window.__dcNearbyBeat = setInterval(() => { nearbyBeatOnce(); }, 10 * 60 * 1000);
 }
 async function openNearby() {
   const on = !!(myProfile && myProfile.nearbyOn);
@@ -6993,6 +7007,7 @@ async function openNearby() {
   window.__dcNearbyRun = () => { const c2 = document.getElementById('nb-on'); if (c2) c2.checked = true; return run(); };
 }
 window.__dcOpenNearby = openNearby;
+window.__dcNearbyBeatNow = () => nearbyBeatOnce();
 
 /* ردود ذكية: قوالب جاهزة بتتاقلم مع كلام آخر رسالة — مش ذكاء اصطناعي، والقايمة معلنة في الشاشة */
 const SMART_RULES = [
