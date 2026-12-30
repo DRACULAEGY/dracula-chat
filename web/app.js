@@ -6887,12 +6887,15 @@ function nearbyGetPos() {
 /* نبضة الظهور: طول ما الخاصية مفعّلة والتطبيق مفتوح، بنجدّد صلاحية السجل كل ١٠ دقايق بالآخر موقع
    معروف — عشان «لحد ما تقفلها» تبقى صح. لو التطبيق اتقفل، السجل بيخلص بعد ٣٠ دقيقة والسويب بيمسحه
    عند الفتح، ومفيش إحداثيات بتقعد على السيرفر. */
+/* آخر موقع اتنشر — متغير في الموديول مش على myProfile: الـlistener بيستبدل myProfile مع كل نبضة presence،
+   فأي حقل محلي عليه بيضيع. النبضة لازم تعتمد على حاجة مبتتمسحش. */
+let nearbyLast = null;
 function nearbyBeatOnce() {
   return (async () => {
     try {
       if (!(myProfile && myProfile.nearbyOn)) return 'off';
       if (document.visibilityState !== 'visible') return 'hidden';
-      const pos = (myProfile && myProfile.nearby) || null;
+      const pos = nearbyLast || (myProfile && myProfile.nearby) || null;
       if (!pos) return 'nopos';
       const lat = Math.round(pos.lat * 100) / 100, lon = Math.round(pos.lon * 100) / 100;
       const pub = myProfile.nearbyPub || null;
@@ -6906,6 +6909,7 @@ function nearbyBeatOnce() {
         name: String((myProfile && myProfile.name) || '').slice(0, 40),
       });
       await setDoc(doc(db, 'users', me.uid), { nearbyUntil: until }, { merge: true });
+      nearbyLast = { lat: lat, lon: lon };
       if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearbyPub = { lat: lat, lon: lon }; }
       return 'written';
     } catch (e) {
@@ -6945,6 +6949,7 @@ async function openNearby() {
       try { clearInterval(window.__dcNearbyBeat); } catch (e) {}
       try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false, nearbyUntil: deleteField() }, { merge: true }); } catch (e) {}
       try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
+      nearbyLast = null;
       if (myProfile) { myProfile.nearbyOn = false; myProfile.nearbyUntil = 0; delete myProfile.nearby; }
       if (out) out.textContent = 'مقفول — محدش بيشوفك، وموقعك اتشال من حسابك.';
       return;
@@ -6971,7 +6976,8 @@ async function openNearby() {
       /* nearbyUntil على مستند المستخدم = علامة التنضيف: السويب بيمسح السجل بس لو الوقت ده عدّى */
       if (stale()) { try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {} return; }
       await setDoc(doc(db, 'users', me.uid), { nearbyOn: true, nearbyUntil: until }, { merge: true });
-      if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearby = pos; }
+      nearbyLast = pos;
+      if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearby = pos; myProfile.nearbyPub = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 }; }
       nearbyHeartbeatStart();
     } catch (e) { if (out) out.textContent = 'مش قادر أسجّل موقعك — القواعد مابتسمحش بالكتابة.'; return; }
     if (myProfile) { myProfile.nearbyOn = true; myProfile.nearby = pos; }
