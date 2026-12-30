@@ -2170,14 +2170,11 @@ onAuthStateChanged(auth, async (user) => {
     if (!window.__dcNearbySwept) {
       window.__dcNearbySwept = true;
       setTimeout(async () => {
-        try {
-          if (!(myProfile && myProfile.nearbyOn)) return;
-          /* مابنقراش المستند: القاعدة بترفض get لسجل منتهي، والقراءة هتفشل. الظهور بيبدأ من الشاشة
-             في كل مرة، فمستند قديم بيتشال هنا على طول من غير ما نسأل. */
-          try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
-          try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
-          if (myProfile) myProfile.nearbyOn = false;
-        } catch (e) {}
+        /* بنمسح مستند الموقع بتاعي في كل فتح للتطبيق من غير أي شرط: القاعدة بترفض get لسجل منتهي
+           فمفيش طريقة نتأكد، والظهور أصله بيبدأ من الشاشة في كل مرة. كده مفيش إحداثيات بتقعد متخزّنة. */
+        try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
+        try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+        if (myProfile) myProfile.nearbyOn = false;
       }, 4000);
     }
     if (!window.__dcDirSyncedOnce) {
