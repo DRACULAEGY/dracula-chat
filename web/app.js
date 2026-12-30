@@ -1466,7 +1466,10 @@ setInterval(() => {
 }, 3000);
 
 function uxToast(k, on) { toast(on ? (k + ' اتفعّل') : (k + ' اتقفل')); }
-function toggleUx(key, label) { ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]); }
+function toggleUx(key, label) {
+  ux[key] = !ux[key]; uxSave(); applyUx(); uxToast(label || key, ux[key]);
+  if (key === 'nolastseen') { try { presenceWrite(true); } catch (e) {} }
+}
 function setUxBubble(c) {
   ux.bubble = (ux.bubble === c) ? '' : c; uxSave(); applyUx();
   toast(ux.bubble ? 'لون الفقاعة اتغير' : 'رجع اللون الافتراضي');
@@ -7523,7 +7526,6 @@ async function openChat(chatId, peerUid, label, meta) {
       activeChat.admins = Array.isArray(c.admins) ? c.admins : [];
       if (wasRO !== activeChat.readOnly) { try { applyChannelMode(); } catch (e) {} }
     }
-    if (ux.nolastseen) { const ps = document.getElementById('peer-state'); if (ps) ps.textContent = ''; }
     const ty = c.typing || {};
     const t = Object.keys(ty).filter((u) => u !== me.uid).reduce((mx, u) => Math.max(mx, Number(ty[u] || 0)), 0);
     if (Date.now() - t < 5000 && !ux.notyping) {
@@ -11873,12 +11875,23 @@ function fmtLastSeen(p) {
   if (d.toDateString() === y.toDateString()) return 'آخر ظهور أمس ' + time;
   return 'آخر ظهور ' + d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' }) + ' ' + time;
 }
-function presenceLabel(p) { return isOnlineNow(p) ? 'متصل دلوقتي' : fmtLastSeen(p); }
+function presenceLabel(p) {
+  if (p && p.hideLastSeen) return 'مخفي';
+  return isOnlineNow(p) ? 'متصل دلوقتي' : fmtLastSeen(p);
+}
 window.__presenceLabel = presenceLabel;
 
+/* «إخفاء آخر ظهور» = خصوصية حقيقية: لما الإعداد مفعّل مبنكتبش lastSeen على السيرفر خالص
+   (null)، وبنعلّم hideLastSeen عشان الناس تشوف «مخفي». الإعداد مبقاش بيخفي عن المستخدم
+   آخر ظهور الناس — ده كان مقلوب. */
+function presenceWrite(v) {
+  const hide = !!(ux && ux.nolastseen);
+  const payload = { online: v, hideLastSeen: hide, lastSeen: hide ? null : serverTimestamp() };
+  return saveProfile(me.uid, payload).catch(() => {});
+}
 function setPresence(on) {
   clearInterval(presenceTimer);
-  const write = (v) => saveProfile(me.uid, { online: v, lastSeen: serverTimestamp() }).catch(() => {});
+  const write = (v) => presenceWrite(v);
   if (on) { write(true); presenceTimer = setInterval(() => write(true), PRESENCE_BEAT_MS); }
   else { write(false); }
 }
