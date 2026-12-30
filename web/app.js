@@ -6890,7 +6890,8 @@ function nearbyGetPos() {
 /* آخر موقع اتنشر — متغير في الموديول مش على myProfile: الـlistener بيستبدل myProfile مع كل نبضة presence،
    فأي حقل محلي عليه بيضيع. النبضة لازم تعتمد على حاجة مبتتمسحش. */
 let nearbyLast = null;
-function nearbyBeatOnce() {
+let nearbyUntilLast = 0;
+function nearbyBeatOnce(force) {
   return (async () => {
     try {
       if (!(myProfile && myProfile.nearbyOn)) return 'off';
@@ -6898,11 +6899,13 @@ function nearbyBeatOnce() {
       const pos = nearbyLast || (myProfile && myProfile.nearby) || null;
       if (!pos) return 'nopos';
       const lat = Math.round(pos.lat * 100) / 100, lon = Math.round(pos.lon * 100) / 100;
-      const pub = myProfile.nearbyPub || null;
-      const left = Number(myProfile.nearbyUntil || 0) - Date.now();
+      /* المقارنة على متغيرات الموديول مش على myProfile: الـlistener بيستبدل myProfile مع كل
+         نبضة presence، فأي حقل محلي عليه بيضيع والقيمة بترجع صفر. */
+      const pub = nearbyLast;
+      const left = Number(nearbyUntilLast || 0) - Date.now();
       /* مفيش كتابة لو الموقع ماتحركش والصلاحية لسه فيها أكتر من ١٥ دقيقة —
          أقصى فجوة بين كتابتين ٢٠ دقيقة، والصلاحية ٣٠، فالظهور مش بيقع. */
-      if (pub && pub.lat === lat && pub.lon === lon && left > 15 * 60 * 1000) return 'skip';
+      if (!force && pub && pub.lat === lat && pub.lon === lon && left > 15 * 60 * 1000) return 'skip';
       const until = Date.now() + 30 * 60 * 1000;
       await setDoc(doc(db, 'nearby', me.uid), {
         lat: lat, lon: lon, at: Date.now(), visible: true, expiresAt: new Date(until),
@@ -6910,6 +6913,7 @@ function nearbyBeatOnce() {
       });
       await setDoc(doc(db, 'users', me.uid), { nearbyUntil: until }, { merge: true });
       nearbyLast = { lat: lat, lon: lon };
+      nearbyUntilLast = until;
       if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearbyPub = { lat: lat, lon: lon }; }
       return 'written';
     } catch (e) {
@@ -6950,6 +6954,7 @@ async function openNearby() {
       try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false, nearbyUntil: deleteField() }, { merge: true }); } catch (e) {}
       try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
       nearbyLast = null;
+      nearbyUntilLast = 0;
       if (myProfile) { myProfile.nearbyOn = false; myProfile.nearbyUntil = 0; delete myProfile.nearby; }
       if (out) out.textContent = 'مقفول — محدش بيشوفك، وموقعك اتشال من حسابك.';
       return;
@@ -6976,7 +6981,8 @@ async function openNearby() {
       /* nearbyUntil على مستند المستخدم = علامة التنضيف: السويب بيمسح السجل بس لو الوقت ده عدّى */
       if (stale()) { try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {} return; }
       await setDoc(doc(db, 'users', me.uid), { nearbyOn: true, nearbyUntil: until }, { merge: true });
-      nearbyLast = pos;
+      nearbyLast = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 };
+      nearbyUntilLast = until;
       if (myProfile) { myProfile.nearbyUntil = until; myProfile.nearby = pos; myProfile.nearbyPub = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 }; }
       nearbyHeartbeatStart();
     } catch (e) { if (out) out.textContent = 'مش قادر أسجّل موقعك — القواعد مابتسمحش بالكتابة.'; return; }
@@ -7013,7 +7019,7 @@ async function openNearby() {
   window.__dcNearbyRun = () => { const c2 = document.getElementById('nb-on'); if (c2) c2.checked = true; return run(); };
 }
 window.__dcOpenNearby = openNearby;
-window.__dcNearbyBeatNow = () => nearbyBeatOnce();
+window.__dcNearbyBeatNow = (force) => nearbyBeatOnce(!!force);
 
 /* ردود ذكية: قوالب جاهزة بتتاقلم مع كلام آخر رسالة — مش ذكاء اصطناعي، والقايمة معلنة في الشاشة */
 const SMART_RULES = [
@@ -16071,7 +16077,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       { t: 'ملخص المحادثة', s: 'أرقام الرسايل والوسائط', go: () => dchatChatSummary() },
       { t: 'عدّاد الكلمات المفتاحية', s: 'أكتر الكلمات تكرارًا', go: () => dchatTopWords() },
       { t: 'تصدير المحادثة نص', s: 'ملف txt', go: () => dchatExportText() },
-      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? ((myProfile.nearbyUntil ? 'مفعّل — ٥ كم · بيتجدد من الشاشة' : 'مفعّل — افتح الشاشة عشان يظهر تاني')) : 'مقفول — اختياري', go: () => openNearby() },
+      { t: 'الناس القريبين', s: (myProfile && myProfile.nearbyOn) ? (((nearbyUntilLast || (myProfile && myProfile.nearbyUntil)) ? 'مفعّل — ٥ كم · بيتجدد من الشاشة' : 'مفعّل — افتح الشاشة عشان يظهر تاني')) : 'مقفول — اختياري', go: () => openNearby() },
       { t: 'دليل القنوات', s: ((allChats || []).filter((c) => c && (c.channel || c.type === 'channel')).length + ' قناة مشترك فيها'), go: () => openChannelsDir() },
       { t: 'ردود صوتية سريعة', s: (qvList().length ? (qvList().length + ' رد محفوظ') : 'سجّل رد قصير وابعته بضغطة'), go: () => openQuickVoice() },
       { t: 'متجر الثيمات', s: ((uiPrefs && uiPrefs.accent) || '') ? 'ثيم مخصص شغال' : 'باليتات جاهزة', go: () => openThemeStore() },
