@@ -2181,6 +2181,22 @@ onAuthStateChanged(auth, async (user) => {
         try { await setDoc(doc(db, 'users', me.uid), { nearbyUntil: deleteField() }, { merge: true }); window.__dcSweepLog.push('until:cleared'); } catch (e) { window.__dcSweepLog.push('until:' + ((e && e.code) || 'err')); }
       }, 4000);
     }
+    /* النبضة لازم تبدأ مع تحميل التطبيق لو الظهور مفعّل — مش لازم المستخدم يفتح الشاشة في نفس الجلسة.
+       بنجيب الموقع مرة واحدة (لو الإذن مرفوض بنسيبها للشاشة) وبعدها النبضة بتجدّد كل ١٠ دقايق. */
+    if (!window.__dcNearbyBoot) {
+      window.__dcNearbyBoot = true;
+      setTimeout(async () => {
+        try {
+          if (!(myProfile && myProfile.nearbyOn)) return;
+          if (!nearbyLast) {
+            const pos = await nearbyGetPos();
+            if (pos) nearbyLast = { lat: Math.round(pos.lat * 100) / 100, lon: Math.round(pos.lon * 100) / 100 };
+          }
+          nearbyHeartbeatStart();
+          if (nearbyLast) await nearbyBeatOnce();
+        } catch (e) { console.warn('nearby boot beat failed', (e && (e.code || e.message)) || e); }
+      }, 5000);
+    }
     if (!window.__dcDirSyncedOnce) {
       window.__dcDirSyncedOnce = true;
       setTimeout(() => { try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {} }, 2500);
