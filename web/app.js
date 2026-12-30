@@ -2172,15 +2172,11 @@ onAuthStateChanged(auth, async (user) => {
       setTimeout(async () => {
         try {
           if (!(myProfile && myProfile.nearbyOn)) return;
-          const ref = doc(db, 'nearby', me.uid);
-          const snap = await getDoc(ref);
-          const exp = snap.exists() ? (snap.data() || {}).expiresAt : null;
-          const ms = exp && exp.toMillis ? exp.toMillis() : 0;
-          if (!snap.exists() || !ms || ms <= Date.now()) {
-            try { await deleteDoc(ref); } catch (e) {}
-            try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
-            if (myProfile) myProfile.nearbyOn = false;
-          }
+          /* مابنقراش المستند: القاعدة بترفض get لسجل منتهي، والقراءة هتفشل. الظهور بيبدأ من الشاشة
+             في كل مرة، فمستند قديم بيتشال هنا على طول من غير ما نسأل. */
+          try { await deleteDoc(doc(db, 'nearby', me.uid)); } catch (e) {}
+          try { await setDoc(doc(db, 'users', me.uid), { nearbyOn: false }, { merge: true }); } catch (e) {}
+          if (myProfile) myProfile.nearbyOn = false;
         } catch (e) {}
       }, 4000);
     }
