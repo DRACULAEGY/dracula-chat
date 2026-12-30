@@ -2211,6 +2211,20 @@ onAuthStateChanged(auth, async (user) => {
         } catch (e) { console.warn('nearby boot beat failed', (e && (e.code || e.message)) || e); }
       }, 5000);
     }
+    /* رجوع الملف المؤقت: الوقت محفوظ على الحساب، فأي جهاز بيفتح بعد الانتهاء بيرجّع الاسم الأصلي */
+    if (!window.__dcTempChecked) {
+      window.__dcTempChecked = true;
+      setTimeout(async () => {
+        try {
+          const tp = myProfile && myProfile.tempProfile;
+          if (!tp || !tp.until || Number(tp.until) > Date.now()) return;
+          await saveProfile(me.uid, { name: String(tp.origName || ''), photoURL: String(tp.origPhoto || ''), tempProfile: deleteField() });
+          try { localStorage.removeItem('dchat.tempProfile'); } catch (e) {}
+          if (myProfile) { myProfile.name = String(tp.origName || ''); myProfile.photoURL = String(tp.origPhoto || ''); delete myProfile.tempProfile; }
+          try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
+        } catch (e) { console.warn('temp profile revert failed', (e && (e.code || e.message)) || e); }
+      }, 6000);
+    }
     if (!window.__dcDirSyncedOnce) {
       window.__dcDirSyncedOnce = true;
       setTimeout(() => { try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {} }, 2500);
@@ -5176,8 +5190,10 @@ function openTempProfile() {
       const h = Number(document.getElementById('tp-hours')?.value || 1);
       if (!nm) { toast('اكتب الاسم المؤقت'); return; }
       const orig = { origName: (myProfile && myProfile.name) || '', origPhoto: (myProfile && myProfile.photoURL) || '' };
-      try { localStorage.setItem('dchat.tempProfile', JSON.stringify({ until: Date.now() + h * 3600000, ...orig })); } catch (e) {}
-      await saveProfile(me.uid, { name: nm });
+      const untilMs = Date.now() + h * 3600000;
+      try { localStorage.setItem('dchat.tempProfile', JSON.stringify({ until: untilMs, ...orig })); } catch (e) {}
+      /* الوقت الأصلي بيتخزن على الحساب نفسه: الرجوع لازم يحصل من أي جهاز، مش من ذاكرة الجهاز اللي فعّله */
+      await saveProfile(me.uid, { name: nm, tempProfile: { name: nm, photoURL: orig.origPhoto || '', origName: orig.origName, origPhoto: orig.origPhoto, until: untilMs } });
       try { myProfile = Object.assign({}, myProfile || {}, { name: nm }); } catch (e) {}
       try { window.__paintOwnProfile && window.__paintOwnProfile(); } catch (e) {}
       closeModal();
