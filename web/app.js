@@ -15530,6 +15530,7 @@ setInterval(tgDropEmptyBubbles, 1500);
   }
   window.__dcSyncDirectory = () => dcSyncDirectory();
   /* تشخيص الدليل — خلف ?qa=1 بس: بيقول كل مستند ليه اتشال بأنهي فلتر */
+  // REMOVE BEFORE PUBLIC LAUNCH
   if (/[?&]qa=1/.test(location.search)) {
     window.__dcDirDebug = async () => {
       const snap = await getDocs(query(collection(db, 'directory'), where('visible', '==', true), limit(300)));
