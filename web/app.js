@@ -2194,11 +2194,26 @@ onAuthStateChanged(auth, async (user) => {
       window.__dcStorySwept = true;
       setTimeout(async () => {
         try {
-          /* الاستعلام لازم يكون مقيّد بالجمهور (قواعد v7)، وبعدها نفلتر بتاعي أنا */
-          const snap = await getDocs(query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), limit(60)));
-          const dead = snap.docs.filter((d) => { const v = d.data() || {}; return v.from === me.uid && v.expiresAt && Number(v.expiresAt) <= Date.now(); });
-          for (const d of dead) { try { await deleteDoc(d.ref); } catch (e) {} }
-          if (dead.length) { try { window.__dcStorySweepLog = dead.length; } catch (e) {} }
+          /* الاستعلام مقيّد بالجمهور (قواعد v7). بنلف على صفحات لحد ٥ صفحات (٣٠٠ مستند)
+             عشان المنتهية اللي برّه أول دفعة تتمسح كمان، مش أول ٦٠ بس. */
+          let cursor = null, pages = 0, removed = 0;
+          while (pages < 5) {
+            const parts = [where('audience', 'array-contains', me.uid)];
+            if (cursor) parts.push(startAfter(cursor));
+            parts.push(limit(60));
+            const snap = await getDocs(query(collection(db, 'stories'), ...parts));
+            if (!snap.docs.length) break;
+            for (const d of snap.docs) {
+              const v = d.data() || {};
+              if (v.from === me.uid && v.expiresAt && Number(v.expiresAt) <= Date.now()) {
+                try { await deleteDoc(d.ref); removed++; } catch (e) {}
+              }
+            }
+            cursor = snap.docs[snap.docs.length - 1];
+            pages++;
+            if (snap.docs.length < 60) break;
+          }
+          if (removed) { try { window.__dcStorySweepLog = removed; } catch (e) {} }
         } catch (e) { console.warn('story sweep failed', (e && (e.code || e.message)) || e); }
       }, 7000);
     }
