@@ -2191,8 +2191,9 @@ onAuthStateChanged(auth, async (user) => {
       window.__dcStorySwept = true;
       setTimeout(async () => {
         try {
-          const snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), limit(20)));
-          const dead = snap.docs.filter((d) => { const v = d.data() || {}; return v.expiresAt && Number(v.expiresAt) <= Date.now(); });
+          /* الاستعلام لازم يكون مقيّد بالجمهور (قواعد v7)، وبعدها نفلتر بتاعي أنا */
+          const snap = await getDocs(query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), limit(60)));
+          const dead = snap.docs.filter((d) => { const v = d.data() || {}; return v.from === me.uid && v.expiresAt && Number(v.expiresAt) <= Date.now(); });
           for (const d of dead) { try { await deleteDoc(d.ref); } catch (e) {} }
           if (dead.length) { try { window.__dcStorySweepLog = dead.length; } catch (e) {} }
         } catch (e) { console.warn('story sweep failed', (e && (e.code || e.message)) || e); }
