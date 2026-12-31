@@ -2518,14 +2518,16 @@ function loadStories() {
 }
 function watchStories() {
   if (storiesUnsub) storiesUnsub();
-  /* الستوري بتتقرا بالجمهور: array-contains على audience (الفهرس المركّب audience+at مطلوب) */
-  const q = query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), orderBy('at', 'desc'), limit(40));
+  /* الستوري بتتقرا بالجمهور: array-contains على audience. الترتيب في العميل عشان مايحتاجش
+     فهرس مركّب (array-contains + orderBy) — الفهرس التلقائي على الحقل كفاية. */
+  const q = query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), limit(60));
   storiesUnsub = listen(q, (snap) => {
     try { if (snap.metadata && snap.metadata.fromCache === false) countReads(snap.docChanges().filter((c) => c.type === 'added').length); } catch (e) {}
     const now = Date.now();
     stories = snap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((s) => !s.expiresAt || s.expiresAt > now);   // anything older than 24h is gone
+      .filter((s) => !s.expiresAt || s.expiresAt > now)   // anything older than 24h is gone
+      .sort((a, b) => (b.at || 0) - (a.at || 0));
     /* الستوري القديمة اللي شفتها مش لازم تفضل شايلة الـbase64 في الذاكرة */
     try {
       const seenSet = seenStoryIds();
