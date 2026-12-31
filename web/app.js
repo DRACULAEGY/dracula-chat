@@ -825,12 +825,15 @@ async function openStoryArchive() {
   try {
     /* الأحدث من السيرفر نفسه. لو الترتيب محتاج index مش موجود، بنرجع للطريقة القديمة بدل ما الأرشيف يقع */
     let snap;
+    /* قواعد v7 بترفض أي list مش مقيّد بالجمهور — فالاستعلام لازم array-contains،
+       وبعدها نفلتر ستوري بتاعي أنا في العميل. (كان `where('from')` فبقى الأرشيف ميت بعد v7.) */
     try {
-      snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), orderBy('at', 'desc'), limit(80)));
+      snap = await getDocs(query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), limit(200)));
     } catch (e) {
-      snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), limit(200)));
+      snap = await getDocs(query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), limit(60)));
     }
     rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .filter((s) => s.from === me.uid)
       .sort((a, b) => Number(b.at || 0) - Number(a.at || 0)).slice(0, 80);
   } catch (e) { return toast('مش قادر أجيب الأرشيف'); }
   if (!rows.length) return openModal('أرشيف الستوري', '<p class="muted small">لسه مفيش ستوري نشرتها.</p>', 'تمام', async () => closeModal());
@@ -2743,7 +2746,15 @@ async function postStory(data) {
      القواعد لسه مش بتستخدمها (بتتنشر لوحدها بعد موافقة)، لكن الحقل بيتكتب من دلوقتي
      عشان الفهرس والقراءة يبقوا جاهزين. */
   const aud = new Set([me.uid]);
-  (allChats || []).forEach((c) => (c.members || []).forEach((u) => { if (u) aud.add(u); }));
+  /* كاب واضح: الجمهور من أول ٥٠٠ عضو — قناة بألف عضو كانت بتخلي كل مستند ستوري ~٢٨ كيلو */
+  const AUD_CAP = 500;
+  outer: for (const c of (allChats || [])) {
+    for (const u of (c.members || [])) {
+      if (!u) continue;
+      aud.add(u);
+      if (aud.size >= AUD_CAP) break outer;
+    }
+  }
   await addDoc(collection(db, 'stories'), {
     from: me.uid, at: now, expiresAt: now + 24 * 60 * 60 * 1000, ...data, audience: Array.from(aud),
   });
