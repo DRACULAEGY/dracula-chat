@@ -323,26 +323,51 @@ window.__copyText = copyText;
 async function globalSearch(q) {
   const needle = String(q || '').trim();
   if (needle.length < 2) return [];
-  const chats = (allChats || []).filter((c) => chatIsVisible(c) && !childBlocks(c)).slice(0, 40);
+  const chats = (allChats || []).filter((c) => chatIsVisible(c) && !childBlocks(c));
+  /* سقف المحادثات المبحوثة: ٦٠ في المرة عشان البحث مايبقاش حمل على الحساب.
+     لو المحادثات أكتر، العميل بيقول للمستخدم بحث في كام من كام. */
+  const GS_CAP = 60;
+  const list = chats.slice(0, GS_CAP);
   const out = [];
-  for (const c of chats) {
+  const seen = new Set();
+  const add = (cid, d) => {
+    const m = d.data() || {};
+    if (m.deleted) return;
+    const key = cid + '/' + d.id;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ chatId: cid, msgId: d.id, text: String(m.text || '').slice(0, 140), ts: m.ts && m.ts.toMillis ? m.ts.toMillis() : 0 });
+  };
+  /* كل محادثة بتتسأل مرتين: (١) بحث بالبادئة على كل تاريخ المحادثة — رخيص،
+     (٢) آخر ٨٠ رسالة وتفلتر في العميل — عشان الكلمة اللي في وسط الرسالة تتلاقى.
+     قبل v609 كان البادئة بس، فكلمة في نص الرسالة كانت بترجع «مفيش نتايج». */
+  const scanOne = async (c) => {
+    const col = collection(db, 'chats', c.id, 'messages');
     try {
       const snap = await getDocs(query(
-        collection(db, 'chats', c.id, 'messages'),
+        col,
         where('text', '>=', needle),
         where('text', '<=', needle + '\uf8ff'),
         orderBy('text'),
         limit(8)
       ));
-      snap.forEach((d) => {
+      snap.forEach((d) => add(c.id, d));
+    } catch (e) { /* محادثة القواعد مش بتسمح بقراءتها بتتخطى */ }
+    try {
+      const recent = await getDocs(query(col, orderBy('ts', 'desc'), limit(80)));
+      recent.forEach((d) => {
         const m = d.data() || {};
-        if (m.deleted) return;
-        out.push({ chatId: c.id, msgId: d.id, text: String(m.text || '').slice(0, 140), ts: m.ts && m.ts.toMillis ? m.ts.toMillis() : 0 });
+        if (!m.deleted && String(m.text || '').indexOf(needle) >= 0) add(c.id, d);
       });
-    } catch (e) { /* a chat the rules do not let us query is simply skipped */ }
+    } catch (e) {}
+  };
+  for (let i = 0; i < list.length; i += 6) {
+    await Promise.all(list.slice(i, i + 6).map(scanOne));
   }
   out.sort((a, b) => b.ts - a.ts);
-  return out.slice(0, 40);
+  const res = out.slice(0, 40);
+  try { res.scanned = list.length; res.total = chats.length; } catch (e) {}
+  return res;
 }
 
 function openGlobalSearch() {
@@ -387,7 +412,10 @@ function openGlobalSearch() {
     const rows = gsRows.filter(matchFilter);
     const chips = [['all', 'الكل'], ['links', 'روابط'], ['nums', 'أرقام'], ['mail', 'إيميلات']]
       .map(([k, t]) => '<button type="button" class="gs-chip" data-f="' + k + '" style="border:1px solid ' + (gsFilter === k ? '#37b96b' : '#33507c') + ';background:' + (gsFilter === k ? '#173a28' : 'transparent') + ';color:#e7eef7;border-radius:14px;padding:5px 11px;margin:2px;font-size:12px">' + t + '</button>').join('');
-    const head = '<div id="gs-chips" style="margin:6px 0 8px">' + chips + '</div>';
+    let head = '<div id="gs-chips" style="margin:6px 0 8px">' + chips + '</div>';
+    if (gsRows.total && gsRows.scanned && gsRows.total > gsRows.scanned) {
+      head += '<p class="muted small">بحث في ' + gsRows.scanned + ' من ' + gsRows.total + ' محادثة — الباقي محتاج تضيّق البحث.</p>';
+    }
     if (!gsRows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج.</p>'; wireGs(); return; }
     if (!rows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج بالفلتر ده — جرّب «الكل».</p>'; wireGs(); return; }
     box.innerHTML = head;
