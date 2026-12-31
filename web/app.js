@@ -324,10 +324,19 @@ async function globalSearch(q) {
   const needle = String(q || '').trim();
   if (needle.length < 2) return [];
   const chats = (allChats || []).filter((c) => chatIsVisible(c) && !childBlocks(c));
-  /* سقف المحادثات المبحوثة: ٦٠ في المرة عشان البحث مايبقاش حمل على الحساب.
-     لو المحادثات أكتر، العميل بيقول للمستخدم بحث في كام من كام. */
+  /* التكلفة: كل بحث = استعلام بادئة لكل محادثة (٨ مستندات)، والمسح الأعمق
+     (آخر ٣٠ رسالة) بيمشي **بس** للمحادثات اللي مرجعتش نتيجة بادئة.
+     مفيش مسح متكرر: النتيجة بتتكاش لـ٩٠ ثانية لنفس الكلمة ونفس المحادثات. */
   const GS_CAP = 60;
+  const GS_DEEP = 30;
   const list = chats.slice(0, GS_CAP);
+  const sig = needle + '|' + list.map((c) => c.id).join(',');
+  const cached = globalSearch._cache && globalSearch._cache[sig];
+  if (cached && (Date.now() - cached.at) < 90000) {
+    const hit = cached.res.slice();
+    try { hit.scanned = cached.res.scanned; hit.total = cached.res.total; hit.cached = true; } catch (e) {}
+    return hit;
+  }
   const out = [];
   const seen = new Set();
   const add = (cid, d) => {
@@ -338,11 +347,11 @@ async function globalSearch(q) {
     seen.add(key);
     out.push({ chatId: cid, msgId: d.id, text: String(m.text || '').slice(0, 140), ts: m.ts && m.ts.toMillis ? m.ts.toMillis() : 0 });
   };
-  /* كل محادثة بتتسأل مرتين: (١) بحث بالبادئة على كل تاريخ المحادثة — رخيص،
-     (٢) آخر ٨٠ رسالة وتفلتر في العميل — عشان الكلمة اللي في وسط الرسالة تتلاقى.
-     قبل v609 كان البادئة بس، فكلمة في نص الرسالة كانت بترجع «مفيش نتايج». */
+  const stats = { queries: 0, docs: 0, deep: 0 };
+  globalSearch._stats = stats;
   const scanOne = async (c) => {
     const col = collection(db, 'chats', c.id, 'messages');
+    let prefixHits = 0;
     try {
       const snap = await getDocs(query(
         col,
@@ -351,10 +360,14 @@ async function globalSearch(q) {
         orderBy('text'),
         limit(8)
       ));
-      snap.forEach((d) => add(c.id, d));
+      stats.queries++; stats.docs += snap.docs.length;
+      snap.forEach((d) => { prefixHits++; add(c.id, d); });
     } catch (e) { /* محادثة القواعد مش بتسمح بقراءتها بتتخطى */ }
+    /* المسح الأعمق بس لو مفيش نتيجة بادئة في المحادثة دي */
+    if (prefixHits) return;
     try {
-      const recent = await getDocs(query(col, orderBy('ts', 'desc'), limit(80)));
+      const recent = await getDocs(query(col, orderBy('ts', 'desc'), limit(GS_DEEP)));
+      stats.queries++; stats.docs += recent.docs.length; stats.deep++;
       recent.forEach((d) => {
         const m = d.data() || {};
         if (!m.deleted && String(m.text || '').indexOf(needle) >= 0) add(c.id, d);
@@ -366,9 +379,19 @@ async function globalSearch(q) {
   }
   out.sort((a, b) => b.ts - a.ts);
   const res = out.slice(0, 40);
-  try { res.scanned = list.length; res.total = chats.length; } catch (e) {}
+  try {
+    res.scanned = list.length;
+    res.total = chats.length;
+    res.deep = GS_DEEP;
+    res.docsRead = stats.docs;
+    globalSearch._cache = globalSearch._cache || {};
+    globalSearch._cache[sig] = { at: Date.now(), res: res.slice().map((x) => x) };
+    const keys = Object.keys(globalSearch._cache);
+    if (keys.length > 12) delete globalSearch._cache[keys[0]];
+  } catch (e) {}
   return res;
 }
+window.__dcGsStats = () => globalSearch._stats || null;
 
 function openGlobalSearch() {
   openModal('بحث شامل',
@@ -416,6 +439,9 @@ function openGlobalSearch() {
     if (gsRows.total && gsRows.scanned && gsRows.total > gsRows.scanned) {
       head += '<p class="muted small">بحث في ' + gsRows.scanned + ' من ' + gsRows.total + ' محادثة — الباقي محتاج تضيّق البحث.</p>';
     }
+    if (gsRows.deep) {
+      head += '<p class="muted small">لو الرسالة بتبدأ بالكلمة بتتلاقى في كل تاريخ المحادثة؛ الكلمة اللي في وسط الكلام بتتلاقى في آخر ' + gsRows.deep + ' رسالة من كل محادثة.</p>';
+    }
     if (!gsRows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج.</p>'; wireGs(); return; }
     if (!rows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج بالفلتر ده — جرّب «الكل».</p>'; wireGs(); return; }
     box.innerHTML = head;
@@ -439,7 +465,7 @@ function openGlobalSearch() {
   const wireGs = () => {
     document.querySelectorAll('#gs-chips .gs-chip').forEach((b) => b.addEventListener('click', () => { gsFilter = b.dataset.f; paintGs(); }));
   };
-  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 350); });
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 700); });
   setTimeout(() => input.focus(), 150);
 }
 window.__globalSearch = globalSearch;
