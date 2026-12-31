@@ -2518,7 +2518,8 @@ function loadStories() {
 }
 function watchStories() {
   if (storiesUnsub) storiesUnsub();
-  const q = query(collection(db, 'stories'), orderBy('at', 'desc'), limit(40));
+  /* الستوري بتتقرا بالجمهور: array-contains على audience (الفهرس المركّب audience+at مطلوب) */
+  const q = query(collection(db, 'stories'), where('audience', 'array-contains', me.uid), orderBy('at', 'desc'), limit(40));
   storiesUnsub = listen(q, (snap) => {
     try { if (snap.metadata && snap.metadata.fromCache === false) countReads(snap.docChanges().filter((c) => c.type === 'added').length); } catch (e) {}
     const now = Date.now();
