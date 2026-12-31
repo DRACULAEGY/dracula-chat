@@ -1511,7 +1511,7 @@ window.__messageFx = messageFx;
 let me = null;             // firebase user
 let myProfile = null;      // users/{uid} — public profile + the private settings merged for the UI
 let myPrivate = null;      // users/{uid}/private/me — the owner's own fields (token, settings)
-const PRIVATE_KEYS = ['hiddenMsgs', 'pushToken', 'pushTokenAt', 'pushDiag', 'allowFrom', 'searchVisibility', 'readReceipts', 'starred', 'seenStories', 'callLog', 'autoReply', 'allowedUids', 'autoArchive', 'wordFilter'];
+const PRIVATE_KEYS = ['hiddenMsgs', 'pushToken', 'pushTokenAt', 'pushDiag', 'allowFrom', 'searchVisibility', 'readReceipts', 'starred', 'seenStories', 'callLog', 'autoReply', 'allowedUids', 'autoArchive', 'wordFilter', 'invites'];
 function splitProfile(data) {
   const pub = {}; const priv = {};
   Object.keys(data || {}).forEach((k) => { (PRIVATE_KEYS.includes(k) ? priv : pub)[k] = data[k]; });
@@ -1531,7 +1531,8 @@ async function migratePrivateFields(uid) {
     if (!pub.exists()) return;
     const d = pub.data() || {};
     const move = {};
-    ['seenStories', 'starred', 'callLog', 'dnd'].forEach((k) => { if (d[k] !== undefined) move[k] = d[k]; });
+    /* invites أرقام ناس مش مستخدمين للتطبيق — مكانها الخاص مش المستند العام */
+    ['seenStories', 'starred', 'callLog', 'dnd', 'invites'].forEach((k) => { if (d[k] !== undefined) move[k] = d[k]; });
     if (!Object.keys(move).length) return;
     await setDoc(doc(db, 'users', uid, 'private', 'me'), move, { merge: true });
     const del = {};
@@ -2906,7 +2907,7 @@ async function renderContacts() {
       } else {
         openModal('مش على D CHAT', `<p class="muted small">${esc(String(c.name || ''))} — ${prettyPhone(ph)} مش مسجل في التطبيق. عايز تدعوه؟</p>`, 'ابعت دعوة', async () => {
           closeModal();
-          await setDoc(doc(db, 'users', me.uid), { invites: arrayUnion({ phone: ph, name: c.name || '', at: Date.now() }) }, { merge: true });
+          await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { invites: arrayUnion({ phone: ph, name: c.name || '', at: Date.now() }) }, { merge: true });
           toast('اتحفظت في قايمة الدعوات');
         });
       }
@@ -15773,7 +15774,7 @@ setInterval(tgDropEmptyBubbles, 1500);
       } else {
         openModal('مش على D CHAT', '<p class="muted small">' + esc(c.name || '') + ' — ' + prettyPhone(c.phone) + ' مش مسجل في التطبيق. عايز تدعوه؟</p>', 'ابعت دعوة', async () => {
           closeModal();
-          await setDoc(doc(db, 'users', me.uid), { invites: arrayUnion({ phone: c.phone, name: c.name || '', at: Date.now() }) }, { merge: true });
+          await setDoc(doc(db, 'users', me.uid, 'private', 'me'), { invites: arrayUnion({ phone: c.phone, name: c.name || '', at: Date.now() }) }, { merge: true });
           toast('اتحفظت في قايمة الدعوات');
         });
       }
