@@ -2541,7 +2541,8 @@ let knownStoryIds = null;
 function notifyNewStories() {
   const ids = new Set((stories || []).map((s) => s.id));
   if (!knownStoryIds) { knownStoryIds = ids; return; }   // first snapshot is history, not news
-  const fresh = (stories || []).filter((s) => s.from !== me.uid && !knownStoryIds.has(s.id));
+  /* نفس فلتر الشاشة: البار مايفتحش ستوري مستبعدة */
+  const fresh = (stories || []).filter((s) => s.from !== me.uid && !knownStoryIds.has(s.id) && dchatStoryVisible(s.from));
   knownStoryIds = ids;
   if (!fresh.length) return;
   const s0 = fresh[0];
@@ -2721,8 +2722,13 @@ async function addStory(prefill) {
 
 async function postStory(data) {
   const now = Date.now();
+  /* audience: مين مسموح له يشوف الستوري — كل اللي بيني وبينهم محادثة + أنا.
+     القواعد لسه مش بتستخدمها (بتتنشر لوحدها بعد موافقة)، لكن الحقل بيتكتب من دلوقتي
+     عشان الفهرس والقراءة يبقوا جاهزين. */
+  const aud = new Set([me.uid]);
+  (allChats || []).forEach((c) => (c.members || []).forEach((u) => { if (u) aud.add(u); }));
   await addDoc(collection(db, 'stories'), {
-    from: me.uid, at: now, expiresAt: now + 24 * 60 * 60 * 1000, ...data,
+    from: me.uid, at: now, expiresAt: now + 24 * 60 * 60 * 1000, ...data, audience: Array.from(aud),
   });
   toast('الستوري اتنشرت');
 }
@@ -6409,7 +6415,7 @@ function dchatStoryAudience() {
   const people = (allChats || []).slice(0, 12).map((c) => ({ id: (c.members || []).find((u) => u !== me.uid) || c.id, n: c.name || 'محادثة' })).filter((x) => x.id);
   const on = Array.isArray(list) ? list : null;
   openModal('ستوري لأشخاص مختارين',
-    '<p class="muted small">' + (on ? ('محدد ' + on.length + ' شخص — الستوري تظهر لهم بس.') : 'مفيش تحديد — الستوري للكل.') + ' <b>الفلتر ده على الجهاز ده</b> — مش قفل على السيرفر.</p>' +
+    '<p class="muted small">' + (on ? ('محدد ' + on.length + ' شخص — بتشوف ستوريهم بس.') : 'مفيش تحديد — بتشوف ستوري الكل.') + ' <b>ده فلتر على الجهاز للي إنت شايفه</b> — مش تحكم في مين يشوف ستوريك.</p>' +
     '<div class="prof-card">' + (people.length ? people.map((x) => '<div class="prof-row"><b>' + esc(x.n) + '</b><button type="button" class="btn ghost" data-aud="' + esc(x.id) + '">' + (on && on.indexOf(x.id) >= 0 ? 'مشمسوح' : 'مضاف') + '</button></div>').join('') : '<div class="prof-row"><b>مفيش</b><span>مفيش ناس</span></div>') + '</div>',
     'تمام', () => closeModal());
   document.querySelectorAll('[data-aud]').forEach((b) => b.addEventListener('click', () => {
