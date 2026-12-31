@@ -334,7 +334,12 @@ async function globalSearch(q) {
   const cached = globalSearch._cache && globalSearch._cache[sig];
   if (cached && (Date.now() - cached.at) < 90000) {
     const hit = cached.res.slice();
-    try { hit.scanned = cached.res.scanned; hit.total = cached.res.total; hit.cached = true; } catch (e) {}
+    const meta = cached.meta || {};
+    /* الكاش لازم يرجّع نفس الحقول الإضافية، وإلا سطر الشرح على الشاشة يختفي في البحث المتكرر */
+    try {
+      hit.scanned = meta.scanned; hit.total = meta.total; hit.deep = meta.deep;
+      hit.docsRead = meta.docsRead; hit.cached = true;
+    } catch (e) {}
     return hit;
   }
   const out = [];
@@ -385,7 +390,11 @@ async function globalSearch(q) {
     res.deep = GS_DEEP;
     res.docsRead = stats.docs;
     globalSearch._cache = globalSearch._cache || {};
-    globalSearch._cache[sig] = { at: Date.now(), res: res.slice().map((x) => x) };
+    globalSearch._cache[sig] = {
+      at: Date.now(),
+      res: res.slice().map((x) => x),
+      meta: { scanned: res.scanned, total: res.total, deep: res.deep, docsRead: res.docsRead },
+    };
     const keys = Object.keys(globalSearch._cache);
     if (keys.length > 12) delete globalSearch._cache[keys[0]];
   } catch (e) {}
@@ -440,7 +449,7 @@ function openGlobalSearch() {
       head += '<p class="muted small">بحث في ' + gsRows.scanned + ' من ' + gsRows.total + ' محادثة — الباقي محتاج تضيّق البحث.</p>';
     }
     if (gsRows.deep) {
-      head += '<p class="muted small">لو الرسالة بتبدأ بالكلمة بتتلاقى في كل تاريخ المحادثة؛ الكلمة اللي في وسط الكلام بتتلاقى في آخر ' + gsRows.deep + ' رسالة من كل محادثة.</p>';
+      head += '<p class="muted small">لو الرسالة بتبدأ بالكلمة بتتلاقى في كل تاريخ المحادثة؛ الكلمة اللي في وسط الكلام بتتلاقى في آخر ' + gsRows.deep + ' رسالة من المحادثات اللي مفيهاش تطابق من أول الكلمة.</p>';
     }
     if (!gsRows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج.</p>'; wireGs(); return; }
     if (!rows.length) { box.innerHTML = head + '<p class="muted small">مفيش نتايج بالفلتر ده — جرّب «الكل».</p>'; wireGs(); return; }
