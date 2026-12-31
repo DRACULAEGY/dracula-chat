@@ -2185,6 +2185,19 @@ onAuthStateChanged(auth, async (user) => {
         try { await setDoc(doc(db, 'users', me.uid), { nearbyUntil: deleteField() }, { merge: true }); window.__dcSweepLog.push('until:cleared'); } catch (e) { window.__dcSweepLog.push('until:' + ((e && e.code) || 'err')); }
       }, 4000);
     }
+    /* تنضيف الستوري المنتهية: الكولكشن كان بيكبر للأبد بصور base64. بنمسح ستوري بتاعي اللي
+       صلاحيتها خلصت — المالك بس يقدر يمسح (قاعدة v6)، فمفيش مسح لستوري حد تاني. */
+    if (!window.__dcStorySwept) {
+      window.__dcStorySwept = true;
+      setTimeout(async () => {
+        try {
+          const snap = await getDocs(query(collection(db, 'stories'), where('from', '==', me.uid), limit(20)));
+          const dead = snap.docs.filter((d) => { const v = d.data() || {}; return v.expiresAt && Number(v.expiresAt) <= Date.now(); });
+          for (const d of dead) { try { await deleteDoc(d.ref); } catch (e) {} }
+          if (dead.length) { try { window.__dcStorySweepLog = dead.length; } catch (e) {} }
+        } catch (e) { console.warn('story sweep failed', (e && (e.code || e.message)) || e); }
+      }, 7000);
+    }
     /* النبضة لازم تبدأ مع تحميل التطبيق لو الظهور مفعّل — مش لازم المستخدم يفتح الشاشة في نفس الجلسة.
        بنجيب الموقع مرة واحدة (لو الإذن مرفوض بنسيبها للشاشة) وبعدها النبضة بتجدّد كل ١٠ دقايق. */
     if (!window.__dcNearbyBoot) {
