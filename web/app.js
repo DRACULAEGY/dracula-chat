@@ -7956,6 +7956,7 @@ function startSchedulerTicker() {
   schedTimer = setInterval(async () => {
     if (!me || document.hidden) return;
     const due = schedList().filter((x) => x.at <= Date.now());
+    try { window.__dcSchedLog = window.__dcSchedLog || []; window.__dcSchedLog.push('tick:' + schedList().length + '/' + due.length); } catch (e) {}
     if (!due.length) return;
     for (const it of due) {
       /* نشيلها من الجدول الأول: لو التطبيق اتقفل في نص الإرسال، التيك اللي بعده مايبعتهاش تاني */
@@ -7963,10 +7964,12 @@ function startSchedulerTicker() {
       try {
         await addDoc(collection(db, 'chats', it.chatId, 'messages'), { from: me.uid, text: it.text, ts: serverTimestamp(), type: 'text', scheduled: true });
         await touchChat(it.chatId, null, { lastMessage: it.text.slice(0, 80), lastAt: serverTimestamp() });
+        try { window.__dcSchedLog.push('sent:' + it.chatId); } catch (e5) {}
         toast('اتبعتت الرسالة المجدولة');
       } catch (e) {
         /* الإرسال فشل: رجّعها للجدول بدقيقة كمان بدل ما تضيع */
-        try { await saveSched(schedList().concat([{ ...it, at: Date.now() + 60000 }])); } catch (e2) {}
+        try { window.__dcSchedLog.push('send-fail:' + ((e && (e.code || e.message)) || 'err')); } catch (e3) {}
+        try { await saveSched(schedList().concat([{ ...it, at: Date.now() + 60000 }])); } catch (e2) { try { window.__dcSchedLog.push('requeue-fail'); } catch (e4) {} }
         toast('الرسالة المجدولة مابعتتش — هتحاول تاني');
       }
     }
