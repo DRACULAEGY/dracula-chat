@@ -327,7 +327,7 @@ async function globalSearch(q) {
   /* التكلفة: كل بحث = استعلام بادئة لكل محادثة (٨ مستندات)، والمسح الأعمق
      (آخر ٣٠ رسالة) بيمشي **بس** للمحادثات اللي مرجعتش نتيجة بادئة.
      مفيش مسح متكرر: النتيجة بتتكاش لـ٩٠ ثانية لنفس الكلمة ونفس المحادثات. */
-  const GS_CAP = 60;
+  const GS_CAP = 40;
   const GS_DEEP = 30;
   const list = chats.slice(0, GS_CAP);
   const sig = needle + '|' + list.map((c) => c.id).join(',');
