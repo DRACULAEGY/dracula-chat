@@ -15733,7 +15733,9 @@ setInterval(tgDropEmptyBubbles, 1500);
   if (!tabs.length) return;
 
   function channelInTab(c) {
-    return !!me && c.type === 'group' && c.channel === true && !c.unsubscribed?.[me.uid] && chatIsVisible(c);
+    /* علامة القناة هي `channel` نفسها؛ مستندات قنوات قديمة (اتعملت قبل ما `type` يتكتب)
+       كانت بتختفي من التبويب خالص لأن الشرط كان بيطلب `type === 'group'` كمان. */
+    return !!me && c.channel === true && !c.unsubscribed?.[me.uid] && chatIsVisible(c);
   }
   function groupInTab(c) {
     return !!me && c.type === 'group' && c.channel !== true && chatIsVisible(c);
