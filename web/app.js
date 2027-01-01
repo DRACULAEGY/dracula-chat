@@ -3095,7 +3095,7 @@ $('#new-chat-btn').addEventListener('click', () => {
       if (pol === 'none') return note('الرقم ده مش بيستقبل محادثات جديدة');
       const chatId = chatMembers(peerUid).join('_');
       await setDoc(doc(db, 'chats', chatId), {
-        members: chatMembers(peerUid), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '',
+        members: chatMembers(peerUid), hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '',
       }, { merge: true });
       closeModal();
       const p = await loadProfile(peerUid);
@@ -3779,7 +3779,7 @@ function buildMessageNodes(d, m) {
         open.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           const id2 = [me.uid, m.contact.uid].sort().join('_');
-          await setDoc(doc(db, 'chats', id2), { members: [me.uid, m.contact.uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+          await setDoc(doc(db, 'chats', id2), { members: [me.uid, m.contact.uid].sort(), hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
           openChat(id2, m.contact.uid, m.contact.name || '');
         });
         card.appendChild(open);
@@ -7382,7 +7382,7 @@ function openSelfChat() {
     'افتح', async () => {
       closeModal();
       try {
-        await setDoc(doc(db, 'chats', id), { members: [me.uid], createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+        await setDoc(doc(db, 'chats', id), { members: [me.uid], hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
         openChat(id, me.uid, 'أنا');
       } catch (e) { toast('مش قادر أفتحها'); }
     });
@@ -7602,6 +7602,9 @@ async function openChat(chatId, peerUid, label, meta) {
   try {
     const cs = await getDoc(doc(db, 'chats', chatId));
     const cd = cs.exists() ? cs.data() : {};
+    /* عميل قديم ممكن يكون عمل المحادثة من غير حقل hidden — والاستعلام المفلتر مايرجّعهاش.
+       أول ما حد يفتحها بنكتب الحقل، فترجع تظهر في القايمة. (مابنلمسش hidden لو موجود.) */
+    if (cs.exists() && !('hidden' in cd)) { try { await updateDoc(doc(db, 'chats', chatId), { hidden: false }); } catch (e) {} }
     /* وقت آخر قراءة: من المستند لو إيصالات القراءة مفتوحة، وإلا من الجهاز نفسه —
        من غير الرجوع التاني مفيش مرجع خالص والزرار يفضل مخفي. */
     if (isGroup) { activeChat.readOnly = !!cd.readOnly; activeChat.admins = Array.isArray(cd.admins) ? cd.admins : []; }
@@ -8203,6 +8206,7 @@ async function openChatById(id) {
       const snap = await getDoc(doc(db, 'chats', id));
       if (snap.exists()) {
         const chat = snap.data() || {};
+        if (!('hidden' in chat)) { try { await updateDoc(doc(db, 'chats', id), { hidden: false }); } catch (e) {} }
         if (chatIsVisible(chat)) c = Object.assign({ id }, chat);
       }
     } catch (e) {}
@@ -9566,7 +9570,7 @@ async function handleInviteLink() {
     const pol = await peerPolicy(uid);
     if (pol === 'none') return toast('صاحب الرابط مش بيستقبل محادثات جديدة');
     const chatId = [me.uid, uid].sort().join('_');
-    await setDoc(doc(db, 'chats', chatId), { members: [me.uid, uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+    await setDoc(doc(db, 'chats', chatId), { members: [me.uid, uid].sort(), hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
     const p = await loadProfile(uid);
     openChat(chatId, uid, p.name || prettyPhone(p.phone));
     toast('اتفتحت المحادثة من رابط الدعوة');
