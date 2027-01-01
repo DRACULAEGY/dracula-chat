@@ -9674,7 +9674,9 @@ async function openChatFromLink(cid) {
       if (url.searchParams.get('chat') === cid) { url.searchParams.delete('chat'); history.replaceState(null, '', url); }
     } catch (e) {}
   };
-  for (let i = 0; i < 40; i++) {
+  /* ٤ ثواني بس استنى القايمة — بعدها بنقرا المحادثة بالمعرّف على طول،
+     عشان المستخدم مايفضلش واقف على شاشة فاضية والمحادثة موجودة أصلًا. */
+  for (let i = 0; i < 16; i++) {
     const c = (allChats || []).find((x) => x && x.id === cid);
     if (c) { clear(); openChatById(cid); return; }
     await new Promise((r) => setTimeout(r, 250));
