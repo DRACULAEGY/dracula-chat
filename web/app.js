@@ -8169,14 +8169,26 @@ function openReminder(m) {
       toast('تمام — هفكّرك ' + new Date(at).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
     });
 }
-function openChatById(id) {
-  const c = (allChats || []).find((x) => x && x.id === id);
-  if (!c) { setTab('chats'); return; }
+async function openChatById(id) {
+  let c = (allChats || []).find((x) => x && x.id === id);
+  if (!c) {
+    /* القايمة بتحمّل أول ١٠٠ محادثة بس — محادثة قديمة بنقراها بالمعرّف
+       بدل ما نرجّع المستخدم للقايمة وهو مستني محادثة موجودة. */
+    try {
+      const snap = await getDoc(doc(db, 'chats', id));
+      if (snap.exists()) {
+        const chat = snap.data() || {};
+        if (chatIsVisible(chat)) c = Object.assign({ id }, chat);
+      }
+    } catch (e) {}
+  }
+  if (!c) { setTab('chats'); return false; }
   const isGroup = c.type === 'group';
   /* المحادثة الذاتية أعضاؤها [أنا] — لازم peerUid يبقى أنا، زي ما الصف في القايمة بيعمل */
   const solo = (c.members || []).length === 1 && (c.members || [])[0] === me.uid;
   const peerUid = isGroup ? null : (solo ? me.uid : (c.members || []).find((u) => u !== me.uid));
-  openChat(c.id, peerUid, c.label || c.name || 'المحادثة', isGroup ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null);
+  await openChat(c.id, peerUid, c.label || c.name || 'المحادثة', isGroup ? { isGroup: true, members: c.members || [], photo: c.photo || '', channel: !!c.channel, owner: c.owner || null } : null);
+  return true;
 }
 function fireReminder(it) {
   const body = (it.note ? it.note + ' — ' : '') + (it.label ? it.label + ': ' : '') + (it.text || '');
@@ -9674,31 +9686,15 @@ async function openChatFromLink(cid) {
       if (url.searchParams.get('chat') === cid) { url.searchParams.delete('chat'); history.replaceState(null, '', url); }
     } catch (e) {}
   };
-  /* ٤ ثواني بس استنى القايمة — بعدها بنقرا المحادثة بالمعرّف على طول،
-     عشان المستخدم مايفضلش واقف على شاشة فاضية والمحادثة موجودة أصلًا. */
+  /* ٤ ثواني بس استنى القايمة؛ بعدها openChatById بتحمّل المحادثة بالمعرّف لو مش موجودة فيها */
   for (let i = 0; i < 16; i++) {
-    const c = (allChats || []).find((x) => x && x.id === cid);
-    if (c) { clear(); openChatById(cid); return; }
+    if ((allChats || []).some((x) => x && x.id === cid)) break;
     await new Promise((r) => setTimeout(r, 250));
   }
-  /* القايمة بتحمّل أول ١٠٠ محادثة بس — محادثة قديمة ممكن تكون موجودة ومش في القايمة.
-     فبنقراها بالمعرّف بدل ما نقول «مش موجودة» وهي موجودة. */
-  try {
-    const snap = await getDoc(doc(db, 'chats', cid));
-    if (snap.exists()) {
-      const chat = snap.data() || {};
-      if (chatIsVisible(chat)) {
-        clear();
-        const isGroup = chat.type === 'group';
-        const solo = (chat.members || []).length === 1 && (chat.members || [])[0] === me.uid;
-        const peerUid = isGroup ? null : (solo ? me.uid : (chat.members || []).find((u) => u !== me.uid));
-        await openChat(cid, peerUid, chat.name || 'المحادثة', isGroup ? { isGroup: true, members: chat.members || [], photo: chat.photo || '', channel: !!chat.channel, owner: chat.owner || null } : null);
-        return;
-      }
-    }
-  } catch (e) {}
   clear();
-  toast('المحادثة مش موجودة');
+  let ok = false;
+  try { ok = await openChatById(cid); } catch (e) {}
+  if (!ok) toast('المحادثة مش موجودة');
 }
 function handleAppEntryLink(uid) {
   if (!uid || me?.uid !== uid) return;
@@ -17690,11 +17686,14 @@ async function handleCallLink() {
   let cid = '';
   try { cid = new URLSearchParams(location.search).get('call') || ''; } catch (e) { return; }
   if (!cid || !me?.uid) return;
-  try { await openChatById(cid); } catch (e) {}
+  let opened = false;
+  try { opened = await openChatById(cid); } catch (e) {}
   try {
     const url = new URL(location.href);
     if (url.searchParams.get('call') === cid) { url.searchParams.delete('call'); history.replaceState(null, '', url); }
   } catch (e) {}
+  /* مكالمة في محادثة مش مفتوحة = مكالمة في المكان الغلط — فبنوقف هنا */
+  if (!opened) return toast('المحادثة مش موجودة');
   try { await startCall('audio'); } catch (e) { toast('المكالمة مابدأتش'); }
 }
 
