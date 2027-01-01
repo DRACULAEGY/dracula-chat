@@ -2410,6 +2410,22 @@ function watchChats() {
     chatsHasMore = snap.docs.length >= 100 || extraChats.length > 0;
     const firstPage = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const seen = new Set(firstPage.map((c) => c.id));
+    /* المحادثات المخفية (وأي محادثة مش ظاهرة) بتاكل من أول ١٠٠ سطر، فالقايمة ممكن تطلع شبه
+       فاضية والمستخدم عنده محادثات كتير بعديهم. بنكمّل صفحات تلقائيًا لحد ما يبقى فيه
+       محادثات ظاهرة كفاية (بحد أقصى ٣ صفحات، ومرة واحدة لكل جلسة). */
+    const __fillChats = async () => {
+      if (window.__autoFillChats) return;
+      window.__autoFillChats = true;
+      for (let i = 0; i < 3; i++) {
+        if ((allChats || []).filter((c) => chatIsVisible(c)).length >= 20) break;
+        if (!chatsHasMore) break;
+        try { await loadMoreChats(); } catch (e) {}
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      try { window.__autoFillDone = (allChats || []).filter((c) => chatIsVisible(c)).length; } catch (e) {}
+    };
+    setTimeout(() => { try { void __fillChats(); } catch (e) {} }, 1200);
+    setTimeout(() => { try { if ((allChats || []).filter((c) => chatIsVisible(c)).length < 20) { window.__autoFillChats = false; void __fillChats(); } } catch (e) {} }, 6000);
     allChats = firstPage.concat((extraChats || []).filter((c) => c && !seen.has(c.id)));
     /* لو قايمة الحسابات المخفية ماقدرتش تتحمّل (القراءة الكاملة ممنوعة)، بنسأل عن
        كل عضو في المحادثات واحد واحد — قراءة مستند مسموحة — وبعدها بنرسم تاني. */
@@ -9709,8 +9725,11 @@ async function openChatFromLink(cid) {
   /* رابط رسالة: بعد ما المحادثة تفتح بنستنى الرسايل تتحمّل وبعدها بنروح للرسالة.
      (من غير الاستنى ده القفز بيحصل قبل ما الرسالة تكون في الذاكرة فيقول «مش موجودة».) */
   if (msgId) {
+    /* نستنى إن الرسايل نفسها اتحمّلت (مش الرسالة المستهدفة — دي ممكن تكون أقدم من النافذة
+       وjumpToMessage بيعرف يجيب اللي ناقص). الاستنى على الرسالة نفسها كان بيضيّع ٥ ثواني
+       كاملة في رابط رسالة قديمة. */
     for (let i = 0; i < 20; i++) {
-      if (msgCache.get(msgId)) break;
+      if (lastMessagesSnap && lastMessagesSnap.docs && lastMessagesSnap.docs.length) break;
       await new Promise((r) => setTimeout(r, 250));
     }
     try { await jumpToMessage(msgId, cid); } catch (e) {}
