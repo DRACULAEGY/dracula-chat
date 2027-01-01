@@ -9706,8 +9706,15 @@ async function openChatFromLink(cid) {
   let ok = false;
   try { ok = await openChatById(cid); } catch (e) {}
   if (!ok) { toast('المحادثة مش موجودة'); return; }
-  /* رابط رسالة: بعد ما المحادثة تفتح بنروح للرسالة نفسها */
-  if (msgId) { try { await jumpToMessage(msgId, cid); } catch (e) {} }
+  /* رابط رسالة: بعد ما المحادثة تفتح بنستنى الرسايل تتحمّل وبعدها بنروح للرسالة.
+     (من غير الاستنى ده القفز بيحصل قبل ما الرسالة تكون في الذاكرة فيقول «مش موجودة».) */
+  if (msgId) {
+    for (let i = 0; i < 20; i++) {
+      if (msgCache.get(msgId)) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    try { await jumpToMessage(msgId, cid); } catch (e) {}
+  }
 }
 function handleAppEntryLink(uid) {
   if (!uid || me?.uid !== uid) return;
