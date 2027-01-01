@@ -9687,10 +9687,14 @@ async function openCommunityJoinRequests(c) {
    فالمستخدم بيوصل لقايمة المحادثات بدل المحادثة نفسها. */
 async function openChatFromLink(cid) {
   if (!cid) return;
+  let msgId = '';
+  try { msgId = new URLSearchParams(location.search).get('msg') || ''; } catch (e) {}
   const clear = () => {
     try {
       const url = new URL(location.href);
-      if (url.searchParams.get('chat') === cid) { url.searchParams.delete('chat'); history.replaceState(null, '', url); }
+      if (url.searchParams.get('chat') === cid) { url.searchParams.delete('chat'); }
+      if (msgId) url.searchParams.delete('msg');
+      history.replaceState(null, '', url);
     } catch (e) {}
   };
   /* ٤ ثواني بس استنى القايمة؛ بعدها openChatById بتحمّل المحادثة بالمعرّف لو مش موجودة فيها */
@@ -9701,7 +9705,9 @@ async function openChatFromLink(cid) {
   clear();
   let ok = false;
   try { ok = await openChatById(cid); } catch (e) {}
-  if (!ok) toast('المحادثة مش موجودة');
+  if (!ok) { toast('المحادثة مش موجودة'); return; }
+  /* رابط رسالة: بعد ما المحادثة تفتح بنروح للرسالة نفسها */
+  if (msgId) { try { await jumpToMessage(msgId, cid); } catch (e) {} }
 }
 function handleAppEntryLink(uid) {
   if (!uid || me?.uid !== uid) return;
@@ -15045,6 +15051,15 @@ messageActions = function (ref, m) {
   const rep = tgRow('reply', 'رد'); rep.onclick = () => { tgClosePanels(); setReply({ ...m, id: ref.id }, ''); }; rows.push(rep);
   const cp = tgRow('copy', 'نسخ'); cp.onclick = async () => { tgClosePanels(); const t = m.text || ''; if (!t) return toast('مفيش نص يتنسخ'); const ok = await copyText(t); toast(ok ? 'اتنسخ' : 'النسخ ماحصلش'); }; rows.push(cp);
   const sel = tgRow('select', 'تحديد ونسخ'); sel.onclick = () => { tgClosePanels(); tgEnterSelect(ref.id); }; rows.push(sel);
+  /* رابط الرسالة: بيفتح المحادثة ويوصّل للرسالة نفسها (?chat=<id>&msg=<id>) */
+  const mlink = tgRow('copy', 'نسخ رابط الرسالة'); mlink.onclick = async () => {
+    tgClosePanels();
+    const cid = activeChat && activeChat.id;
+    if (!cid) return toast('افتح المحادثة الأول');
+    const url = location.origin + '/?chat=' + encodeURIComponent(cid) + '&msg=' + encodeURIComponent(ref.id);
+    const ok = await copyText(url);
+    toast(ok ? 'اتنسخ رابط الرسالة' : 'النسخ ماحصلش');
+  }; rows.push(mlink);
   const hasMedia = m.type !== 'system' && !!(m.file || m.audioId || m.image || m.video || (m.type && m.type !== 'text'));
   const fw = tgRow('forward', hasMedia ? 'تحويل النص فقط' : 'تحويل'); fw.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-forward'); if (b) b.click(); }, 60); }; rows.push(fw);
   const pin = tgRow('pin', 'تثبيت'); pin.onclick = async () => {
