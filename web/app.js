@@ -16037,7 +16037,13 @@ setInterval(tgDropEmptyBubbles, 1500);
     if (run !== contactsRenderId || me?.uid !== uid) return;
     const known = new Map(dir.map((u) => [u.phone, u]));
     const dev = deviceContacts().filter((c) => !known.has(c.phone));
-    const match = (c) => !q || (c.name || '').toLowerCase().indexOf(q) >= 0 || (qd.length >= 3 && c.phone.indexOf(qd) >= 0);
+    /* البحث بالرقم: المستخدم بيكتب الرقم زي ما هو في تليفونه (0100…) والمخزّن دولي (20100…)
+       فالمقارنة الخام كانت مابترجّعش حاجة. بنقارن الأرقام من غير أي حاجة غير الأرقام. */
+    const _pd = (x) => String(x || '').replace(/\D/g, '').replace(/^0+/, '');
+    const _qdN = _pd(qd);
+    const match = (c) => !q
+      || (c.name || '').toLowerCase().indexOf(q) >= 0
+      || (qd.length >= 3 && (String(c.phone || '').indexOf(qd) >= 0 || (_qdN.length >= 6 && _pd(c.phone).indexOf(_qdN) >= 0)));
     const onApp = dir.filter(match);
     const onPhone = dev.filter(match);
     list.innerHTML = _visNote;
