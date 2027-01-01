@@ -465,7 +465,7 @@ function openGlobalSearch() {
         if (!c) return;
         const peer = (c.members || []).length === 1 ? me.uid : (c.members || []).find((u) => u !== me.uid);
         openChat(c.id, peer, labelFor(r.chatId), c.type === 'group' ? { isGroup: true, members: c.members || [], photo: c.photo || '' } : null);
-        setTimeout(() => { try { jumpToMessage(r.msgId); } catch (e) {} }, 1200);
+        setTimeout(() => { try { jumpToMessage(r.msgId, r.chatId); } catch (e) {} }, 1200);
       });
       box.appendChild(b);
     });
@@ -4114,12 +4114,23 @@ async function forwardTexts(texts, counts) {
 }
 
 // tapping the quoted line jumps to the message it answers
-async function jumpToMessage(id) {
+async function jumpToMessage(id, cid) {
   let entry = msgCache.get(id);
   if (!entry || !entry.nodes.length) {
+    /* لو جاي من نتيجة بحث في محادثة معيّنة، ما نحمّلش صفحات من محادثة تانية:
+       استنى لحد ما المحادثة المطلوبة هي المفتوحة (openChat ممكن يكون لسه بيتحمّل). */
+    if (cid) {
+      for (let w = 0; w < 24; w++) {
+        if (activeChat && activeChat.id === cid) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!activeChat || activeChat.id !== cid) {
+        return toast('المحادثة لسه بتفتح — جرّب تدوس على النتيجة تاني');
+      }
+    }
     /* الرسالة مش في النافذة المحمّلة — نتيجة بحث في رسالة قديمة مثلاً.
-       بنحمّل صفحات أقدم (بحد أقصى ٤ صفحات) لحد ما نلاقيها، بدل ما نقول «مش محمّلة» وخلاص. */
-    for (let i = 0; i < 4 && activeChat; i++) {
+       بنحمّل صفحات أقدم (بحد أقصى صفحتين) لحد ما نلاقيها، بدل ما نقول «مش محمّلة» وخلاص. */
+    for (let i = 0; i < 2 && activeChat; i++) {
       const before = ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
       try { await loadOlderMessages(); } catch (e) { break; }
       entry = msgCache.get(id);
