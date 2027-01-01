@@ -15932,7 +15932,15 @@ setInterval(tgDropEmptyBubbles, 1500);
     /* الظهور اختياري صريح: الافتراضي «مش ظاهر» لحد ما صاحبه يختار «الكل» */
     const vis = ((myProfile && myProfile.searchVisibility) || 'none');
     const name = String((myProfile && myProfile.name) || '').trim().slice(0, 80);
-    const phone = normPhone((myProfile && myProfile.phone) || '');
+    let phone = normPhone((myProfile && myProfile.phone) || '');
+    /* البروفايل مش دايمًا فيه الرقم — الرقم على مستند المستخدم. من غيره الدليل بيتنشر
+       من غير رقم، والبحث بالرقم مابيلاقيش حد أبدًا. */
+    if (!phone) {
+      try {
+        const _us = await getDoc(doc(db, 'users', me.uid));
+        if (_us.exists()) phone = normPhone((_us.data() || {}).phone || '');
+      } catch (e) {}
+    }
     const ref = doc(db, 'directory', me.uid);
     const _hiddenAcct = (myProfile && myProfile.hidden === true) || isHiddenUid(me.uid);
     if (vis !== 'all' || _hiddenAcct || (!name && !phone)) {
