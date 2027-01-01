@@ -9679,6 +9679,22 @@ async function openChatFromLink(cid) {
     if (c) { clear(); openChatById(cid); return; }
     await new Promise((r) => setTimeout(r, 250));
   }
+  /* القايمة بتحمّل أول ١٠٠ محادثة بس — محادثة قديمة ممكن تكون موجودة ومش في القايمة.
+     فبنقراها بالمعرّف بدل ما نقول «مش موجودة» وهي موجودة. */
+  try {
+    const snap = await getDoc(doc(db, 'chats', cid));
+    if (snap.exists()) {
+      const chat = snap.data() || {};
+      if (chatIsVisible(chat)) {
+        clear();
+        const isGroup = chat.type === 'group';
+        const solo = (chat.members || []).length === 1 && (chat.members || [])[0] === me.uid;
+        const peerUid = isGroup ? null : (solo ? me.uid : (chat.members || []).find((u) => u !== me.uid));
+        await openChat(cid, peerUid, chat.name || 'المحادثة', isGroup ? { isGroup: true, members: chat.members || [], photo: chat.photo || '', channel: !!chat.channel, owner: chat.owner || null } : null);
+        return;
+      }
+    }
+  } catch (e) {}
   clear();
   toast('المحادثة مش موجودة');
 }
