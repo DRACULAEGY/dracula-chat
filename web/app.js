@@ -15058,7 +15058,13 @@ messageActions = function (ref, m) {
     if (!cid) return toast('افتح المحادثة الأول');
     const url = location.origin + '/?chat=' + encodeURIComponent(cid) + '&msg=' + encodeURIComponent(ref.id);
     const ok = await copyText(url);
-    toast(ok ? 'اتنسخ رابط الرسالة' : 'النسخ ماحصلش');
+    if (ok) return toast('اتنسخ رابط الرسالة');
+    /* لو الكليبورد مرفوض (متصفح/صلاحية) بنعرض الرابط نفسه عشان المستخدم ينسخه بإيده */
+    openModal('رابط الرسالة',
+      '<label class="field"><span>الرابط</span><input id="msg-link-input" type="text" readonly value="' + esc(url) + '"></label>' +
+      '<p class="muted small">النسخ التلقائي ماحصلش — علّم على الرابط وانسخه.</p>',
+      'تمام', () => closeModal());
+    setTimeout(() => { try { const i = document.getElementById('msg-link-input'); if (i) { i.focus(); i.select(); } } catch (e) {} }, 120);
   }; rows.push(mlink);
   const hasMedia = m.type !== 'system' && !!(m.file || m.audioId || m.image || m.video || (m.type && m.type !== 'text'));
   const fw = tgRow('forward', hasMedia ? 'تحويل النص فقط' : 'تحويل'); fw.onclick = () => { tgClosePanels(); tgOldActions(ref, m); setTimeout(() => { const b = document.getElementById('act-forward'); if (b) b.click(); }, 60); }; rows.push(fw);
