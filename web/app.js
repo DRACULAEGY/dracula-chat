@@ -752,17 +752,19 @@ try { startBreakTimer(); } catch (e) {}
 
 /* استعادة آخر محادثة عند فتح التطبيق */
 let __resumedOnce = false;
-function resumeLastChat() {
-  if (__resumedOnce || !ux.resume) return;
+let __resumeBusy = false;
+async function resumeLastChat() {
+  if (__resumedOnce || !ux.resume || __resumeBusy) return;
   let id = null; try { id = localStorage.getItem('dchat.lastChat'); } catch (e) {}
   if (!id) return;
-  /* المحادثات بتوصل بعد التحميل — لو مش موجودة بعد، نسيبها للدورة الجاية بدل ما نحرق المحاولة */
-  try { if (!(allChats || []).some((c) => c && c.id === id)) return; } catch (e) { return; }
-  __resumedOnce = true;
+  /* لو المحادثة مش في القايمة (أقدم من أول ١٠٠) openChatById بتحمّل المحادثة بالمعرّف.
+     المحاولة مابتتحرقش غير لما المحادثة تفتح فعلًا. */
+  __resumeBusy = true;
   try {
-    const r = (typeof openChatById === 'function') ? openChatById(id) : openChat(id);
-    if (r && typeof r.catch === 'function') r.catch((e) => { window.__resumeErr = String((e && e.message) || e); });
+    const ok = await openChatById(id);
+    if (ok) __resumedOnce = true;
   } catch (e) { window.__resumeErr = String((e && e.message) || e); }
+  __resumeBusy = false;
 }
 window.__dcResumeState = () => { let act = null; try { act = appActive(); } catch (e) {} let last = ''; try { last = localStorage.getItem('dchat.lastChat') || ''; } catch (e) {} return JSON.stringify({ once: __resumedOnce, resume: !!ux.resume, last: last, active: act }); };
 window.__dcResumeNow = () => { try { resumeLastChat(); return true; } catch (e) { return false; } };
@@ -17625,7 +17627,14 @@ try {
 /* الرد بيتبع نفس مسار الإرسال العادي: لو النت قطع بيتسجل في الطابور زي أي رسالة */
 async function handleNotificationReply(chatId, text) {
   try {
-    const chat = (allChats || []).find((c) => c.id === chatId);
+    let chat = (allChats || []).find((c) => c.id === chatId);
+    if (!chat) {
+      /* القايمة بتحمّل أول ١٠٠ محادثة — الرد من إشعار محادثة قديمة كان بيضيع */
+      try {
+        const _s = await getDoc(doc(db, 'chats', chatId));
+        if (_s.exists()) chat = Object.assign({ id: chatId }, _s.data() || {});
+      } catch (e) {}
+    }
     if (!chat) { toast('المحادثة مش موجودة'); return; }
     /* allChats مافيهاش peerUid — الطرف التاني هو العضو اللي مش أنا */
     const peerUid = ((chat.members || []).find((u) => u !== me.uid)) || chat.peerUid || '';
