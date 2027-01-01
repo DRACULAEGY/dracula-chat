@@ -3296,7 +3296,9 @@ async function openProfileModal(section) {
       }
       /* الاسم والصورة والظهور بس هما اللي في مستند الدليل — غير كده مفيش كتابة */
       if (patch.name !== undefined || patch.phone !== undefined || patch.photoURL !== undefined || patch.searchVisibility !== undefined) {
-        try { await dcSyncDirectory(); } catch (e) {}
+        /* الدالة معرّفة جوّه بلوك تاني — النداء المباشر كان بيرمي ReferenceError
+           والكاتش بيبلعه، فمستند الدليل مكنش بيتكتب أصلًا بعد الحفظ. */
+        try { await (window.__dcSyncDirectory ? window.__dcSyncDirectory() : null); } catch (e) {}
       }
       if (patch.phone && String(patch.phone).length >= 10) await reservePhone(patch.phone, me.uid);
       if (patch.name) { try { await updateProfile(auth.currentUser, { displayName: patch.name }); } catch (e) {} }
@@ -16009,7 +16011,7 @@ setInterval(tgDropEmptyBubbles, 1500);
         const id = [me.uid, c.uid].sort().join('_');
         rememberContact(c.uid);
         try {
-          await setDoc(doc(db, 'chats', id), { members: [me.uid, c.uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+          await setDoc(doc(db, 'chats', id), { members: [me.uid, c.uid].sort(), hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
         } catch (e) { console.warn('open chat', e); }
         openChat(id, c.uid, c.name || prettyPhone(c.phone));
       } else {
