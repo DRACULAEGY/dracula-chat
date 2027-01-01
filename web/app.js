@@ -753,20 +753,24 @@ try { startBreakTimer(); } catch (e) {}
 /* استعادة آخر محادثة عند فتح التطبيق */
 let __resumedOnce = false;
 let __resumeBusy = false;
+let __resumeTries = 0;
 async function resumeLastChat() {
   if (__resumedOnce || !ux.resume || __resumeBusy) return;
   let id = null; try { id = localStorage.getItem('dchat.lastChat'); } catch (e) {}
   if (!id) return;
-  /* لو المحادثة مش في القايمة (أقدم من أول ١٠٠) openChatById بتحمّل المحادثة بالمعرّف.
-     المحاولة مابتتحرقش غير لما المحادثة تفتح فعلًا. */
+  /* سقف ٣ محاولات: محادثة ممسوحة أو مخفية كانت بتخلّي المؤقت يعيد المحاولة كل ١.٨ ثانية للأبد
+     (قراءات على الفاضي). بعد ٣ محاولات بنقفل الموضوع. */
+  if (__resumeTries >= 3) { __resumedOnce = true; return; }
   __resumeBusy = true;
+  __resumeTries++;
   try {
     const ok = await openChatById(id);
     if (ok) __resumedOnce = true;
   } catch (e) { window.__resumeErr = String((e && e.message) || e); }
+  if (__resumeTries >= 3) __resumedOnce = true;
   __resumeBusy = false;
 }
-window.__dcResumeState = () => { let act = null; try { act = appActive(); } catch (e) {} let last = ''; try { last = localStorage.getItem('dchat.lastChat') || ''; } catch (e) {} return JSON.stringify({ once: __resumedOnce, resume: !!ux.resume, last: last, active: act }); };
+window.__dcResumeState = () => { let act = null; try { act = appActive(); } catch (e) {} let last = ''; try { last = localStorage.getItem('dchat.lastChat') || ''; } catch (e) {} return JSON.stringify({ once: __resumedOnce, resume: !!ux.resume, last: last, active: act, tries: __resumeTries, reads: window.__dcOpenByIdReads || 0 }); };
 window.__dcResumeNow = () => { try { resumeLastChat(); return true; } catch (e) { return false; } };
 setInterval(() => {
   if (!appActive()) return;
@@ -8177,6 +8181,7 @@ async function openChatById(id) {
     /* القايمة بتحمّل أول ١٠٠ محادثة بس — محادثة قديمة بنقراها بالمعرّف
        بدل ما نرجّع المستخدم للقايمة وهو مستني محادثة موجودة. */
     try {
+      try { window.__dcOpenByIdReads = (window.__dcOpenByIdReads || 0) + 1; } catch (e) {}
       const snap = await getDoc(doc(db, 'chats', id));
       if (snap.exists()) {
         const chat = snap.data() || {};
