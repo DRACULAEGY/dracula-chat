@@ -9663,9 +9663,30 @@ async function openCommunityJoinRequests(c) {
     }
   } catch (e) { if (here()) host.replaceChildren(el('p','muted small','ماقدرناش نجيب الطلبات. اقفل القائمة وحاول تاني.')); }
 }
+/* فتح محادثة من رابط أو من ضغطة إشعار: /?chat=<id>.
+   الإشعار لما مفيش نافذة مفتوحة بيفتح الرابط ده، وقبل v615 كان الرابط بيتجاهَل
+   فالمستخدم بيوصل لقايمة المحادثات بدل المحادثة نفسها. */
+async function openChatFromLink(cid) {
+  if (!cid) return;
+  const clear = () => {
+    try {
+      const url = new URL(location.href);
+      if (url.searchParams.get('chat') === cid) { url.searchParams.delete('chat'); history.replaceState(null, '', url); }
+    } catch (e) {}
+  };
+  for (let i = 0; i < 40; i++) {
+    const c = (allChats || []).find((x) => x && x.id === cid);
+    if (c) { clear(); openChatById(cid); return; }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  clear();
+  toast('المحادثة مش موجودة');
+}
 function handleAppEntryLink(uid) {
   if (!uid || me?.uid !== uid) return;
-  if (new URLSearchParams(location.search).has('call')) void handleCallLink();
+  const _chatLink = new URLSearchParams(location.search).get('chat');
+  if (_chatLink) void openChatFromLink(_chatLink);
+  else if (new URLSearchParams(location.search).has('call')) void handleCallLink();
   else if (new URLSearchParams(location.search).has('communityInvite')) void handleCommunityInvite();
   else { void handleInviteLink(); void handleCommunityLink(); }
 }
@@ -17581,7 +17602,7 @@ try {
   if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
     navigator.serviceWorker.addEventListener('message', (ev) => {
       const d = (ev && ev.data) || {};
-      if (d.type === 'dchat-open' && d.chatId) { try { openChatById(d.chatId); } catch (e) {} return; }
+      if (d.type === 'dchat-open' && d.chatId) { try { void openChatFromLink(d.chatId); } catch (e) {} return; }
       if (d.type !== 'dchat-reply' || !d.chatId || !String(d.text || '').trim()) return;
       handleNotificationReply(d.chatId, String(d.text));
     });
