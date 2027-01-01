@@ -1770,7 +1770,16 @@ $('#auth-form').addEventListener('submit', async (ev) => {
       await saveProfile(cred.user.uid, { name, phone, createdAt: serverTimestamp() });
       await reservePhone(phone, cred.user.uid);
     } else {
-      await signInWithEmailAndPassword(auth, phoneEmail(phone), pass);
+      const cred = await signInWithEmailAndPassword(auth, phoneEmail(phone), pass);
+      /* الرقم اللي دخل بيه المستخدم: لو مستند المستخدم مالوش رقم (حصل لحسابات قديمة)،
+         بنكتبه هنا — من غيره الدليل بيتنشر من غير رقم والبحث بالرقم مابيلاقيهوش. */
+      try {
+        const _us = await getDocFromServer(doc(db, 'users', cred.user.uid));
+        if (_us.exists() && !String((_us.data() || {}).phone || '').trim()) {
+          await saveProfile(cred.user.uid, { phone });
+          try { window.__dcSyncDirectory && window.__dcSyncDirectory(); } catch (e) {}
+        }
+      } catch (e) { console.warn('phone backfill', e && (e.code || e.message)); }
     }
   } catch (e) {
     authError(authMsg(e));
