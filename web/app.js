@@ -15932,7 +15932,11 @@ setInterval(tgDropEmptyBubbles, 1500);
   async function dcSyncDirectory() {
     if (!me) return 'nome';
     /* الظهور اختياري صريح: الافتراضي «مش ظاهر» لحد ما صاحبه يختار «الكل» */
-    const vis = ((myProfile && myProfile.searchVisibility) || 'none');
+    /* الإعداد محفوظ في المستند الخاص (PRIVATE_KEYS) مش في المستند العام،
+       فقراءته من myProfile لوحدها كانت بترجّع 'none' والدليل بيتشال. */
+    const vis = ((myPrivate && myPrivate.searchVisibility)
+      || (myProfile && myProfile.searchVisibility)
+      || 'none');
     const name = String((myProfile && myProfile.name) || '').trim().slice(0, 80);
     let phone = normPhone((myProfile && myProfile.phone) || '');
     /* البروفايل مش دايمًا فيه الرقم — الرقم على مستند المستخدم. من غيره الدليل بيتنشر
