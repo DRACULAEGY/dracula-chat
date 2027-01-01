@@ -269,7 +269,7 @@ const touchChat = async (id, peerUid, patch) => {
     } catch (e) {
       const code = String((e && e.code) || '');
       if (code.indexOf('not-found') < 0) throw e;
-      await setDoc(doc(db, 'chats', id), { members: chatMembers(peerUid), ...base }, { merge: true });
+      await setDoc(doc(db, 'chats', id), { members: chatMembers(peerUid), hidden: false, ...base }, { merge: true });
       return true;
     }
   } catch (e) { console.warn('chat meta update failed', String(e)); return false; }
@@ -1178,7 +1178,7 @@ async function tgOpenSelfChat() {
     const id = [me.uid, me.uid].sort().join('_');
     const ref = doc(db, 'chats', id);
     /* قراءة مستند مش موجود بتترفض من القواعد (resource.data.members) — فبنكتب على طول بـmerge */
-    await setDoc(ref, { members: [me.uid], self: true, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
+    await setDoc(ref, { members: [me.uid], self: true, hidden: false, lastAt: serverTimestamp(), lastMessage: 'دردشة مع نفسي' }, { merge: true });
     await openChat(id);
     toast('دي محادثتك مع نفسك');
   } catch (e) { toast('ماحصلش (' + ((e && (e.code || e.message)) || 'خطأ') + ')'); }
@@ -2372,11 +2372,11 @@ let chatsPageDoc = null;
 let chatsHasMore = false;
 let extraChats = [];   /* الصفحات اللي اتجابت بزر «عرض محادثات أقدم» — بتعيش مع أي snapshot جديد */
 /* المحادثات بعد الـ150: بنجيب الدفعة اللي بعدها بنفس الاستعلام وبنضيفها بدل ما تختفي */
-async function loadMoreChats() {
+async function loadMoreChats(opts) {
   if (!chatsPageDoc) return;
   try {
     const snap = await getDocs(chatsOrderedOk
-      ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), startAfter(chatsPageDoc), limit(100))
+      ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), where('hidden', '==', false), orderBy('lastAt', 'desc'), startAfter(chatsPageDoc), limit(100))
       : query(collection(db, 'chats'), where('members', 'array-contains', me.uid), startAfter(chatsPageDoc), limit(150)));
     const have = new Set((allChats || []).map((c) => c.id));
     snap.docs.forEach((d) => { if (!have.has(d.id)) extraChats.push({ id: d.id, ...d.data() }); });
@@ -2384,8 +2384,8 @@ async function loadMoreChats() {
     chatsHasMore = snap.docs.length >= (chatsOrderedOk ? 100 : 150);
     allChats = (allChats || []).concat(extraChats.filter((c) => !have.has(c.id)));
     try { renderChats(); } catch (e) {}
-    toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
-  } catch (e) { toast('مش قادر أجيب الأقدم'); }
+    if (!(opts && opts.silent)) toast(snap.docs.length ? ('اتضافت ' + snap.docs.length + ' محادثة') : 'مفيش محادثات أقدم');
+  } catch (e) { if (!(opts && opts.silent)) toast('مش قادر أجيب الأقدم'); }
 }
 /* متقفول لحد ما الـcomposite index (members array-contains + lastAt desc) يتعمل من الـConsole.
    لما يتعمل: خليه true — والرجوع التلقائي هيمسك أي مشكلة. */
@@ -2394,8 +2394,10 @@ function watchChats() {
   if (chatsUnsub) chatsUnsub();
   /* الترتيب على السيرفر بيجيب الأحدث فعلاً. لو الـcomposite index مش موجود، فايرستور بيرفض
      وبنرجع تلقائيًا للاستعلام القديم (بدون ترتيب) عشان القايمة ماتفضلش فاضية. */
+  /* فلترة المخفي على السيرفر: المحادثات المخفية كانت بتاكل من أول ١٠٠ سطر، فالقايمة تطلع شبه فاضية.
+     المستندات كلها بقت فيها hidden (false/true) — والكتابة وقت الإنشاء بتحط false. */
   const q = chatsOrderedOk
-    ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), orderBy('lastAt', 'desc'), limit(100))
+    ? query(collection(db, 'chats'), where('members', 'array-contains', me.uid), where('hidden', '==', false), orderBy('lastAt', 'desc'), limit(100))
     : query(collection(db, 'chats'), where('members', 'array-contains', me.uid), limit(150));
   chatsUnsub = listen(q, (snap) => {
     chatsLoaded = true;
@@ -2419,7 +2421,7 @@ function watchChats() {
       for (let i = 0; i < 3; i++) {
         if ((allChats || []).filter((c) => chatIsVisible(c)).length >= 20) break;
         if (!chatsHasMore) break;
-        try { await loadMoreChats(); } catch (e) {}
+        try { await loadMoreChats({ silent: true }); } catch (e) {}
         await new Promise((r) => setTimeout(r, 300));
       }
       try { window.__autoFillDone = (allChats || []).filter((c) => chatIsVisible(c)).length; } catch (e) {}
@@ -3036,7 +3038,7 @@ async function renderContacts() {
         if (pol === 'none') return toast((c.name || prettyPhone(ph)) + ' مش بيستقبل محادثات جديدة');
         const id = [me.uid, uid].sort().join('_');
         rememberContact(ph);
-        await setDoc(doc(db, 'chats', id), { members: [me.uid, uid].sort(), createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+        await setDoc(doc(db, 'chats', id), { members: [me.uid, uid].sort(), hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
         openChat(id, uid, c.name || prettyPhone(ph));
       } else {
         openModal('مش على D CHAT', `<p class="muted small">${esc(String(c.name || ''))} — ${prettyPhone(ph)} مش مسجل في التطبيق. عايز تدعوه؟</p>`, 'ابعت دعوة', async () => {
@@ -3109,7 +3111,7 @@ $('#new-chat-btn').addEventListener('click', () => {
   const selfBtn = $('#self-chat');
   if (selfBtn) selfBtn.addEventListener('click', async () => {
     closeModal();
-    await setDoc(doc(db, 'chats', me.uid), { members: [me.uid], createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
+    await setDoc(doc(db, 'chats', me.uid), { members: [me.uid], hidden: false, createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: '' }, { merge: true });
     openChat(me.uid, me.uid, 'رسالة لنفسك');
   });
 });
@@ -13962,7 +13964,7 @@ async function createChannel(name, ids) {
     const ref = doc(collection(db, 'chats'));
     const members = groupMembers(ids);
     await setDoc(ref, {
-      type: 'group', channel: true, owner: me.uid, name, members, admins: [me.uid],
+      type: 'group', channel: true, owner: me.uid, name, members, admins: [me.uid], hidden: false,
       createdBy: me.uid, createdAt: serverTimestamp(), lastAt: serverTimestamp(),
       lastMessage: 'قناة جديدة', photo: '',
     });
@@ -13979,7 +13981,7 @@ async function createGroup(name, ids) {
     const ref = doc(collection(db, 'chats'));
     const members = groupMembers(ids);
     await setDoc(ref, {
-      type: 'group', name, members, admins: [me.uid], createdBy: me.uid,
+      type: 'group', name, members, admins: [me.uid], hidden: false, createdBy: me.uid,
       createdAt: serverTimestamp(), lastAt: serverTimestamp(), lastMessage: 'جروب جديد', photo: '',
     });
     toast('الجروب اتعمل');
