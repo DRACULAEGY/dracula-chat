@@ -4114,9 +4114,22 @@ async function forwardTexts(texts, counts) {
 }
 
 // tapping the quoted line jumps to the message it answers
-function jumpToMessage(id) {
-  const entry = msgCache.get(id);
-  if (!entry || !entry.nodes.length) return toast('الرسالة الأصلية مش محمّلة');
+async function jumpToMessage(id) {
+  let entry = msgCache.get(id);
+  if (!entry || !entry.nodes.length) {
+    /* الرسالة مش في النافذة المحمّلة — نتيجة بحث في رسالة قديمة مثلاً.
+       بنحمّل صفحات أقدم (بحد أقصى ٤ صفحات) لحد ما نلاقيها، بدل ما نقول «مش محمّلة» وخلاص. */
+    for (let i = 0; i < 4 && activeChat; i++) {
+      const before = ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
+      try { await loadOlderMessages(); } catch (e) { break; }
+      entry = msgCache.get(id);
+      if (entry && entry.nodes.length) break;
+      const after = ((lastMessagesSnap && lastMessagesSnap.docs) || []).length;
+      if (after <= before) break;   /* مفيش أقدم */
+    }
+    entry = msgCache.get(id);
+  }
+  if (!entry || !entry.nodes.length) return toast('الرسالة مش موجودة في المحادثة دي');
   const n = entry.nodes[0];
   n.scrollIntoView({ behavior: 'smooth', block: 'center' });
   n.classList.add('flash');
