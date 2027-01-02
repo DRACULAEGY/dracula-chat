@@ -1207,8 +1207,19 @@ function storageKB() {
 }
 function openHiddenManager() {
   const list = hiddenChatList();
+  /* القايمة بتخزّن معرّفات، فالعرض كان بيطلع أول ١٠ حروف من المعرّف بدل اسم المحادثة */
+  const nameOf = (id) => {
+    const c = (allChats || []).find((x) => x && x.id === id);
+    if (c) {
+      if (c.name || c.title) return c.name || c.title;
+      const peer = (c.members || []).find((u) => u !== me.uid);
+      const p = peer && (profileCache.get(peer) || null);
+      if (p && (p.name || p.phone)) return p.name || prettyPhone(p.phone);
+    }
+    return 'محادثة';
+  };
   const html = list.length
-    ? '<div class="pick-list">' + list.map((x, i) => '<div class="pick-item" data-unhide="' + i + '" style="padding:10px 12px">' + ((x && x.name) || String(x).slice(0, 10)) + ' <b style="font-size:12px;opacity:.75">— دوس لإرجاعها</b></div>').join('') + '</div>'
+    ? '<div class="pick-list">' + list.map((x, i) => '<div class="pick-item" data-unhide="' + i + '" style="padding:10px 12px">' + esc(nameOf(x)) + ' <b style="font-size:12px;opacity:.75">— دوس لإرجاعها</b></div>').join('') + '</div>'
     : '<div class="muted small" style="padding:10px 2px">مفيش محادثات مخفية</div>';
   openModal('المحادثات المخفية', html, 'تمام', () => {});
   setTimeout(() => {
