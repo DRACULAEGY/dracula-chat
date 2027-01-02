@@ -14934,7 +14934,7 @@ if (menuBtn) menuBtn.addEventListener('click', async (ev) => {
     };
     rows.push(restrictRow);
   }
-  const arch = tgRow('archive', archived ? 'إرجاع من الأرشيف' : 'إخفاء المحادثة'); arch.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'chats', activeChat.id), { archived: { [me.uid]: !archived }, archivedManual: { [me.uid]: Date.now() } }, { merge: true }); toast(archived ? 'رجعت للقائمة' : 'اتأرشفت'); show('#screen-home'); renderChats(); }; rows.push(arch);
+  const arch = tgRow('archive', archived ? 'إرجاع من الأرشيف' : 'أرشفة المحادثة'); arch.onclick = async () => { tgClosePanels(); await setDoc(doc(db, 'chats', activeChat.id), { archived: { [me.uid]: !archived }, archivedManual: { [me.uid]: Date.now() } }, { merge: true }); toast(archived ? 'رجعت للقائمة' : 'اتأرشفت'); show('#screen-home'); renderChats(); }; rows.push(arch);
   const more = tgRow('info', 'كل خيارات المحادثة'); more.onclick = () => { tgClosePanels(); document.getElementById('chat-more-btn').click(); }; rows.push(more);
   tgDropdown(rows, menuBtn);
 });
